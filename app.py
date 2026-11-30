@@ -10,6 +10,7 @@ import match_center
 import training_leave
 import match_leave
 import hashlib, hmac
+import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from flask import Flask, request, redirect, url_for, render_template, session, abort, send_file, flash, jsonify, Response, stream_with_context
@@ -45,6 +46,7 @@ def db():
 def init():
     with db() as c: c.executescript('''
     CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, password TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'member');
+    CREATE TABLE IF NOT EXISTS android_logins(id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS invites(code TEXT PRIMARY KEY, used_by INTEGER REFERENCES users(id));
     CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS email_codes(session_id TEXT NOT NULL, purpose TEXT NOT NULL, user_id INTEGER, email TEXT NOT NULL, digest TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, sent_at INTEGER NOT NULL, state TEXT NOT NULL, PRIMARY KEY(session_id,purpose));
@@ -197,9 +199,26 @@ def training_trend(c,uid,weeks=8):
     top=max(step,math.ceil(peak/step)*step)
     for x in series: x['height']=round(x['minutes']*100/top,2); x['labelled']=x['minutes']>0 and (x['current'] or x['minutes']==peak)
     return dict(series=series,streak=streak,top=top,ticks=[dict(value=n,at=round(n*100/top,2)) for n in range(step,top+1,step)],total_sessions=sum(n for _,n in totals.values()),total_minutes=sum(m for m,_ in totals.values()),week_minutes=series[-1]['minutes'],week_sessions=series[-1]['sessions'])
+@app.template_global()
+def is_android_app():
+    return re.search(r' LingzuApp/[0-9]+(?:\.[0-9]+)*\Z', request.user_agent.string) is not None
+
+def android_login_expiry(stamp):
+    return stamp + int(app.permanent_session_lifetime.total_seconds())
+
 def start_login(uid, version):
+    previous = session.get('android_login')
     session.clear()
     session.update(uid=uid,version=version)
+    if is_android_app():
+        stamp = int(time.time())
+        login_id = secrets.token_urlsafe(32)
+        with db() as c:
+            c.execute('DELETE FROM android_logins WHERE id=? OR expires<=?', (previous, stamp))
+            c.execute('INSERT INTO android_logins(id,user_id,expires) VALUES(?,?,?)',
+                      (login_id, uid, android_login_expiry(stamp)))
+        session['android_login'] = login_id
+        session.permanent = True
 
 def current():
     if not session.get('uid'): return None
@@ -235,6 +254,14 @@ def discard_cached_login():
     if request.endpoint == 'static' or not session.get('uid'):
         return
     if session.permanent:
+        login_id = session.get('android_login')
+        if login_id and is_android_app():
+            stamp = int(time.time())
+            with db() as c:
+                renewed = c.execute('UPDATE android_logins SET expires=MAX(expires,?) WHERE id=? AND user_id=? AND expires>?',
+                                    (android_login_expiry(stamp), login_id, session['uid'], stamp))
+                if renewed.rowcount == 1:
+                    return
         session.clear()
         if request.method == 'POST':
             return redirect(url_for('login'),code=303)
@@ -300,7 +327,12 @@ def login():
         return redirect(url_for('login'))
     return render_template('login.html')
 @app.post('/logout')
-def logout(): session.clear(); return redirect(url_for('login'))
+def logout():
+    if session.get('android_login'):
+        with db() as c:
+            c.execute('DELETE FROM android_logins WHERE id=? AND user_id=?', (session['android_login'], session['uid']))
+    session.clear()
+    return redirect(url_for('login'))
 def normalize_email(raw):
     value=str(raw or '').strip().lower()
     if len(value)>254 or not re.fullmatch(r"[a-z0-9][a-z0-9._%+-]{0,63}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+",value) or '..' in value:

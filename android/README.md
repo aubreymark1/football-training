@@ -17,4 +17,6 @@ apksigner verify --verbose --print-certs lingzu.apk
 
 ## 官网与通行密钥
 
-密码登录在应用内完成。通行密钥依赖支持 WebAuthn 的系统 WebView、设备凭据提供器，以及官网与签名证书之间的关联。在 HTTPS 域名根路径 `/.well-known/assetlinks.json` 发布 `static/android-assetlinks.json`，要求直接返回 HTTP 200 和 `application/json`。Nginx 路由见 `deploy/nginx-example.conf`。若域名已有其他应用声明，将条目合并。服务端对正式站同时校验网站来源和已签名安卓应用的来源。图片上传调用系统文件选择器，仅使用队员选中的文件。
+在 App 内登录后，关闭、从最近任务划走或重启手机均可继续使用原账号。登录有效期为最近一次使用后的七天。点击「退出」会结束这台设备的登录，修改密码会使原有登录失效。
+
+通行密钥依赖支持 WebAuthn 的系统 WebView、设备凭据提供器，以及官网与签名证书之间的关联。在 HTTPS 域名根路径 `/.well-known/assetlinks.json` 发布 `static/android-assetlinks.json`，要求直接返回 HTTP 200 和 `application/json`。Nginx 路由见 `deploy/nginx-example.conf`。若域名已有其他应用声明，将条目合并。服务端对正式站同时校验网站来源和已签名安卓应用的来源。图片上传调用系统文件选择器，仅使用队员选中的文件。

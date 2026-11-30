@@ -45,17 +45,21 @@ class PasskeyTests(unittest.TestCase):
   data={'credential':__import__('json').dumps({'id':self.credential_id,'type':'public-key'})}
   self.assertEqual(self.post('/passkey/login/finish',data).status_code,400)
   self.assertEqual(self.post('/passkey/login/finish',data).status_code,400)
- def test_successful_passkey_login_uses_a_browser_session_cookie(self):
+ def test_successful_passkey_login_uses_client_session_policy(self):
   from types import SimpleNamespace
   self.add_key()
-  self.assertEqual(self.post('/passkey/login/options').status_code,200)
   data={'credential':__import__('json').dumps({'id':self.credential_id,'type':'public-key'})}
-  with patch('passkeys.verify_authentication_response',return_value=SimpleNamespace(new_sign_count=1)):
-   response=self.post('/passkey/login/finish',data)
-  self.assertEqual(response.status_code,200)
-  self.assertNotIn('Expires=',response.headers['Set-Cookie'])
-  self.assertEqual(response.headers['Cache-Control'],'private, no-store')
-  self.assertEqual(self.client.get('/account').status_code,200)
+  for sign_count,app_client in enumerate((False,True),start=1):
+   with self.subTest(app_client=app_client):
+    client=m.app.test_client()
+    if app_client:client.environ_base['HTTP_USER_AGENT']='Mozilla/5.0 (Android; wv) LingzuApp/1.1.0'
+    self.assertEqual(self.post('/passkey/login/options',client=client).status_code,200)
+    with patch('passkeys.verify_authentication_response',return_value=SimpleNamespace(new_sign_count=sign_count)):
+     response=self.post('/passkey/login/finish',data,client)
+    self.assertEqual(response.status_code,200)
+    self.assertEqual('Expires=' in response.headers['Set-Cookie'],app_client)
+    self.assertEqual(response.headers['Cache-Control'],'private, no-store')
+    self.assertEqual(client.get('/account').status_code,200)
  def test_removal_is_limited_to_owner_and_requires_password(self):
   self.add_key();self.login()
   with m.db() as c:key=c.execute('SELECT id FROM passkeys WHERE user_id=?',(self.uid,)).fetchone()[0]

@@ -1,4 +1,4 @@
-{% if ' LingzuApp/' not in request.user_agent.string %}
+{% if not is_android_app() %}
 <details class="mobile-install">
   <summary>安装到手机</summary>
   <p><a href="{{ url_for('static', filename='downloads/lingzu.apk') }}" download="lingzu.apk">下载安卓版 APK</a></p>
