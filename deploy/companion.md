@@ -50,7 +50,7 @@
 
 ## 安装到球队网站
 
-1. 在对应的球队仓库运行 `git apply --check football-companion.patch`。通过后执行 `git apply football-companion.patch`。
+1. 检出含有车友会的球队网站版本。单独使用离线接入包时，可在对应的主分支基线运行 `git apply --check football-companion.patch`，通过后执行 `git apply football-companion.patch`。
 2. 沿用球队 Python 环境以及 `/etc/football-training.env` 的 `TEAM_SECRET`、`TEAM_DATA_DIR`。如果启用模型，在服务端配置 `TEAM_AI_ENDPOINT`、`TEAM_AI_MODEL`、`TEAM_AI_KEY`。两个服务使用同一份配置和数据目录。
 3. 将 `deploy/football-companion.service` 安装为系统服务，运行 `systemctl daemon-reload`。重新启动训练服务以载入动态表、表单和模板更新，再用 `systemctl enable --now football-companion` 启用群聊服务。
 4. 将 `deploy/nginx-example.conf` 的两个 `/football/club-agent` 匹配段合入现有站点。通过 `nginx -t` 后重载 Nginx。
