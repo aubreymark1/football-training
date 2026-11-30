@@ -177,7 +177,8 @@
 @media(max-width:520px){
   .studio-page{padding-inline:15px}.training-cover{min-height:198px;background-position:61% center}
   .cover-copy{padding:14px;max-width:65%}.training-cover h1{font-size:clamp(1.98rem,7.8vw,2.7rem)}
-  .ink-button{min-height:40px;padding-inline:12px}.cover-tools{gap:10px}.paper-link{font-size:.81rem}
+  .ink-button{min-height:40px;padding-inline:12px}.cover-tools{gap:8px}
+  .paper-link{min-height:40px;padding-inline:9px;border:1px solid #a67f6a;border-radius:5px;background:#f7e7ce;font-size:.81rem;white-space:nowrap}
   .studio-heading{margin-bottom:9px}.studio-heading h2{font-size:1.4rem}
   .feature-grid{gap:8px}.feature strong{font-size:.94rem}.feature>img{aspect-ratio:1.35}.feature small{font-size:.78rem}
   .studio-sheet{width:100%;max-height:92dvh;margin:auto auto 0;border-radius:14px 14px 0 0;padding-bottom:env(safe-area-inset-bottom)}
