@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">岭足</string>
+    <string name="browser_required">请先启用一个浏览器，再打开岭足。</string>
+    <string name="club_url" translatable="false">https://lingnanunited.site/football/</string>
+    <string name="asset_statements" translatable="false">[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://lingnanunited.site\"}}]</string>
+    <color name="club_surface">#141415</color>
+    <color name="club_icon_background">#211F1E</color>
+</resources>

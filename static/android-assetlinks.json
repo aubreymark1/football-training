@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "site.lingnanunited.football",
+      "sha256_cert_fingerprints": [
+        "DE:58:BD:F5:5C:DC:CF:78:CC:A7:8C:3D:9A:BE:10:3F:42:E9:A8:D7:DB:09:8F:91:B3:5A:58:07:47:1E:70:80"
+      ]
+    }
+  }
+]

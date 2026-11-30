@@ -56,6 +56,10 @@ SQLite 数据库、训练截图、球队问答语料和服务器连接资料未�
 
 各测试模块分别启动进程，避免它们共享临时数据库。
 
+## 手机安装
+
+队员可从登录页或账号设置的「安装到手机」下载[安卓 APK](static/downloads/lingzu.apk)，从桌面直接进入正式官网。iPhone 可在 Safari 打开 [球队官网](https://lingnanunited.site/football/)，从分享菜单选择「添加到主屏幕」。两端都使用现有球队账号。安卓构建、签名和域名验证见 [安卓项目说明](android/README.md)。
+
 ## 生产维护
 
 生产站点位于 `https://lingnanunited.site/football/`。应用数据与代码分开保存，数据库、用户上传文件、私有语料和真实环境配置不应提交到仓库。线上使用 systemd 定时备份，配置和脚本见 `deploy/football-auto-backup.*` 与 `deploy/football_auto_backup.py`；默认每两小时备份并保留七天，备份存放在服务器本机。2026-11-21 核对时定时器为启用和运行状态；这不代表已完成异地备份或恢复演练。

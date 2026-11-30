@@ -7,7 +7,6 @@
   const edge = stage.querySelector('.edge-wall');
   const shadow = stage.querySelector('.ground-shadow');
   const sheen = stage.querySelector('.sheen-beam');
-  const lights = stage.querySelectorAll('fePointLight');
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const lite = window.matchMedia('(pointer: coarse), (max-width: 679px)').matches;
   stage.classList.toggle('is-lite', lite);
@@ -85,10 +84,6 @@
 
     const x = clamp(sinY * 1.4, -1.2, 1.2);
     const y = clamp(-sinX * 1.4, -1.2, 1.2);
-    for (const light of lights) {
-      light.setAttribute('x', (250 + x * 210).toFixed(1));
-      light.setAttribute('y', (250 + y * 210).toFixed(1));
-    }
     sheen.style.transform = `translate3d(${(x * 36).toFixed(1)}%, ${(y * 36).toFixed(1)}%, 0)`;
     shadow.style.transform = `translate3d(${(-x * 32).toFixed(1)}px, ${(42 - y * 22 + floatY * 0.4).toFixed(1)}px, -110px) scale(${(0.96 - Math.abs(sinY) * 0.22).toFixed(3)}, ${(0.96 - Math.abs(sinX) * 0.18).toFixed(3)})`;
     shadow.style.opacity = (0.85 - Math.min(0.45, Math.hypot(x, y) * 0.25) * 0.3).toFixed(2);

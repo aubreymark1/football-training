@@ -208,7 +208,7 @@
   pointer-events: none;
 }
 
-.crest-svg {
+.slab-back img {
   width: 100%;
   height: 100%;
   display: block;
@@ -221,16 +221,14 @@
 .slab-back { transform: translateZ(-15px) rotateY(180deg); }
 .edge-facet { height: 30px; margin-top: -15px; }
 
-/* Bake the filtered SVG faces on small screens so orbiting only updates the 3D transform. */
-.is-lite .slab-front-base {
-  background: url("brand/crest-mobile-front.webp") center / 100% 100% no-repeat;
+.slab-front-base {
+  background: radial-gradient(ellipse at 34% 24%, #42403d, #252320 55%, #171615);
+  border: 2px solid #a7a29a;
+  box-shadow: inset 0 0 0 3px #252320, inset 0 0 0 4px #66625b;
 }
-.is-lite .slab-back {
-  background: url("brand/crest-mobile-back.webp") center / 100% 100% no-repeat;
-}
-.is-lite .slab-front-base svg,
-.is-lite .slab-back svg,
-.is-lite .slab-front-relief,
+.slab-front-relief { display: grid; place-items: center; }
+.crest-mascot { display: block; width: 82%; height: 82%; object-fit: contain; }
+.is-lite .slab-front-relief { filter: none; }
 .is-lite .slab-front-sheen { display: none; }
 .is-lite .ground-shadow { filter: none; will-change: auto; }
 .is-lite .edge-facet { will-change: auto; }
