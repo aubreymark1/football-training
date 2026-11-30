@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">岭足</string>
+    <string name="connection_error">暂时连不上球队官网</string>
+    <string name="retry">重新连接</string>
+    <string name="back_to_team">返回球队</string>
+    <string name="unsupported_link">此链接无法在岭足内打开</string>
+    <string name="files_unavailable">设备上找不到可用的文件选择器</string>
+    <string name="club_url" translatable="false">https://lingnanunited.site/football/</string>
+    <string name="asset_statements" translatable="false">[{\"relation\":[\"delegate_permission/common.handle_all_urls\",\"delegate_permission/common.get_login_creds\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://lingnanunited.site\"}}]</string>
+    <color name="club_surface">#141415</color>
+    <color name="club_icon_background">#211F1E</color>
+</resources>

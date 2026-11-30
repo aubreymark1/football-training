@@ -614,6 +614,49 @@ class Flow(unittest.TestCase):
   self.assertEqual(result.location,'/login')
   self.assertIn('Max-Age=0',result.headers['Set-Cookie'])
 
+ def test_android_reopen_and_device_logout(self):
+  ua='Mozilla/5.0 (Linux; Android 17; wv) Mobile Safari/537.36 LingzuApp/1.1.0'
+  entrance={'Sec-Fetch-Mode':'navigate','Sec-Fetch-Dest':'document','Sec-Fetch-Site':'none'}
+  def phone():
+   client=m.app.test_client()
+   client.environ_base['HTTP_USER_AGENT']=ua
+   return client
+  first=phone(); peer=phone(); reopened=phone()
+  self.assertEqual(self.login('coach',first).location,'/')
+  cookie=first.get_cookie(m.app.config['SESSION_COOKIE_NAME'])
+  self.assertIsNotNone(cookie.expires)
+  self.assertTrue(cookie.http_only)
+  self.login('coach',peer)
+  reopened.set_cookie(cookie.key,cookie.value)
+  self.assertEqual(reopened.get('/account',headers=entrance).status_code,200)
+  self.assertEqual(self.post('/logout',{},reopened).location,'/login')
+  self.assertEqual(reopened.get('/',headers=entrance).location,'/login')
+  self.assertEqual(first.get('/account',headers=entrance).location,'/login')
+  self.assertEqual(peer.get('/account',headers=entrance).status_code,200)
+  browser=m.app.test_client()
+  peer_cookie=peer.get_cookie(cookie.key)
+  browser.set_cookie(cookie.key,peer_cookie.value)
+  self.assertEqual(browser.get('/account').location,'/login')
+  self.post('/account',{'old_password':'testpassword123','new_password':'differentpass123','confirm_password':'differentpass123'},peer)
+  first.set_cookie(cookie.key,peer_cookie.value)
+  self.assertEqual(first.get('/account',headers=entrance).location,'/login')
+
+ def test_android_login_renews_and_expires(self):
+  self.client.environ_base['HTTP_USER_AGENT']='Mozilla/5.0 (Android; wv) LingzuApp/1.1.0'
+  self.post('/login',{'name':'coach','password':'wrong'})
+  self.assertIsNone(self.client.get_cookie(m.app.config['SESSION_COOKIE_NAME']).expires)
+  self.login('coach')
+  with self.client.session_transaction() as state:
+   login_id=state['android_login']
+  with m.db() as c:
+   c.execute('UPDATE android_logins SET expires=? WHERE id=?',(int(m.time.time())+90,login_id))
+  self.assertEqual(self.client.get('/account').status_code,200)
+  with m.db() as c:
+   deadline=c.execute('SELECT expires FROM android_logins WHERE id=?',(login_id,)).fetchone()[0]
+   self.assertGreater(deadline,int(m.time.time())+6*86400)
+   c.execute('UPDATE android_logins SET expires=0 WHERE id=?',(login_id,))
+  self.assertEqual(self.client.get('/account').location,'/login')
+
  def test_login_throttle(self):
   for _ in range(8):
    self.assertEqual(self.post('/login',{'name':'nobody','password':'wrong'}).status_code,302)

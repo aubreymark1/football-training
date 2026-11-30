@@ -37,6 +37,8 @@
     {% endif %}
   </div>
 
+  {% if not join %}{% include '_mobile_install.html' %}{% endif %}
+
   {% if join %}
     <script src="{{ url_for('static',filename='email-code.js') }}" defer></script>
   {% else %}
