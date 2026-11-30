@@ -1,8 +1,12 @@
-<div class="moment-comment">
+<div class="moment-comment"{% if comment.companion %} data-companion-comment{% endif %}>
   <p><strong>{{ comment.author }}：</strong>{{ comment.content }}</p>
-  {% if comment.user_id == me.id or me.role == 'admin' %}
+  {% if comment.companion and (post.user_id == me.id or me.role == 'admin') %}
+    <form method="post" action="{{ url_for('remove_companion_comment',rid=post.id) }}" data-confirm="移除影帝的这条评论？" data-confirm-action="移除">
+      {{ csrf_field() }}<input type="hidden" name="before" value="{{ before }}">{% if feed_week %}<input type="hidden" name="week" value="{{ feed_week }}">{% endif %}<button type="submit" aria-label="移除影帝的评论">移除</button>
+    </form>
+  {% elif not comment.companion and (comment.user_id == me.id or me.role == 'admin') %}
     <form method="post" action="{{ url_for('moments_comment_delete',rid=post.id,comment_id=comment.id) }}" data-confirm="删除这条评论？" data-confirm-action="删除">
-      {{ csrf_field() }}<input type="hidden" name="before" value="{{ before }}"><button type="submit" aria-label="删除评论">删除</button>
+      {{ csrf_field() }}<input type="hidden" name="before" value="{{ before }}">{% if feed_week %}<input type="hidden" name="week" value="{{ feed_week }}">{% endif %}<button type="submit" aria-label="删除评论">删除</button>
     </form>
   {% endif %}
 </div>

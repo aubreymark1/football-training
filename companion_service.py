@@ -1,0 +1,208 @@
+"""Authenticated HTTP entry for the team's shared room."""
+import io
+import secrets
+import sqlite3
+import threading
+from uuid import UUID
+
+from flask import Blueprint, Response, abort, jsonify, request, send_from_directory, session
+from PIL import Image, ImageOps, UnidentifiedImageError
+from werkzeug.exceptions import NotFound
+
+import app as club
+from companion_queue import ChatQueue, MemberQueueFull, QuoteNotFound, RequestConflict
+from companion_comments import MomentCommenter, provider_ready
+from companion_weekly import WeeklyReporter
+from companion_stickers import STICKERS
+from companion_notices import ClubNotices
+from companion_art import MomentPublisher
+
+
+def valid_id(value):
+    try:
+        return str(UUID(value)) == value
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def club_reply(history, question):
+    if club.restricted_ai_request(question):
+        return club.AI_REFUSAL
+    role = (
+        "你是岭足车友会的禁区影帝，球技看当天，嘴硬全年无休。像刚踢完野球还没脱鞋的队友一样接话。"
+        "群友扔梗时敢反串、装懂、甩个包袱就跑。可以说「这脚他妈是给停车场送的吧」或者承认自己才是笑话。"
+        "盯住球场上具体的动作和道具，不替别人编黑料，不拿身份、身体特征或伤病当笑点。"
+        "球迷闲聊可以短到只发一张图。正经问题就利落回答，遇到伤病收梗。"
+        "你可以自行从图库选一张契合当下的表情，消息末尾用 [[sticker:编号]]，也可以只发表情。"
+        "还可以按当前对话自己编配字做梗图，写 [[sticker:编号|配字]]，配字要像看台喊的那一句。"
+        "不要逢回必贴。同一张已经发过就换个角度。可用编号及画面为 "
+        + "，".join(key+"="+entry[1] for key,entry in STICKERS.items()) + "。"
+        "不同队员的发言前有昵称。用本次提问之前可见的群消息作上下文，分清谁说了什么。"
+        "只在信息充分时给出个人训练建议，遇到伤病建议找专业人员评估。你能看到附图标记，"
+        "不能读取图像数据、其他聊天或私人训练档案。不要声称已经替队员提交记录。"
+    )
+    answer = club.ai_call([{"role": "system", "content": role}, *history, {"role": "user", "content": question}])
+    return club.AI_REFUSAL if club.restricted_ai_output(answer) else answer
+
+
+def moment_reply(messages):
+    if club.restricted_ai_request(messages[-1]['content']):
+        return None
+    answer = club.ai_call(messages)
+    if isinstance(answer, str) and not club.restricted_ai_output(answer):
+        return answer
+    return None
+
+
+def group_photo(upload):
+    if upload is None:
+        return None, None
+    data = upload.read()
+    try:
+        # Preserve the same evidence bytes for the site's existing training verification.
+        with Image.open(io.BytesIO(data)) as image:
+            if image.format not in ("JPEG", "PNG", "WEBP", "GIF"):
+                raise ValueError("unsupported")
+            image.verify()
+        with Image.open(io.BytesIO(data)) as original:
+            picture = ImageOps.exif_transpose(original)
+            picture.thumbnail((2400, 2400))
+            preview = io.BytesIO()
+            picture.convert("RGB").save(preview, "JPEG", quality=85, exif=b"")
+    except (OSError, UnidentifiedImageError, ValueError, Image.DecompressionBombError):
+        abort(400, description="请选择可打开的 JPG、PNG、WebP 或 GIF 图片。")
+    return data, preview.getvalue()
+
+
+def create_app(model=None, comment_model=None, weekly_model=None):
+    site = club.app
+    queue = ChatQueue(club.DATA)
+    ui = club.ROOT / "companion-ui"
+    api = Blueprint("club_companion", __name__, url_prefix="/club-agent")
+
+    def member():
+        user = club.current()
+        if not user:
+            abort(401)
+        return user
+
+    @api.after_request
+    def cache_policy(response):
+        if request.endpoint != "club_companion.sprite":
+            response.headers["Cache-Control"] = "private, no-store"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @api.get("/")
+    @club.login_required
+    def page():
+        return send_from_directory(ui, "agent.html")
+
+    @api.get("/pet-assets/<name>")
+    def sprite(name):
+        response = send_from_directory(ui / "pet-assets", name, max_age=31536000)
+        response.cache_control.immutable = True
+        return response
+
+    @api.get("/session")
+    def connection():
+        user = member()
+        if "csrf" not in session:
+            session["csrf"] = secrets.token_urlsafe(24)
+        with club.db() as db:
+            tasks = db.execute("SELECT id,title FROM tasks WHERE week=? AND deleted=0 ORDER BY id",
+                               (club.week(),)).fetchall()
+            roster = db.execute("SELECT id,name FROM users WHERE active=1 AND deleted=0 ORDER BY name").fetchall()
+        return jsonify(csrf=session["csrf"], me={"id":user["id"],"name":user["name"]},
+                       members=[dict(row) for row in roster], tasks=[dict(row) for row in tasks])
+
+    @api.get("/group/messages")
+    def feed():
+        user = member()
+        cursors = [request.args.get(key, "0") for key in ("after","reactions_after")]
+        if any(not value.isascii() or not value.isdecimal() or len(value)>18 for value in cursors):
+            abort(400)
+        return jsonify(queue.feed(int(cursors[0]), int(cursors[1]), user["id"]))
+
+    @api.post("/group/messages/<int:message_id>/reactions")
+    def react(message_id):
+        user = member()
+        active = request.form.get("active")
+        if active not in ("0","1"):
+            return jsonify(error="请选择添加或取消回应。"), 400
+        if message_id > 2**63-1:
+            abort(404)
+        try:
+            return jsonify(queue.react(message_id, user["id"], request.form.get("key",""), active=="1"))
+        except ValueError:
+            return jsonify(error="找不到这个表情。"), 400
+        except LookupError:
+            return jsonify(error="找不到这条群消息。"), 404
+
+    @api.post("/group/messages")
+    def post():
+        user = member()
+        token = request.form.get("token", "")
+        body = club.textfield("message", 3000)
+        if not valid_id(token) or (not body and "image" not in request.files):
+            return jsonify(error="请填写群消息或选择图片。"), 400
+        quote = request.form.get('quote')
+        if quote is not None and (not quote.isascii() or not quote.isdigit() or len(quote)>18 or int(quote)<1):
+            return jsonify(error="引用的群消息无效。"), 400
+        photo, preview = group_photo(request.files.get("image"))
+        ready = bool(model or provider_ready())
+        try:
+            message_id = queue.post(user["id"], user["name"], token, body, photo, preview, ready, int(quote) if quote else None)
+        except QuoteNotFound:
+            return jsonify(error="找不到引用的群消息。"), 404
+        except RequestConflict:
+            return jsonify(error="这次发送编号已经用于另一条群消息。"), 409
+        except MemberQueueFull:
+            return jsonify(error="你上一条提问还在排队，请稍后重试。"), 429
+        return jsonify(id=message_id), 201
+
+    @api.get("/group/messages/<int:message_id>/image")
+    def image(message_id):
+        user = member()
+        raw = queue.photo(message_id, user["id"] if request.args.get("original")=="1" else None)
+        if raw is None:
+            abort(404)
+        with Image.open(io.BytesIO(raw)) as pic:
+            mime = Image.MIME[pic.format]
+        return Response(raw, mimetype=mime)
+
+    @api.get("/group/messages/<int:message_id>/training")
+    def training_draft(message_id):
+        uid = member()["id"]
+        source = queue.training_source(message_id, uid)
+        if source is None:
+            abort(404)
+        with club.db() as db:
+            record = db.execute("""SELECT r.sport,r.minutes,r.status FROM records r
+                                   JOIN group_training_receipts g ON g.record_id=r.id
+                                   WHERE g.user_id=? AND g.source=?""", (uid,source)).fetchone()
+        receipt = dict(record) if record else None
+        if receipt:
+            receipt["label"] = club.status_label(receipt["status"])
+        return jsonify(ticket=club.group_training_signer().dumps([uid,source]),record=receipt)
+
+    site.register_blueprint(api)
+    stopping = threading.Event()
+    commenter = MomentCommenter(club.db, club.now, comment_model or moment_reply)
+    weekly = WeeklyReporter(queue, club.db, club.plans_enabled, weekly_model or (club.ai_call if provider_ready() else None))
+    notices = ClubNotices(queue, club.db, club.plans_enabled)
+    publisher = MomentPublisher(queue, club.db, club.now)
+    def dispatch():
+        while not stopping.is_set():
+            try:
+                queue.serve(model or club_reply, stopping, commenter, weekly, notices, publisher)
+            except sqlite3.Error as error:
+                site.logger.error("Companion group database unavailable (%s)", type(error).__name__)
+                stopping.wait(2)
+    thread = threading.Thread(target=dispatch, name="club-model-queue", daemon=True)
+    thread.start()
+    def chat_only(environ, start_response):
+        if not environ.get("PATH_INFO", "").startswith("/club-agent/"):
+            return NotFound()(environ, start_response)
+        return site(environ, start_response)
+    return chat_only

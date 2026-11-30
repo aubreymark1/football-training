@@ -55,7 +55,7 @@
 
       {% if required %}
         <div class="required-block">
-          <div class="required-label">必做任务 · 周日 24:00 截止，未完成扣 10 分</div>
+          <div class="required-label"><strong>必做任务</strong><span>周日 24:00 截止，未完成扣 10 分</span></div>
           <div class="stack">
             {% for t in required %}
               <article class="task required{% if t.done or t.exempt %} is-done{% endif %}">

@@ -8,31 +8,42 @@
   <div class="moments-page">
     <header class="moments-header">
       <h1>动态</h1>
+      {% if feed_week %}<p class="muted">{{ feed_week }} 当周训练 · <a href="{{ url_for('moments_feed') }}">全部动态</a></p>{% endif %}
+      {% if single %}<a class="section-link" href="{{ url_for('moments_feed') }}">全部动态</a>{% endif %}
     </header>
-    <div class="moments-feed" aria-label="球队训练动态">
+    <div class="moments-feed" aria-label="球队动态" data-companion-feed="{{ url_for('moments_companion_comments') }}">
       {% for post in posts %}
-        <article class="moment" id="moment-{{ post.id }}" data-card>
-          <a class="moment-avatar" href="{{ url_for('avatar_image',uid=post.user_id) }}" data-zoom aria-label="查看{{ post.author }}的头像"><img src="{{ url_for('avatar_image',uid=post.user_id) }}" alt="" width="36" height="36" loading="lazy"></a>
+        <article class="moment" id="moment-{{ post.id }}" data-card{% if post.companion_pending %} data-pending-quip="{{ post.id }}"{% endif %}>
+          {% if post.is_art %}
+            <span class="moment-avatar moment-actor"><img src="{{ url_for('static',filename='companion-moments/actor.webp') }}" alt="" width="36" height="36"></span>
+          {% else %}
+            <a class="moment-avatar" href="{{ url_for('avatar_image',uid=post.user_id) }}" data-zoom aria-label="查看{{ post.author }}的头像"><img src="{{ url_for('avatar_image',uid=post.user_id) }}" alt="" width="36" height="36" loading="lazy"></a>
+          {% endif %}
           <div class="moment-body">
             <div class="moment-head">
-              <span class="moment-author">{{ post.author }}</span>
+              <span class="moment-author">{{ mascot if post.is_art else post.author }}</span>
               <time datetime="{{ post.created }}">{{ post.created[5:16]|replace('T',' ') }}</time>
             </div>
-            <p class="moment-training"><strong>{{ post.title }}</strong> <span class="moment-meta-tag">{{ post.sport }} · {{ post.minutes }} min</span></p>
+            {% if not post.is_art %}<p class="moment-training"><strong>{{ post.title }}</strong> <span class="moment-meta-tag">{{ post.sport }} · {{ post.minutes }} min</span></p>{% endif %}
             {% if post.note %}
               <p class="moment-note">{{ post.note }}</p>
             {% endif %}
-            <a class="moment-image" href="{{ url_for('moments_image',rid=post.id) }}" data-zoom aria-label="查看{{ post.author }}的训练截图"><img src="{{ url_for('moments_image',rid=post.id,thumb=1) }}" loading="lazy" decoding="async" alt="{{ post.author }}的训练截图"></a>
+            {% if post.is_art %}
+              <a class="moment-image moment-art" href="{{ url_for('static',filename='companion-moments/' ~ post.artwork ~ '.webp') }}" data-zoom aria-label="放大{{ art[post.artwork].title }}"><img src="{{ url_for('static',filename='companion-moments/' ~ post.artwork ~ '.sm.webp') }}" width="480" height="480" loading="lazy" decoding="async" alt="{{ art[post.artwork].alt }}"></a>
+              {% if post.origin.startswith('game/') %}<a class="moment-event" href="{{ url_for('matches_detail',match_id=post.origin[5:]|int) }}">比赛详情 ↗</a>{% elif post.origin.startswith('plan/') %}<a class="moment-event" href="{{ url_for('team_plans_view',ident=post.origin[5:]|int) }}">球队周计划 ↗</a>{% endif %}
+            {% else %}
+              <a class="moment-image" href="{{ url_for('moments_image',rid=post.id) }}" data-zoom aria-label="查看{{ post.author }}的训练截图"><img src="{{ url_for('moments_image',rid=post.id,thumb=1) }}" loading="lazy" decoding="async" alt="{{ post.author }}的训练截图"></a>
+            {% endif %}
             <div class="moment-meta">
               <div class="moment-bar-actions">
                 <form method="post" action="{{ url_for('moments_like',rid=post.id) }}" data-remote="like" data-replace=".moment-interactions" data-anchor=".moment-comment-box">
-                  {{ csrf_field() }}<input type="hidden" name="before" value="{{ before }}"><button type="submit" class="moment-btn{% if post.liked %} is-liked{% endif %}" aria-label="{{ '取消点赞' if post.liked else '点赞' }}">{{ '♥ 取消' if post.liked else '♡ 赞' }}</button>
+                  {{ csrf_field() }}<input type="hidden" name="before" value="{{ before }}">{% if feed_week %}<input type="hidden" name="week" value="{{ feed_week }}">{% endif %}<button type="submit" class="moment-btn{% if post.liked %} is-liked{% endif %}" aria-label="{{ '取消点赞' if post.liked else '点赞' }}">{{ '♥ 取消' if post.liked else '♡ 赞' }}</button>
                 </form>
                 <a class="moment-btn" href="#comment-{{ post.id }}" data-comment-open="comment-{{ post.id }}">评论</a>
               </div>
               {% if post.user_id==me.id or me.role=='admin' %}
-                <form method="post" action="{{ url_for('moments_hide',rid=post.id) }}" data-confirm="从动态里隐藏这条记录？原打卡记录保留。" data-confirm-action="隐藏">
-                  {{ csrf_field() }}<input type="hidden" name="before" value="{{ before }}"><button class="moment-hide" type="submit">隐藏</button>
+                <form method="post" action="{{ url_for('moments_hide',rid=post.id) }}" data-confirm="从动态里隐藏这条{{ '图文' if post.is_art else '训练记录' }}？" data-confirm-action="隐藏">
+                  {{ csrf_field() }}<input type="hidden" name="before" value="{{ before }}">{% if feed_week %}<input type="hidden" name="week" value="{{ feed_week }}">{% endif %}<button class="moment-hide" type="submit">隐藏</button>
                 </form>
               {% endif %}
             </div>
@@ -41,7 +52,7 @@
             {% endif %}
             <div class="moment-comment-box" id="comment-{{ post.id }}">
               <form method="post" action="{{ url_for('moments_comment',rid=post.id) }}" data-remote="comment" data-replace=".moment-interactions" data-anchor=".moment-comment-box">
-                {{ csrf_field() }}<input type="hidden" name="before" value="{{ before }}">
+                {{ csrf_field() }}<input type="hidden" name="before" value="{{ before }}">{% if feed_week %}<input type="hidden" name="week" value="{{ feed_week }}">{% endif %}
                 <label class="sr-only" for="comment-input-{{ post.id }}">评论内容</label>
                 <input id="comment-input-{{ post.id }}" name="content" maxlength="300" required placeholder="写评论"><button type="submit" class="smallbtn">发送</button>
               </form>
@@ -50,13 +61,13 @@
         </article>
       {% else %}
         <div class="moments-empty">
-          <p class="muted">暂无训练动态</p>
+          <p class="muted">暂无动态</p>
           <a class="outline" href="{{ url_for('home') }}">返回训练</a>
         </div>
       {% endfor %}
     </div>
-    {% if next_before %}<a class="moments-more outline" href="{{ url_for('moments_feed',before=next_before) }}">查看更早的动态</a>{% endif %}
-    {% if before %}<a class="moments-more" href="{{ url_for('moments_feed') }}">返回最新动态</a>{% endif %}
+    {% if next_before %}<a class="moments-more outline" href="{{ url_for('moments_feed',before=next_before,week=feed_week or none) }}">查看更早的动态</a>{% endif %}
+    {% if before %}<a class="moments-more" href="{{ url_for('moments_feed',week=feed_week or none) }}">返回最新动态</a>{% endif %}
   </div>
   <script src="{{ url_for('static',filename='moments.js') }}" defer></script>
 {% endblock %}

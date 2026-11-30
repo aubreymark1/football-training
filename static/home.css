@@ -31,13 +31,17 @@
 .home-grid .task p{margin:4px 0;color:var(--text-2)}
 .home-grid .task .state{background:none;padding:0;border:0}
 .home-grid .task-go{flex:none;white-space:nowrap}
-.home-grid .required-label{margin:8px 0 12px;padding:0;border:0;background:none;color:var(--text-2)}
+.home-grid .required-label{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 10px;margin:8px 0 12px}
+.required-label strong{color:var(--text-1);font-size:14px;font-weight:560}
 .home-grid .stack{gap:0}
 .home-grid .module-bar{margin:28px 0 4px}
 .home-grid .module-title{font-size:17px}
-.module-filters{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-.module-filters button{min-height:36px;padding:0 2px;border:0;border-bottom:1px solid transparent;background:transparent;color:var(--text-2)}
-.module-filters button.is-active{border-color:var(--accent);color:var(--text-1);font-weight:540}
+.module-filters{display:inline-flex;align-items:center;flex-wrap:wrap;gap:2px;max-width:100%;padding:3px;border-radius:12px;background:var(--bg-raised)}
+.module-filters button{min-height:34px;padding:0 11px;border:0;border-radius:9px;background:transparent;color:var(--text-2);font-weight:500}
+.module-filters button[aria-pressed=true]{background:var(--bg-page);color:var(--text-1);box-shadow:0 1px 3px rgb(0 0 0 / .12)}
+.module-filters button:focus-visible{outline-color:var(--text-2);outline-offset:-2px}
+@media(hover:hover){.module-filters button:hover{color:var(--text-1)}}
+@media(prefers-reduced-motion:no-preference){.module-filters button{transition:background-color .15s,color .15s,box-shadow .15s}}
 .home-grid .module{margin:0;border:0;border-top:1px solid var(--line);border-radius:0;background:none}
 .home-grid .module .module-head{padding:0;border:0}
 .home-grid .module .module-head::after{margin-right:3px}

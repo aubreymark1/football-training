@@ -213,6 +213,20 @@ def register(app, *, db, current, login_required, now, week):
                 (uid, revision+1, json.dumps(incoming, ensure_ascii=False)))
         return jsonify(revision=revision+1)
 
+    @app.post('/workouts/plan/preview')
+    @login_required
+    def workout_preview():
+        try:
+            if request.form.get('log_id'):
+                with db() as c:
+                    previous = own_log(c, request.form['log_id'], current()['id'])
+                    payload = {'title': previous['title'], 'items': json.loads(previous['items'])}
+            else:
+                payload = json.loads(request.form.get('payload', ''))
+            return jsonify(normalize(payload))
+        except (TypeError, ValueError) as exc:
+            return jsonify(error=str(exc) or '计划格式有误'), 400
+
     @app.post('/workouts/logs')
     @login_required
     def workout_finish():
@@ -240,10 +254,19 @@ def register(app, *, db, current, login_required, now, week):
     @login_required
     def workout_data():
         limit = max(1, min(50, request.args.get('limit', 10, type=int)))
+        query = '''SELECT w.id,w.title,w.created,w.seconds,w.items,r.status,r.effort,r.minutes
+            FROM workout_logs w LEFT JOIN records r ON r.id=w.record_id WHERE w.user_id=?'''
+        params = [current()['id']]
+        this_week = request.args.get('period') == 'this-week'
+        if this_week:
+            query += ' AND w.created>=?'
+            params.append(week())
+        query += ' ORDER BY w.created DESC,w.rowid DESC'
+        if not this_week:
+            query += ' LIMIT ?'
+            params.append(limit)
         with db() as c:
-            rows = c.execute('''SELECT w.id,w.title,w.created,w.seconds,w.items,r.status,r.effort,r.minutes
-                FROM workout_logs w LEFT JOIN records r ON r.id=w.record_id WHERE w.user_id=?
-                ORDER BY w.created DESC,w.rowid DESC LIMIT ?''', (current()['id'], limit)).fetchall()
+            rows = c.execute(query, params).fetchall()
         result = []
         for row in rows:
             data = dict(row)

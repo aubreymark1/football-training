@@ -231,21 +231,49 @@ function readWritten() {
   if(!input.value.trim())return;
   try {
     const parsed=writtenPlan(input.value);
-    if(plan.items.length+parsed.items.length>40)throw new Error('单次训练最多安排 40 个动作。');
-    imported=parsed;
+    previewImport(parsed);
   } catch(error){$('written-note').textContent=error.message;return;}
+}
+function previewImport(parsed){
+  if(!parsed.items.length || plan.items.length+parsed.items.length>40)throw new Error('每份计划需有动作，最多安排 40 个。');
+  imported=parsed;
   const list=el('ol',undefined,'recipe-list');
   for(const r of imported.items){
     const li=el('li');li.append(el('strong',spec(r).name),el('span',prescription(r)));list.append(li);
   }
-  $('written-preview').append(list);submit.disabled=false;
+  $('written-preview').replaceChildren(list);submit.disabled=false;
 }
-$('open-written').onclick=()=>{input.value='';readWritten();written.showModal();input.focus();};
+function openWritten(text=''){
+  $('written-title').textContent='批量录入';input.closest('label').hidden=false;
+  input.value=text;readWritten();written.showModal();input.focus();
+}
+$('open-written').onclick=()=>openWritten();
 input.oninput=readWritten;
 submit.onclick=()=>{
   if(!imported)return;
+  if(conflict){$('written-note').textContent='今日计划已在别处更新，先核对当前版本再加入。';return;}
   if(!plan.items.length)plan.title=imported.title;
-  plan.items.push(...imported.items);changed();written.close();showView('plan',true);
+  plan.items.push(...imported.items);imported=null;submit.disabled=true;changed();written.close();showView('plan',true);
 };
 showView('plan');
 if(dirty)save();
+
+async function acceptRoomDraft(){
+  const draft=new URLSearchParams(location.hash.slice(1)).get('room-plan');
+  if(draft===null)return;
+  history.replaceState(history.state,'',location.pathname+location.search);
+  try{
+    const proposal=JSON.parse(draft);
+    if(typeof proposal?.text==='string'){openWritten(proposal.text);return;}
+    imported=null;submit.disabled=true;input.closest('label').hidden=true;
+    $('written-title').textContent='来自影帝的训练课';$('written-preview').replaceChildren();
+    $('written-note').textContent='正在核对动作…';written.showModal();
+    const fields=typeof proposal?.logId==='string'?{log_id:proposal.logId}:{payload:JSON.stringify(proposal)};
+    const checked=await postData(root.dataset.plan+'/preview',fields);
+    if(!written.open || !input.closest('label').hidden)return;
+    $('written-title').textContent=checked.title;$('written-note').textContent='';previewImport(checked);
+  }catch(error){
+    if(!written.open){openWritten();} $('written-note').textContent=error.message||'这份训练课无法读取。';
+  }
+}
+void acceptRoomDraft();
