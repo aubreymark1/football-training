@@ -8,8 +8,8 @@ from urllib.request import Request, urlopen
 
 OFFICIAL = 'https://lingnan.sysu.edu.cn/song'
 CHOIR = 'https://webvideos.sysu.edu.cn/xiaowai/vod/storage/mp4/10E9F130D122B56AE1B42658F6C0A651'
-DATA = json.loads(Path(__file__).with_name('anthem_score.json').read_text())
-AUDIO = json.loads(Path(__file__).with_name('anthem_audio_index.json').read_text())
+DATA = json.loads(Path(__file__).with_name('anthem_score.json').read_text(encoding='utf-8'))
+AUDIO = json.loads(Path(__file__).with_name('anthem_audio_index.json').read_text(encoding='utf-8'))
 HEADER = b64decode(AUDIO['header'])
 VOICE_LENGTH = len(HEADER) + sum(length for _, length in AUDIO['ranges'])
 _warm_voice = None
