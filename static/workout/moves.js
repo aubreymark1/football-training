@@ -113,6 +113,16 @@ const aliases = {
 };
 const names = [...catalog.exercises.flatMap(x=>[[x.name,x.id],[x.id,x.id]]), ...Object.entries(aliases)]
   .sort((a,b)=>b[0].length-a[0].length);
+
+export function matchesSearch(move, query) {
+  const normalize = text => text.toLowerCase().replace(/[\s_-]+/g, '');
+  const needle = normalize(query);
+  const words = [move.name, move.id, move.gear, catalog.groups[move.group], ...move.muscles,
+    ...move.regions.map(key => regions[key]), ...move.focus.map(key => catalog.dimensions[key]),
+    ...Object.keys(aliases).filter(name => aliases[name] === move.id)];
+  return words.some(word => normalize(word).includes(needle));
+}
+
 export function writtenPlan(text) {
   const lines=text.trim().split(/[\n；;]/).map(x=>x.trim()).filter(Boolean);
   if(!lines.length)throw new Error('可以输入「引体向上 共40次 分4组 休息90秒」。');

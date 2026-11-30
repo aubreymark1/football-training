@@ -13,16 +13,21 @@
 </div></header>
 <div class="anthem-layout">
 <section id="practice"><div class="studio-heading"><h2>逐句练唱</h2><span>钢琴练习轨 · 4/4 拍</span></div>
-<p>先数四拍再进入第一句。点选一句可从那里开始，勾选循环可以反复练。</p>
+<p>整首从四拍预备开始。点一句就能听旋律、看对应的歌词。</p>
 <audio id="practice-track" controls preload="metadata" playsinline src="{{ url_for('static',filename='workout/lingnan-practice.mp3') }}">请使用支持音频播放的浏览器。</audio>
 <div class="track-controls"><label>练唱速度<select id="practice-speed"><option value="0.75">慢速 · 63 BPM</option><option value="1" selected>原练习速度 · 84 BPM</option><option value="1.15">快速 · 97 BPM</option></select></label>
 <label class="check-option"><input id="phrase-loop" type="checkbox">循环当前句</label></div>
 <div class="beat-line"><span id="phrase-name" role="status">四拍预备</span><div id="beat-lights" aria-label="四拍节奏" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>
 <div class="studio-heading score-heading"><h3>歌词与曲谱</h3><button id="zoom-score" class="text-action" type="button">放大曲谱</button></div>
 <p class="studio-note">谱下第一行是粤语，第二行是普通话。乐谱来自学院审定版本。</p>
-<div id="song-phrases">
-{% for y in [325,647,969,1291] %}<button type="button" data-phrase="{{ loop.index0 }}"><span class="phrase-head"><strong>第{{ ['一','二','三','四'][loop.index0] }}句</strong><small>第 {{ loop.index0*4+1 }}–{{ loop.index*4 }} 小节</small></span>
-<span class="staff-window"><img src="{{ score }}" alt="第{{ loop.index }}乐句的五线谱及粤语、普通话歌词" style="--score-top:{{ -100*y/300 }}%"></span></button>{% endfor %}</div>
+<div id="song-phrases" role="group" aria-label="选择练唱乐句">
+{% for name in ['第一句','第二句','第三句','第四句'] %}<button type="button" data-phrase="{{ loop.index0 }}" aria-controls="phrase-score">{{ name }}</button>{% endfor %}</div>
+<figure id="phrase-score" style="--score-top:-108.333%;--second-left:-105.8%">
+  <figcaption id="score-caption">第一句 · 第 1–4 小节</figcaption>
+  <div class="staff-window" id="score-line"><img src="{{ score }}" alt="第一句五线谱及粤语、普通话歌词"></div>
+  <div class="staff-window staff-continuation" aria-hidden="true"><img src="{{ score }}" alt=""></div>
+</figure>
+<div class="phrase-actions"><button type="button" class="studio-outline" id="repeat-phrase">重听本句</button><button type="button" class="text-action" id="next-phrase">下一句 →</button></div>
 <p id="score-help" hidden>可打开学院原页查看完整词谱，也可跟随右侧示范中的粤语字幕。</p>
 <p id="audio-status" role="status"></p>
 </section>

@@ -4,7 +4,7 @@ const clock = seconds => String(Math.floor(seconds / 60)).padStart(2,'0') + ':' 
 const isTimed = unit => unit === 'sec' || unit === 'min';
 export function setupRunner() {
   const key = 'lu:workout:run:' + root.dataset.user;
-  const dialog = $('runner');
+  const dialog = $('runner'), dial=dialog.querySelector('.run-dial');
   let run = localRead(key), busy = false, sound, tickId, wakeLock;
   const row = () => run.items[run.index];
   function persist() {
@@ -19,6 +19,7 @@ export function setupRunner() {
     run.bankedMs += phaseMs();
     run.phase=name; run.heldMs=0; run.since=['work','rest'].includes(name)?Date.now():null;
     run.bell=false;
+    $('run-message').textContent='';
   }
   function phasesDone() {return run.items.reduce((n,r)=>n+r.done.length,0);}
   function refresh() {
@@ -57,15 +58,21 @@ export function setupRunner() {
       phase('ready');persist();bell();render();return;
     }
     const current=row(), unit=current && spec(current).unit;
-    let seconds=Math.floor(phaseMs()/1000);
-    if(run.phase==='rest')seconds=Math.max(0,run.rest-seconds);
+    const elapsed=phaseMs()/1000;
+    let seconds=Math.floor(elapsed), fraction;
+    if(run.phase==='rest') {
+      seconds=Math.max(0,run.rest-seconds);
+      fraction=1-elapsed/run.rest;
+    }
     else if(run.phase==='work'&&isTimed(unit)){
       const target=current.target*(unit==='min'?60:1);
       if(seconds>=target&&!run.bell){run.bell=true;persist();bell();}
       seconds=Math.max(0,target-seconds);
-      if(run.bell)$('run-phase').textContent='目标时间已到，完成后记一组';
+      fraction=1-elapsed/target;
+      if(run.bell&&run.since!==null)$('run-phase').textContent='目标时间已到';
     } else if(run.phase==='end')seconds=Math.floor(run.bankedMs/1000);
     $('run-clock').textContent=clock(seconds);
+    if(fraction!==undefined)dial.style.setProperty('--filled',Math.max(0,fraction)*100+'%');
   }
   function resetActual() {
     const r=row();
@@ -80,9 +87,22 @@ export function setupRunner() {
     $('run-title').textContent=end?'训练完成':rest?'组间休息':ready?'准备下一组':entry.name;
     $('run-set').textContent=end?'已记录 '+phasesDone()+' 组':
       (work?'':'下一项 · '+entry.name+' · ')+'第 '+(current.done.length+1)+' / '+current.sets+' 组';
-    $('run-phase').textContent=paused?'已暂停':end?'本次训练用时':rest?'休息倒计时':ready?'休息结束':isTimed(entry.unit)?'本组倒计时':'本组用时';
+    const showDose=ready || (work&&!isTimed(entry.unit));
+    dial.classList.toggle('has-dose',showDose);
+    $('run-clock').hidden=ready;
+    $('run-dose').hidden=!showDose;
+    if(showDose)$('run-dose').textContent=current.target+' '+units[entry.unit];
+    $('run-phase').textContent=paused?'已暂停':end?'本次训练用时':rest?'休息倒计时':ready?'下一组目标':isTimed(entry.unit)?'本组倒计时':'本组用时';
     $('run-cue').textContent=work?entry.cue:end?'逐组记录将保存在你的训练手记。':ready?'准备好后再开始。':'调整呼吸，准备下一组。';
-    $('run-next').textContent=end?'':(work?'本组目标 · ':'下一组目标 · ')+current.target+' '+units[entry.unit]+(current.kg?' × '+current.kg+' kg':'');
+    const upNext=work && (current.done.length+1<current.sets ? current : run.items[run.index+1]);
+    const next=$('run-next');
+    if (work) {
+      const weight=current.kg?'本组负重 '+current.kg+' kg · ':'';
+      const restAfter=current.rest?'休息 '+current.rest+' 秒后，':'';
+      next.textContent=weight+(upNext?restAfter+'下一组练'+spec(upNext).name:'最后一组，完成后保存手记。');
+    } else {
+      next.textContent=end?'':'下一组 · '+current.target+' '+units[entry.unit]+(current.kg?' · '+current.kg+' kg':'');
+    }
     const demo=$('run-demo'), illustrated=work&&artwork[current.id];
     demo.hidden=!illustrated;
     if (!illustrated || demo.dataset.move!==current.id) {
@@ -91,6 +111,7 @@ export function setupRunner() {
     }
     const total=run.items.reduce((n,x)=>n+x.sets,0);
     $('run-progress-bar').style.width=(end?100:100*phasesDone()/total)+'%';
+    dial.style.setProperty('--filled','100%');
     $('run-actual').hidden=!work||isTimed(entry?.unit);
     $('actual-weight-field').hidden=!entry?.weighted;
     if(work){
@@ -102,6 +123,8 @@ export function setupRunner() {
     $('run-main').textContent=busy?'保存中…':end?'保存训练手记':paused?'继续计时':rest?'提前开始下一组':ready?'开始下一组':'完成本组';
     $('run-main').disabled=busy;
     $('run-pause').hidden=end||ready||paused;
+    $('extend-rest').hidden=!rest;
+    $('extend-rest').disabled=rest&&run.rest>=900;
     $('run-more').hidden=end;$('skip-ex').hidden=!work;
     dialog.dataset.phase=run.phase;
     tick(); refresh();
@@ -161,6 +184,12 @@ export function setupRunner() {
     completeSet();
   };
   $('run-pause').onclick=()=>{run.heldMs=phaseMs();run.since=null;persist();render();wakeLock?.release().catch(()=>{});};
+  $('extend-rest').onclick=()=>{
+    if(!run||run.phase!=='rest')return;
+    run.rest=Math.min(900,run.rest+15);
+    render();persist();
+    $('run-message').textContent='本次组间休息已调至 '+run.rest+' 秒';
+  };
   for(const [id,prop] of [['actual-target','actualTarget'],['actual-weight','actualKg']]){
     $(id).addEventListener('input',()=>{if(run){run[prop]=$(id).value;persist();}});
   }

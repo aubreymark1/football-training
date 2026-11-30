@@ -1,5 +1,5 @@
 import {root, $, el, catalog, regions, units, artwork, artUrl, moves, defaults, spec, prescription,
-  estimate, configureTarget, localRead, localWrite, postData, makeRecipe, writtenPlan} from './moves.js';
+  estimate, configureTarget, localRead, localWrite, postData, makeRecipe, writtenPlan, matchesSearch} from './moves.js';
 import {setupRunner} from './runner.js';
 
 const server = JSON.parse($('plan-data').textContent);
@@ -97,7 +97,7 @@ $('start').onclick = () => { save(); runner.start(plan); };
 $('resume').onclick = runner.open;
 
 for (const b of document.querySelectorAll('[data-open]')) b.onclick = () => {
-  if (b.dataset.open === 'library') { drawLibrary(); library.showModal(); }
+  if (b.dataset.open === 'library') { $('library-status').textContent=''; drawLibrary(); library.showModal(); }
   else { drawCoach(); coach.showModal(); }
 };
 for (const b of document.querySelectorAll('[data-close]')) b.onclick=()=>b.closest('dialog').close();
@@ -108,19 +108,36 @@ for (const [id, name] of Object.entries({all:'全部', ...catalog.groups})) {
 }
 function drawLibrary() {
   for (const b of filters.children) b.setAttribute('aria-pressed',String(b.dataset.filter===selected));
-  const q=$('exercise-search').value.trim().toLowerCase();
+  const q=$('exercise-search').value.trim();
   const matches=catalog.exercises.filter(x=>(selected==='all'||x.group===selected) &&
-    [x.name,x.id,x.gear,catalog.groups[x.group],...x.muscles,...x.regions.map(k=>regions[k]),...x.focus.map(k=>catalog.dimensions[k])].join(' ').toLowerCase().includes(q));
+    (!$('bodyweight-only').checked || x.gear.includes('徒手')) &&
+    (!$('illustrated-only').checked || artwork[x.id]) && matchesSearch(x,q));
   $('library-count').textContent=matches.length ? matches.length+' 个动作' : '没有找到匹配动作，可换个关键词或自定义。';
   const list=$('library-list'); list.replaceChildren();
   for (const x of matches) {
+    const line=el('div', undefined, 'catalog-line');
     const b=action('', 'catalog-item', ()=>openEditor(defaults(x.id)));
+    if (artwork[x.id]) {
+      const img=el('img'); img.alt=''; img.loading='lazy'; img.src=artUrl(x.id); b.append(img);
+    }
     const copy=el('span'); copy.append(el('strong',x.name),el('small',catalog.groups[x.group]+' · '+x.gear));
     const dose=el('span',x.sets+' × '+x.target+' '+units[x.unit], 'catalog-dose');
-    b.append(copy,dose); list.append(b);
+    const quick=action('＋', 'quick-add', ()=>{if(appendMove(defaults(x.id))){changed();draw();}});
+    quick.setAttribute('aria-label','按默认组数加入'+x.name); quick.title='按默认组数加入';
+    b.append(copy,dose); line.append(b,quick); list.append(line);
   }
 }
+function appendMove(row) {
+  if(plan.items.length>=40){
+    const feedback=edit.open ? $('edit-total') : $('library-status');
+    feedback.textContent='每份计划最多 40 个动作'; return false;
+  }
+  plan.items.push(row);
+  $('library-status').textContent='已加入'+spec(row).name+' · 计划共 '+plan.items.length+' 项';
+  return true;
+}
 $('exercise-search').oninput=drawLibrary;
+$('bodyweight-only').onchange=$('illustrated-only').onchange=drawLibrary;
 const f=editForm.elements;
 for (const [k,v] of Object.entries(units)) f.unit.add(new Option(v,k));
 for (const [k,v] of Object.entries(catalog.dimensions)) f.focus.add(new Option(v,k));
@@ -184,10 +201,8 @@ editForm.onsubmit=e=>{
     Object.assign(row,{name,unit:f.unit.value,focus:f.focus.value});
   }
   if(editIndex===-1) {
-    if(plan.items.length>=40){$('edit-total').textContent='每份计划最多 40 个动作';return;}
-    plan.items.push(row);
+    if(!appendMove(row))return;
   } else plan.items[editIndex]=row;
-  $('library-status').textContent='已加入 '+spec(row).name+' · 计划共 '+plan.items.length+' 项';
   changed(); draw(); edit.close();
 };
 let written=false;

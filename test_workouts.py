@@ -108,5 +108,7 @@ class Workouts(unittest.TestCase):
         html = self.member.get('/workouts', headers={'X-Forwarded-Prefix': '/football'}).get_data(as_text=True)
         self.assertIn('data-finish="/football/workouts/logs"', html)
         self.assertIn('/football/static/workout/planner.js', html)
+        for module in ('moves', 'runner'):
+            self.assertRegex(html, rf'"/football/static/workout/{module}\.js":\s*"/football/static/workout/{module}\.js\?v=\d+"')
         self.assertIn('/football/team/anthem', self.member.get('/team', headers={'X-Forwarded-Prefix': '/football'}).get_data(as_text=True))
         self.assertIn('lingnan-practice.mp3', self.member.get('/team/anthem').get_data(as_text=True))
