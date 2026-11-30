@@ -1,0 +1,25 @@
+<section class="body-analysis" data-body-map data-part-labels='{{ body_parts|tojson }}' aria-label="训练分布">
+  <header class="body-heading">
+    <h2>训练分布</h2>
+    <span class="heat-key" title="主练每组计 1，辅助每组计 0.5" aria-label="颜色越深，参与组数越多">少<span aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>多</span>
+  </header>
+  <div class="body-canvas" role="group" aria-label="射门、带球和接球的训练分布">
+    {% for pose,caption,alt in [('strike','射门','球员正面摆腿射门'),('drive','带球','球员背身带球突破'),('receive','接球','球员侧身抬脚接球')] %}
+      {% set image=url_for('static',filename='workout/athlete-' ~ pose ~ '.svg') %}
+      <figure data-figure="{{ pose }}">
+        <div class="pose-art"><img src="{{ image }}" alt="{{ alt }}" width="420" height="320"></div>
+        <figcaption>{{ caption }}</figcaption>
+      </figure>
+    {% endfor %}
+  </div>
+  <div class="body-reading">
+    <h3 data-region-label>全身</h3>
+    <p class="body-tally" data-tally aria-live="polite"></p>
+    <dl class="body-abilities" data-breakdown></dl>
+    {% if allow_browse %}<button class="body-browse" data-browse-part type="button" hidden></button>{% endif %}
+  </div>
+  <div class="body-filters filter-buttons" role="group" aria-label="按能力查看训练分布">
+    <button data-ability="" type="button" aria-pressed="true">全部能力</button>
+    {% for key,label in dimensions.items() %}<button data-ability="{{ key }}" type="button" aria-pressed="false">{{ label }}</button>{% endfor %}
+  </div>
+</section>

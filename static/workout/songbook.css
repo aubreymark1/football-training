@@ -1,0 +1,40 @@
+body.has-shell main.song-page{max-width:1080px;margin-inline:auto;padding-inline:clamp(18px,4.2vw,60px)}
+.songbook{color:var(--text-1)}.songbook [hidden]{display:none!important}
+.songbook button{border:0;border-radius:0;box-shadow:none;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.song-heading{position:sticky;top:56px;z-index:3;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line-strong);background:var(--bg-page);padding:14px 0 17px}
+.song-heading h1{margin:0;line-height:1;flex:1;min-width:0}
+.song-heading h1 svg{display:block;width:clamp(186px,26vw,315px);max-width:100%;height:auto}
+.song-back{display:grid;place-items:center;min-width:30px;min-height:44px;color:var(--text-2)}
+.song-back svg{width:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.songbook .song-play{display:grid;place-items:center;flex:none;width:46px;height:46px;padding:0;border-radius:50%;background:var(--text-1);color:var(--bg-page)}
+.song-play svg{width:18px;height:18px;fill:currentColor}.song-play:not([data-playing=true]) .play-glyph{transform:translateX(1px)}
+.pause-glyph,.song-play[data-playing=true] .play-glyph{display:none}.song-play[data-playing=true] .pause-glyph{display:block}
+.songbook .song-play[data-playing=true]{background:var(--accent);color:var(--accent-ink)}
+#song-error:empty{display:none}#song-error{color:var(--danger);margin:8px 0}
+.score-tools,.score-modes{display:flex;align-items:center;gap:20px}
+.score-tools{justify-content:space-between;border-bottom:1px solid var(--line);min-height:46px}
+.score-modes button{position:relative;min-height:46px;padding:0;color:var(--text-2);font-size:.94rem}
+.score-modes [aria-pressed=true]{color:var(--text-1);font-weight:600}
+.score-modes [aria-pressed=true]::after{content:"";position:absolute;bottom:0;left:0;right:0;height:2px;background:var(--accent)}
+.score-key{margin-left:auto;color:var(--text-2);font:.875rem var(--mono)}
+.songbook .score-row{display:block;text-align:left;width:100%;border-bottom:1px solid var(--line);padding:clamp(12px,1.5vw,19px) 0;-webkit-user-select:text;user-select:text}
+.music-systems{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(6px,1vw,14px)}
+.score-system{width:100%;height:auto;display:block;fill:currentColor;overflow:visible;scroll-margin-block:135px 74px}
+.score-system .stem,.score-system .staff-line{fill:none;stroke:currentColor;stroke-width:1.15}
+.score-system .staff-line{color:var(--text-2);opacity:.77;stroke-width:.85}
+.score-system .meter{font:700 17px Georgia,serif;text-anchor:middle}
+.score-system .degree{font:580 23px var(--mono);text-anchor:middle}
+.score-system .lyric-letter{font:500 19px var(--font);fill:currentColor}
+.score-note{fill:currentColor}.score-note.is-current{color:var(--accent)}.score-note.is-current .lyric-letter{font-weight:700}
+.playhead{color:var(--accent);fill:currentColor;pointer-events:none}
+.playhead path{fill:none;stroke:currentColor;stroke-width:1.4;opacity:.55}
+.notation-defs{position:absolute;width:0;height:0;overflow:hidden}
+#anthem[data-notation=staff] .numbered-notation,#anthem[data-notation=numbered] .staff-notation{display:none}
+.song-imprint{display:flex;justify-content:flex-end}
+.song-source{position:relative}.song-source summary{display:grid;place-items:center;width:42px;height:42px;list-style:none;cursor:pointer;color:var(--text-2)}
+.song-source summary::-webkit-details-marker{display:none}
+.song-source svg{width:19px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round}
+.song-source div{position:absolute;z-index:4;right:0;bottom:100%;min-width:13em;padding:10px 14px;line-height:1.8;background:var(--bg-raised);border:1px solid var(--line-strong)}
+.song-source a{text-decoration:underline;text-underline-offset:3px}
+@media(min-width:960px){.song-heading{top:0;padding-block:19px 23px}}
+@media(max-width:680px){body.has-shell main.song-page{padding-top:4px}.song-heading{gap:7px;padding-block:11px}.song-back{min-width:25px}.songbook .song-play{width:44px;height:44px}.music-systems{grid-template-columns:1fr;gap:0}.songbook .score-row{padding:6px 0}.score-system .lyric-letter{font-size:21px}}

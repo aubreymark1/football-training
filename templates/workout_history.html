@@ -1,0 +1,6 @@
+{% extends 'base.html' %}{% block title %}训练手记 · LINGNAN UNITED{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static',filename='workout/studio.css') }}">{% endblock %}
+{% block content %}<a class="back" href="{{ url_for('workout_studio') }}">个人训练场</a>
+<header class="studio-title"><h1>我的训练手记</h1></header>
+{% if rows %}{% include '_workout_rows.html' %}{% else %}<p class="plan-empty">还没有训练记录。</p>{% endif %}
+<nav class="studio-topline">{% if page>1 %}<a href="{{ url_for('workout_history',page=page-1) }}">上一页</a>{% endif %}{% if more %}<a href="{{ url_for('workout_history',page=page+1) }}">下一页</a>{% endif %}</nav>{% endblock %}

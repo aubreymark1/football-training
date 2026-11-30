@@ -90,7 +90,7 @@
       {% for r in records %}
         <div class="listrow">
           <div>
-            <strong>{{ r.title }}</strong>
+            <strong>{{ r.title }}</strong>{% if r.workout_id %} · <a class="section-link" href="{{ url_for('workout_log',log_id=r.workout_id) }}">查看逐组记录</a>{% endif %}
             <p>{{ r.week }}，{{ r.sport }}，{{ r.minutes }} 分钟</p>
             <p>强度：{{ r.level or '未评估' }}{% if r.level %} / 5{% endif %}{% if r.ai_text %}，{{ r.ai_text }}{% endif %}</p>
             {% if r.review_note %}

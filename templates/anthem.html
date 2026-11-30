@@ -1,0 +1,37 @@
+{% extends 'base.html' %}
+{% block title %}我们的队歌 · LINGNAN UNITED{% endblock %}
+{% block main_class %}wide song-page{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static',filename='workout/songbook.css') }}">
+<script defer src="{{ url_for('static',filename='workout/anthem.js') }}"></script>
+{% endblock %}
+{% block content %}
+<article id="anthem" class="songbook" data-notation="staff" data-score-end="{{ score_end }}">
+  <header class="song-heading">
+    <a class="song-back" href="{{ url_for('team') }}" aria-label="返回球队"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></a>
+    <h1 aria-label="我们的队歌"><span class="sr-only">我们的队歌</span>{% include '_anthem_title.svg' %}</h1>
+    <button id="song-play" class="song-play" type="button" aria-label="播放队歌" title="播放队歌" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="play-glyph" d="M7 4.5 20 12 7 19.5Z"/><path class="pause-glyph" d="M7 5h3.6v14H7zM14 5h3.6v14H14z"/></svg>
+    </button>
+  </header>
+  <audio id="song-audio" preload="none" playsinline src="{{ choir }}" aria-label="粤语队歌" hidden></audio>
+  <noscript><a href="{{ choir }}">播放队歌</a></noscript><p id="song-error" role="status"></p>
+  <div class="score-tools">
+    <div class="score-modes" role="group" aria-label="乐谱显示方式" hidden>
+      <button type="button" data-mode="staff" aria-pressed="true">五线谱</button><button type="button" data-mode="numbered" aria-pressed="false">简谱</button>
+    </div>
+    <span class="score-key">1 = A　4/4</span>
+  </div>
+  {% include '_anthem_symbols.html' %}
+  <div class="song-lines" lang="yue-Hans" aria-label="粤语词谱">
+    {% for systems in phrases %}
+    <button type="button" class="score-row" data-phrase="{{ loop.index0 }}" aria-label="{{ lyrics[loop.index0] }}" title="从第{{ ['一','二','三','四'][loop.index0] }}句起唱">
+      <span class="music-systems">{% for measures in systems %}{% include '_anthem_system.html' %}{% endfor %}</span>
+    </button>
+    {% endfor %}
+  </div>
+  <footer class="song-imprint"><details class="song-source"><summary aria-label="词曲与来源" title="词曲与来源"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 10.5v6m0-9v.6"/></svg></summary>
+    <div>曲 H. S. Thompson<br>陈辑五原词，集体改词<br><a href="{{ official }}" target="_blank" rel="noopener">学院原谱</a> · <a href="{{ choir }}">完整范唱</a></div>
+  </details></footer>
+</article>
+{% endblock %}

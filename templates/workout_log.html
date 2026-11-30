@@ -1,0 +1,23 @@
+{% extends 'base.html' %}{% block title %}{{ log.title }} · 训练手记{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static',filename='workout/studio.css') }}"><script type="module" src="{{ url_for('static',filename='workout/body-map.js') }}"></script>{% endblock %}
+{% block main_class %}wide studio-page{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('workout_history') if log.user_id == me.id else url_for('admin',section='review') }}">{{ '训练手记' if log.user_id == me.id else '审核列表' }}</a>
+<header class="studio-title"><p>{{ log.created[:10] }} · {{ '训练已保存' if not log.status else status_label(log.status) }}</p><h1>{{ log.title }}</h1></header>
+<div class="log-body">{% include '_workout_body.html' %}<script type="application/json" data-log-body>{{ summary.body_rows|tojson }}</script></div>
+<div class="result-strip"><div><strong>{{ (log.seconds//60) }}<small>分</small>{{ log.seconds%60 }}<small>秒</small></strong><span>训练计时</span></div><div><strong>{{ summary.totals.sets }}<small>组</small></strong><span>实际完成</span></div>
+{% if summary.totals.reps %}<div><strong>{{ summary.totals.reps }}<small>次</small></strong><span>累计重复</span></div>{% endif %}
+{% if summary.totals.kg %}<div><strong>{{ '%g'|format(summary.totals.kg) }}<small>kg</small></strong><span>外加重量 × 次数合计</span></div>{% endif %}
+{% if summary.totals.meters %}<div><strong>{{ '%g'|format(summary.totals.meters/1000) }}<small>km</small></strong><span>记录距离</span></div>{% endif %}
+{% if summary.totals.timed %}<div><strong>{{ '%g'|format(summary.totals.timed/60) }}<small>分</small></strong><span>定时动作累计</span></div>{% endif %}
+{% if log.effort %}<div><strong>{{ log.minutes*log.effort }}<small>AU</small></strong><span>打卡 {{ log.minutes }} 分钟 × 用力 {{ log.effort }}/10</span></div>{% endif %}</div>
+<div class="log-layout"><section><div class="studio-heading"><h2>逐组记录</h2></div><ol class="log-list">{% for x in summary.detail %}
+<li><h3>{{ x.name }}</h3>
+<table class="set-log"><thead><tr><th scope="col">组</th><th scope="col">计划</th><th scope="col">实做</th></tr></thead><tbody>
+{% for step in x.planned %}<tr><th scope="row">{{ loop.index }}</th><td>{{ step.target }} {{ x.unit }}{% if step.kg %} · {{ step.kg }} kg{% endif %}</td>
+<td>{% set actual=x.by_set.get(loop.index) %}{% if actual %}{{ actual.target }} {{ x.unit }}{% if actual.kg %} · {{ actual.kg }} kg{% endif %}{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></li>{% endfor %}</ol></section>
+</div>
+{% if not log.record_id %}<section id="proof"><div class="studio-heading"><h2>照片打卡</h2></div><p class="proof-hint">提交后管理员可查看逐组记录。</p>
+{% set action_url=url_for('free_training') %}{% set submit_label='提交球队审核' %}{% include '_record_form.html' %}</section>
+{% else %}<div class="notice"><span>{{ status_label(log.status) }}{% if log.review_note %} · {{ log.review_note }}{% endif %}</span><a href="{{ url_for('image',rid=log.record_id) }}" data-zoom>查看训练凭证</a></div>{% endif %}
+{% endblock %}
