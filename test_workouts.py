@@ -92,6 +92,24 @@ class Workouts(unittest.TestCase):
             self.assertEqual(self.post(self.member, '/workouts/plan', revision=1,
                                        payload=json.dumps(self.plan)).status_code, 400)
 
+    def test_out_of_order_sets_keep_their_numbers_in_the_log_and_totals(self):
+        row = dict(self.plan['items'][0], per_set={'3': {'kg': 15}},
+                   done=[{'set': 3, 'target': 6, 'kg': 17.5}, {'set': 1, 'target': 8, 'kg': 4}])
+        payload = dict(title='交替训练', seconds=65, token=str(uuid.uuid4()), items=[row])
+        def post():
+            return self.post(self.member, '/workouts/logs', payload=json.dumps(payload))
+        url = post().json['url']
+        self.assertEqual(post().json['url'],url)
+        html = self.member.get(url).get_data(as_text=True)
+        actuals = re.findall(r'<th scope="row">(\d+)</th><td>[^<]*</td>\s*<td>([^<]+)</td>', html)
+        self.assertEqual(actuals,[('1','8 次 · 4 kg'), ('2','—'), ('3','6 次 · 17.5 kg'), ('4','—')])
+        log = self.member.get('/workouts/logs').json['logs'][0]
+        self.assertEqual(log['items'][0]['done'],row['done'])
+        self.assertEqual((log['totals']['sets'],log['totals']['reps'],log['totals']['kg']),(2,14,137))
+        for bad in (3, 0, 5, True, '1'):
+            row['done'][1]['set'] = bad
+            self.assertEqual(post().status_code,400)
+
     def test_once_only_photo_link_and_review(self):
         _, url = self.finish()
         log_id = url.rsplit('/', 1)[1]
@@ -146,7 +164,7 @@ class Workouts(unittest.TestCase):
         html = self.member.get('/workouts', headers={'X-Forwarded-Prefix': '/football'}).get_data(as_text=True)
         self.assertIn('data-finish="/football/workouts/logs"', html)
         self.assertIn('/football/static/workout/planner.js', html)
-        for module in ('moves', 'runner', 'set-editor', 'body-map', 'move-media', 'motion/gym-motion', 'motion/field-motion'):
+        for module in ('moves', 'runner', 'run-session', 'set-editor', 'body-map', 'move-media', 'motion/gym-motion', 'motion/field-motion'):
             self.assertRegex(html, rf'"/football/static/workout/{module}\.js":\s*"/football/static/workout/{module}\.js\?v=\d+"')
         self.assertIn('/football/team/anthem', self.member.get('/team', headers={'X-Forwarded-Prefix': '/football'}).get_data(as_text=True))
         sheet = self.member.get('/team/anthem', headers={'X-Forwarded-Prefix':'/football'}).get_data(as_text=True)
@@ -181,6 +199,13 @@ class Workouts(unittest.TestCase):
         exercises = catalog['exercises']
         self.assertEqual(len(catalog['bodyOrder']), 12)
         self.assertEqual(len({x['id'] for x in exercises}), len(exercises))
+        equipment = catalog['equipment']
+        for ex in exercises:
+            self.assertTrue(ex['equipment'] and set(ex['equipment']) <= equipment.keys())
+        tags = {x['id']: set(x['equipment']) for x in exercises}
+        self.assertEqual(tags['hammer-curl'], {'dumbbell'})
+        self.assertTrue({'machine','plate_machine'} <= tags['leg-press'])
+        self.assertTrue({'cable','band'} <= tags['cable-low-to-high-lift'])
         bench = next(x for x in exercises if x['id']=='barbell-bench-press')
         self.assertEqual((bench['primaryPart'],bench['parts']['chest']),('chest',2))
         self.assertGreaterEqual(len(exercises),450)

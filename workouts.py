@@ -108,7 +108,17 @@ def normalize(payload, *, completed=False):
             done = raw.get('done')
             if not isinstance(done, list) or len(done) > entry['sets'] or any(not isinstance(s, dict) for s in done):
                 raise ValueError('完成组数有误')
-            entry['done'] = [dose(s, actual=True) for s in done]
+            numbered = set()
+            entry['done'] = []
+            for index, actual in enumerate(done, 1):
+                position = number(actual.get('set', index), 1, entry['sets'], whole=True)
+                if position in numbered:
+                    raise ValueError('同一组不能重复记录')
+                numbered.add(position)
+                result = dose(actual, actual=True)
+                if 'set' in actual:
+                    result['set'] = position
+                entry['done'].append(result)
         rows.append(entry)
     if completed and not any(row['done'] for row in rows):
         raise ValueError('至少记录一组实际完成的动作')
@@ -143,8 +153,9 @@ def summarize(items):
                 totals['timed'] += target * (60 if unit == 'min' else 1)
         planned = [dict(target=row['target'], kg=row['kg'], rest=row['rest']) |
                    row.get('per_set', {}).get(str(i), {}) for i in range(1, row['sets']+1)]
+        by_set = {actual.get('set', index): actual for index, actual in enumerate(sets, 1)}
         detail.append(dict(name=ex['name'], sets=row['sets'], target=row['target'], kg=row['kg'],
-                           unit=UNITS[unit], done=sets, planned=planned, varied=bool(row.get('per_set'))))
+                           unit=UNITS[unit], done=sets, by_set=by_set, planned=planned, varied=bool(row.get('per_set'))))
     return dict(totals=totals, focus=focus, regions=[s for s in REGIONS if s in regions], detail=detail, body_rows=body_rows)
 
 

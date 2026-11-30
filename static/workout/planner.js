@@ -131,8 +131,8 @@ function addMove(row){
   $('library-status').textContent='已加入'+spec(row).name;
   return true;
 }
-const filters = {part:'', group:''};
-const filterGroups = {part:$('part-filter'), group:$('group-filter')};
+const filters = {part:'', equipment:'', group:''};
+const filterGroups = {part:$('part-filter'), equipment:$('equipment-filter'), group:$('group-filter')};
 const library = $('library-list'), more = $('library-more');
 let results = [], shown = 0, counts = new Map(), lastGroup = '';
 function markChoices(which, value) {
@@ -142,8 +142,8 @@ function markChoices(which, value) {
   }
 }
 function browsePart(value) {
-  markChoices('part',value); markChoices('group','');
-  $('exercise-search').value=''; $('bodyweight-only').checked=false;
+  markChoices('part',value); markChoices('group',''); markChoices('equipment','');
+  $('exercise-search').value='';
   showView('library',true); $('tab-library').scrollIntoView({block:'nearest'});
 }
 for (const [which,bar] of Object.entries(filterGroups)) {
@@ -174,17 +174,19 @@ function nextPage() {
   library.append(batch); shown=end; more.hidden=shown>=results.length;
 }
 function renderLibrary() {
-  const query=$('exercise-search').value.trim(), bodyweight=$('bodyweight-only').checked;
+  const query=$('exercise-search').value.trim();
   const matches=catalog.exercises.filter(x=>(!filters.group || filters.group===x.group)
-    && (!filters.part || x.parts[filters.part]) && (!bodyweight || x.gear.includes('徒手')) && matchesSearch(x,query));
+    && (!filters.part || x.parts[filters.part]) && (!filters.equipment || x.equipment.includes(filters.equipment)) && matchesSearch(x,query));
   results=filters.part ? matches : catalog.bodyOrder.flatMap(part=>matches.filter(x=>x.primaryPart===part));
   shown=0;lastGroup='';counts=new Map();
   for(const r of plan.items)counts.set(r.id,(counts.get(r.id)||0)+1);
-  $('library-count').textContent = results.length ? (query || filters.part || filters.group || bodyweight ? results.length+' 个动作' : '') : '没有匹配动作';
+  const hint = $('equipment-hint');
+  hint.textContent = catalog.equipment[filters.equipment]?.hint || '';
+  hint.hidden = !hint.textContent;
+  $('library-count').textContent = results.length ? (query || filters.part || filters.group || filters.equipment ? results.length+' 个动作' : '') : '没有匹配动作';
   dropThumbnails(library);library.replaceChildren();nextPage();
 }
 $('exercise-search').oninput=renderLibrary;
-$('bodyweight-only').onchange=renderLibrary;
 more.onclick=nextPage;
 if ('IntersectionObserver' in window) {
   new IntersectionObserver(entries=>{

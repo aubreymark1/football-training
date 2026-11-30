@@ -114,7 +114,8 @@ export function matchesSearch(move, query) {
   if (!searchIndex.has(move.id)) {
     const words = [move.name, move.id, move.gear, move.cue, move.purpose, catalog.groups[move.group], ...move.muscles,
       ...Object.keys(move.parts || {}).map(key => catalog.bodyParts[key]), ...move.regions.map(key => regions[key]),
-      ...move.focus.map(key => catalog.dimensions[key]), ...Object.keys(aliases).filter(name => aliases[name] === move.id)];
+      ...move.focus.map(key => catalog.dimensions[key]), ...move.equipment.map(key => catalog.equipment[key].label),
+      ...Object.keys(aliases).filter(name => aliases[name] === move.id)];
     searchIndex.set(move.id, words.filter(Boolean).map(normalizeSearch).join('\n'));
   }
   const words = searchIndex.get(move.id);
