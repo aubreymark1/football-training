@@ -1,0 +1,199 @@
+import {root, $, spec, units, artwork, artUrl, configureTarget, localRead, localWrite, postData} from './moves.js';
+
+const clock = seconds => String(Math.floor(seconds / 60)).padStart(2,'0') + ':' + String(seconds % 60).padStart(2,'0');
+const isTimed = unit => unit === 'sec' || unit === 'min';
+export function setupRunner() {
+  const key = 'lu:workout:run:' + root.dataset.user;
+  const dialog = $('runner');
+  let run = localRead(key), busy = false, sound, tickId, wakeLock;
+  const row = () => run.items[run.index];
+  function persist() {
+    if (!localWrite(key,run)) $('run-message').textContent='此浏览器无法保留进度，请在本页完成训练。';
+  }
+  function phaseMs() {
+    const delta = run.since === null ? 0 : Math.max(0, Date.now()-run.since);
+    const ms=run.heldMs+delta;
+    return run.phase==='rest' ? Math.min(run.rest*1000,ms) : ms;
+  }
+  function phase(name) {
+    run.bankedMs += phaseMs();
+    run.phase=name; run.heldMs=0; run.since=['work','rest'].includes(name)?Date.now():null;
+    run.bell=false;
+  }
+  function phasesDone() {return run.items.reduce((n,r)=>n+r.done.length,0);}
+  function refresh() {
+    $('resume-box').hidden=!run;
+    $('start').hidden=!!run || $('plan-filled').hidden;
+    if(run)$('resume-title').textContent=run.title+(run.phase==='end'?' · 待保存':' · 进行中');
+  }
+  async function wake() {
+    if (!navigator.wakeLock || !dialog.open || !run || run.since === null || document.hidden || wakeLock) return;
+    try {
+      wakeLock=await navigator.wakeLock.request('screen');
+      const lock=wakeLock;
+      lock.addEventListener('release',()=>{if(wakeLock===lock)wakeLock=null;});
+      if (!dialog.open || !run || run.since===null) lock.release().catch(()=>{});
+    } catch {}
+  }
+  async function enableAudio() {
+    try {
+      const Audio=window.AudioContext||window.webkitAudioContext;
+      if(Audio){sound ||= new Audio(); if(sound.state==='suspended') await sound.resume();}
+    } catch {}
+  }
+  function bell() {
+    try {
+      if(sound?.state==='running'){
+        const tone=sound.createOscillator(), gain=sound.createGain();
+        tone.frequency.value=760; gain.gain.setValueAtTime(0.075,sound.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001,sound.currentTime+0.18);
+        tone.connect(gain); gain.connect(sound.destination); tone.start(); tone.stop(sound.currentTime+0.19);
+      }
+    } catch {}
+  }
+  function tick() {
+    if(!run) return;
+    if(run.phase==='rest' && phaseMs()>=run.rest*1000){
+      phase('ready');persist();bell();render();return;
+    }
+    const current=row(), unit=current && spec(current).unit;
+    let seconds=Math.floor(phaseMs()/1000);
+    if(run.phase==='rest')seconds=Math.max(0,run.rest-seconds);
+    else if(run.phase==='work'&&isTimed(unit)){
+      const target=current.target*(unit==='min'?60:1);
+      if(seconds>=target&&!run.bell){run.bell=true;persist();bell();}
+      seconds=Math.max(0,target-seconds);
+      if(run.bell)$('run-phase').textContent='目标时间已到，完成后记一组';
+    } else if(run.phase==='end')seconds=Math.floor(run.bankedMs/1000);
+    $('run-clock').textContent=clock(seconds);
+  }
+  function resetActual() {
+    const r=row();
+    if(!r) return;
+    run.actualTarget=r.target; run.actualKg=r.kg;
+  }
+  function render() {
+    if(!run)return;
+    const current=row(), entry=current && spec(current), work=run.phase==='work', rest=run.phase==='rest';
+    const ready=run.phase==='ready', end=run.phase==='end', paused=(work||rest)&&run.since===null;
+    $('run-kicker').textContent=run.title;
+    $('run-title').textContent=end?'训练完成':rest?'组间休息':ready?'准备下一组':entry.name;
+    $('run-set').textContent=end?'已记录 '+phasesDone()+' 组':
+      (work?'':'下一项 · '+entry.name+' · ')+'第 '+(current.done.length+1)+' / '+current.sets+' 组';
+    $('run-phase').textContent=paused?'已暂停':end?'本次训练用时':rest?'休息倒计时':ready?'休息结束':isTimed(entry.unit)?'本组倒计时':'本组用时';
+    $('run-cue').textContent=work?entry.cue:end?'逐组记录将保存在你的训练手记。':ready?'准备好后再开始。':'调整呼吸，准备下一组。';
+    $('run-next').textContent=end?'':(work?'本组目标 · ':'下一组目标 · ')+current.target+' '+units[entry.unit]+(current.kg?' × '+current.kg+' kg':'');
+    const demo=$('run-demo'), illustrated=work&&artwork[current.id];
+    demo.hidden=!illustrated;
+    if (!illustrated || demo.dataset.move!==current.id) {
+      demo.open=false; demo.dataset.move=illustrated?current.id:'';
+      $('run-demo-image').removeAttribute('src');
+    }
+    const total=run.items.reduce((n,x)=>n+x.sets,0);
+    $('run-progress-bar').style.width=(end?100:100*phasesDone()/total)+'%';
+    $('run-actual').hidden=!work||isTimed(entry?.unit);
+    $('actual-weight-field').hidden=!entry?.weighted;
+    if(work){
+      configureTarget($('actual-target'),entry.unit);
+      $('actual-label').textContent='实际完成（'+units[entry.unit]+'）';
+      $('actual-target').value=run.actualTarget??current.target;
+      $('actual-weight').value=run.actualKg??current.kg;
+    }
+    $('run-main').textContent=busy?'保存中…':end?'保存训练手记':paused?'继续计时':rest?'提前开始下一组':ready?'开始下一组':'完成本组';
+    $('run-main').disabled=busy;
+    $('run-pause').hidden=end||ready||paused;
+    $('run-more').hidden=end;$('skip-ex').hidden=!work;
+    dialog.dataset.phase=run.phase;
+    tick(); refresh();
+  }
+  function open() {
+    if(!run)return;
+    enableAudio();
+    if(!dialog.open)dialog.showModal();
+    $('run-message').textContent=''; render();wake();
+    clearInterval(tickId);tickId=setInterval(tick,250);
+  }
+  function start(plan) {
+    run=localRead(key)||run;
+    if(run){open();return;}
+    if(!plan.items.length)return;
+    run={token:crypto.randomUUID(),title:plan.title,items:plan.items.map(r=>({...r,done:[]})),
+      index:0, phase:'work',rest:0, bankedMs:0, heldMs:0,since:Date.now(),bell:false};
+    resetActual();persist();open();
+  }
+  function end() {
+    phase('end');persist();render();
+  }
+  async function saveLog() {
+    if(busy || !run)return;
+    busy=true;render();
+    try {
+      const seconds=Math.min(86400,Math.max(1,Math.round(run.bankedMs/1000)));
+      const data=await postData(root.dataset.finish,{payload:JSON.stringify({token:run.token,title:run.title,items:run.items,seconds})});
+      run=null;persist();location.assign(data.url);
+    } catch(err){$('run-message').textContent=err.message;}
+    finally{busy=false;if(run)render();}
+  }
+  function completeSet() {
+    const r=row(), entry=spec(r), unit=entry.unit;
+    let target, kg=0;
+    if(isTimed(unit)){
+      const seconds=Math.min(86400,Math.max(1,Math.round(phaseMs()/1000)));
+      target=unit==='min'?Number((seconds/60).toFixed(3)):seconds;
+    } else {
+      if(!$('actual-target').reportValidity())return;
+      target=Number($('actual-target').value);
+      if(entry.weighted){if(!$('actual-weight').reportValidity())return;kg=Number($('actual-weight').value)||0;}
+    }
+    r.done.push({target,kg});
+    if(r.done.length>=r.sets)run.index+=1;
+    if(run.index>=run.items.length){end();saveLog();return;}
+    run.rest=r.rest; phase(run.rest?'rest':'ready');resetActual();persist();render();
+  }
+  $('run-main').onclick=()=>{
+    if(!run)return;
+    enableAudio();
+    if(run.phase==='end'){saveLog();return;}
+    if(['rest','work'].includes(run.phase)&&run.since===null){
+      run.since=Date.now();persist();render();wake();return;
+    }
+    if(run.phase==='rest'||run.phase==='ready'){phase('work');resetActual();persist();render();wake();return;}
+    completeSet();
+  };
+  $('run-pause').onclick=()=>{run.heldMs=phaseMs();run.since=null;persist();render();wakeLock?.release().catch(()=>{});};
+  for(const [id,prop] of [['actual-target','actualTarget'],['actual-weight','actualKg']]){
+    $(id).addEventListener('input',()=>{if(run){run[prop]=$(id).value;persist();}});
+  }
+  function discardEmpty() {
+    if(!confirm('还没有记录已完成的组。结束这次计时？今日计划会保留。'))return false;
+    run=null;persist();dialog.close();refresh();return true;
+  }
+  $('skip-ex').onclick=()=>{
+    if(!run)return;
+    if(run.index===run.items.length-1 && !phasesDone()){discardEmpty();return;}
+    run.index+=1;
+    if(run.index>=run.items.length){end();return;}
+    phase('ready');resetActual();persist();render();$('run-more').open=false;
+  };
+  $('finish-early').onclick=()=>{
+    if(!phasesDone()){discardEmpty();return;}
+    if(confirm('结束计时并保留已完成的 '+phasesDone()+' 组？')){end();saveLog();}
+  };
+  $('run-demo').addEventListener('toggle',()=>{
+    const demo=$('run-demo'), img=$('run-demo-image');
+    if(demo.open&&demo.dataset.move) {
+      img.src=artUrl(demo.dataset.move, matchMedia('(prefers-reduced-motion: reduce)').matches?'webp':'gif');
+      img.alt=spec(row()).name+'动作示意';
+    } else img.removeAttribute('src');
+  });
+  $('fold-run').onclick=()=>dialog.close();
+  dialog.addEventListener('close',()=>{clearInterval(tickId); wakeLock?.release().catch(()=>{});refresh();});
+  window.addEventListener('storage',event=>{
+    if(event.key!==key)return;
+    run=localRead(key);refresh();
+    if(!run&&dialog.open)dialog.close();
+    else if(run&&dialog.open)render();
+  });
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&dialog.open&&run){tick();wake();}});
+  return {start,open,refresh};
+}

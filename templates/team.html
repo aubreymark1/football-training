@@ -3,6 +3,7 @@
 {% block main_class %}wide{% endblock %}
 {% block head %}
   <link rel="stylesheet" href="{{ url_for('static',filename='avatar.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static',filename='home.css') }}">
 {% endblock %}
 {% block content %}
   <header class="headline team-heading">
@@ -10,7 +11,8 @@
       <h1>球队</h1>
       <p class="page-lede">按累计训练积分排序，兑换礼品不影响名次</p>
     </div>
-    <a class="section-link" href="{{ url_for('training_sessions') }}">集体训练{% if plans_enabled %}与计划{% endif %} <span aria-hidden="true">→</span></a>
+    <div class="home-actions"><a class="smallbtn" href="{{ url_for('team_anthem') }}">学唱队歌</a>
+    <a class="section-link" href="{{ url_for('training_sessions') }}">集体训练{% if plans_enabled %}与计划{% endif %} <span aria-hidden="true">→</span></a></div>
   </header>
 
   <div class="rank-list mt-16">

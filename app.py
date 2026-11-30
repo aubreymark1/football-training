@@ -9,6 +9,7 @@ import site_updates
 import match_center
 import training_leave
 import match_leave
+import workouts
 import hashlib, hmac
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -80,6 +81,7 @@ def init():
         moments.init_schema(c)
         avatars.init_schema(c)
         match_center.init_schema(c)
+        workouts.init_schema(c)
         training_leave.init_schema(c)
         match_leave.init_schema(c, now())
         old=c.execute('SELECT code FROM invites ORDER BY rowid DESC LIMIT 1').fetchone()
@@ -249,7 +251,7 @@ def discard_cached_login():
 @app.after_request
 def no_cached_account_pages(response):
     endpoint = request.endpoint or ''
-    if endpoint != 'static' and (response.mimetype == 'text/html' or endpoint.startswith('passkey_')):
+    if endpoint != 'static' and (response.mimetype == 'text/html' or endpoint.startswith(('passkey_', 'workout_'))):
         response.headers['Cache-Control'] = 'private, no-store'
     return response
 
@@ -418,50 +420,81 @@ def home():
     exempt_all=bool(required) and all(t['exempt'] for t in required)
     update_notice = site_updates.CURRENT if u['update_seen'] < site_updates.CURRENT['version'] else None
     return render_template('home.html',tasks=tasks,required=required,modules=modules,has_bonus=any(items for _,_,items in modules),records=records,report=report,standing=mine,strip=strip,required_done=sum(1 for t in required if t['done'] or t['exempt']),exempt_all=exempt_all,fixtures=fixtures,update_notice=update_notice)
+def record_training(tid=None):
+    """Use one approval and photo pipeline for manual and guided training."""
+    uid = current()['id']
+    log_id = request.form.get('workout_id')
+    back = url_for('workout_log', log_id=log_id) if log_id else request.url
+    if log_id:
+        with db() as c:
+            log = workouts.own_log(c, log_id, uid)
+            if log['record_id']:
+                return redirect(back)
+    if request.form.get('moments_notice') != '1':
+        flash('提交页面已更新，请查看 Moments 可见范围后重新填写。', 'error')
+        return redirect(back)
+    sport, note = textfield('sport', 40), textfield('note')
+    minutes, effort = positive('minutes', 1, 1440), positive('effort', 1, 10)
+    photo = request.files.get('image')
+    if not sport or not photo or not photo.filename:
+        flash('请选择运动类型并上传截图。', 'error')
+        return redirect(back)
+    raw = photo.read()
+    suspect, reason = image_forensics.inspect_upload(raw)
+    from PIL import Image, ImageOps
+    try:
+        with Image.open(io.BytesIO(raw)) as image:
+            image.verify()
+        with Image.open(io.BytesIO(raw)) as image:
+            im = ImageOps.exif_transpose(image)
+            im.thumbnail((2400, 2400))
+            im = im.convert('RGB')
+    except Exception:
+        flash('图片无法识别，请上传有效的图片。', 'error')
+        return redirect(back)
+    filename = secrets.token_hex(20) + '.jpg'
+    dest = DATA / 'uploads' / filename
+    try:
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            if log_id:
+                if workouts.own_log(c, log_id, uid)['record_id']:
+                    return redirect(back)
+                choice = request.form.get('workout_task')
+                if tid is None and choice:
+                    task = c.execute('SELECT id FROM tasks WHERE id=? AND deleted=0 AND week=?', (choice, week())).fetchone()
+                    if not task:
+                        flash('这项任务已结束或已移除，请重新选择打卡任务。', 'error')
+                        return redirect(back)
+                    tid = task['id']
+            im.save(dest, 'JPEG', quality=85)
+            record = c.execute('INSERT INTO records(user_id,task_id,sport,minutes,effort,note,image,created,suspect,suspect_reason) VALUES(?,?,?,?,?,?,?,?,?,?)',
+                               (uid, tid, sport, minutes, effort, note, filename, now(), suspect, reason))
+            moments.record_post(c, record.lastrowid)
+            if log_id:
+                c.execute('UPDATE workout_logs SET record_id=? WHERE id=?', (record.lastrowid, log_id))
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+    flash('记录已提交，等待管理员审核。' if tid else '自主训练已提交，管理员会酌情给分。')
+    return redirect(back if log_id else url_for('home'))
+
+
 @app.route('/submit/<int:tid>',methods=['GET','POST'])
 @login_required
 def submit(tid):
     with db() as c: task=c.execute('SELECT * FROM tasks WHERE id=? AND deleted=0',(tid,)).fetchone()
     if not task: abort(404)
     if request.method=='POST':
-        if request.form.get('moments_notice')!='1':
-            flash('提交页面已更新，请查看 Moments 可见范围后重新填写。','error'); return redirect(request.url)
-        sport=textfield('sport',40); note=textfield('note'); minutes=positive('minutes',1,1440); effort=positive('effort',1,10)
-        f=request.files.get('image')
-        if not sport or not f or not f.filename: flash('请选择运动类型并上传截图。','error'); return redirect(request.url)
-        raw=f.stream.read(); f.stream.seek(0)
-        suspect,reason=image_forensics.inspect_upload(raw)
-        from PIL import Image, ImageOps
-        try:
-            im=Image.open(io.BytesIO(raw)); im.verify(); im=ImageOps.exif_transpose(Image.open(io.BytesIO(raw))); im.thumbnail((2400,2400)); im=im.convert('RGB')
-        except Exception: flash('图片无法识别，请上传有效的图片。','error'); return redirect(request.url)
-        filename=secrets.token_hex(20)+'.jpg'; im.save(DATA/'uploads'/filename,'JPEG',quality=85)
-        with db() as c:
-            record=c.execute('INSERT INTO records(user_id,task_id,sport,minutes,effort,note,image,created,suspect,suspect_reason) VALUES(?,?,?,?,?,?,?,?,?,?)',(current()['id'],tid,sport,minutes,effort,note,filename,now(),suspect,reason))
-            moments.record_post(c,record.lastrowid)
-        flash('记录已提交，等待管理员审核。'); return redirect(url_for('home'))
+        return record_training(tid)
     return render_template('submit.html',task=task)
+
+
 @app.route('/free', methods=['GET','POST'])
 @login_required
 def free_training():
     if request.method=='POST':
-        if request.form.get('moments_notice')!='1':
-            flash('提交页面已更新，请查看 Moments 可见范围后重新填写。','error'); return redirect(request.url)
-        sport=textfield('sport',40); note=textfield('note'); minutes=positive('minutes',1,1440); effort=positive('effort',1,10)
-        f=request.files.get('image')
-        if not sport or not f or not f.filename: flash('请选择运动类型并上传截图。','error'); return redirect(request.url)
-        raw=f.stream.read(); f.stream.seek(0)
-        suspect,reason=image_forensics.inspect_upload(raw)
-        from PIL import Image, ImageOps
-        try:
-            im=Image.open(io.BytesIO(raw)); im.verify(); im=ImageOps.exif_transpose(Image.open(io.BytesIO(raw))); im.thumbnail((2400,2400)); im=im.convert('RGB')
-        except Exception:
-            flash('图片无法识别，请上传有效的图片。','error'); return redirect(request.url)
-        filename=secrets.token_hex(20)+'.jpg'; im.save(DATA/'uploads'/filename,'JPEG',quality=85)
-        with db() as c:
-            record=c.execute('INSERT INTO records(user_id,task_id,sport,minutes,effort,note,image,created,suspect,suspect_reason) VALUES(?,?,?,?,?,?,?,?,?,?)',(current()['id'],None,sport,minutes,effort,note,filename,now(),suspect,reason))
-            moments.record_post(c,record.lastrowid)
-        flash('自主训练已提交，管理员会酌情给分。'); return redirect(url_for('home'))
+        return record_training()
     return render_template('free.html')
 @app.get('/image/<int:rid>')
 @login_required
@@ -520,7 +553,7 @@ def admin(section=None):
     scope={'pending':"r.status='pending'",'done':"r.status<>'pending'",'all':"1=1"}[view]
     where=scope+(" AND r.user_id=%d"%who if who else "")
     with db() as c:
-        records=c.execute("SELECT r.*,CASE WHEN u.deleted=1 THEN '已注销队员' ELSE u.name END AS name,u.real_name,coalesce(t.title,'自主训练') AS title,coalesce(t.kind,'free') AS kind,t.points,t.cap,coalesce(t.week,substr(r.created,1,10)) AS week,(t.id IS NOT NULL AND date(substr(r.created,1,10))>=date(t.week,'+7 days')) AS late FROM records r JOIN users u ON u.id=r.user_id LEFT JOIN tasks t ON t.id=r.task_id WHERE "+where+" ORDER BY r.id DESC LIMIT 100").fetchall()
+        records=c.execute("SELECT r.*,(SELECT w.id FROM workout_logs w WHERE w.record_id=r.id) workout_id,CASE WHEN u.deleted=1 THEN '已注销队员' ELSE u.name END AS name,u.real_name,coalesce(t.title,'自主训练') AS title,coalesce(t.kind,'free') AS kind,t.points,t.cap,coalesce(t.week,substr(r.created,1,10)) AS week,(t.id IS NOT NULL AND date(substr(r.created,1,10))>=date(t.week,'+7 days')) AS late FROM records r JOIN users u ON u.id=r.user_id LEFT JOIN tasks t ON t.id=r.task_id WHERE "+where+" ORDER BY r.id DESC LIMIT 100").fetchall()
         players=c.execute("SELECT u.id,u.name,u.real_name,count(*) AS n FROM records r JOIN users u ON u.id=r.user_id WHERE "+scope+" GROUP BY u.id ORDER BY u.name").fetchall()
         tasks=c.execute('SELECT * FROM tasks WHERE deleted=0 ORDER BY week DESC,id DESC LIMIT 50').fetchall(); users=c.execute('SELECT id,name,role,active,email,email_verified,real_name,is_captain,joined_week FROM users WHERE deleted=0 ORDER BY name').fetchall(); rewards=c.execute('SELECT * FROM rewards WHERE deleted=0 ORDER BY id DESC').fetchall()
         orders=c.execute("SELECT x.*,CASE WHEN u.deleted=1 THEN '已注销队员' ELSE u.name END AS user_name,r.name reward_name FROM redemptions x JOIN users u ON u.id=x.user_id JOIN rewards r ON r.id=x.reward_id ORDER BY x.id DESC LIMIT 100").fetchall(); invites=c.execute("SELECT value AS code FROM app_settings WHERE key='team_invite'").fetchall()
@@ -769,7 +802,7 @@ def member_email(uid):
 @login_required
 def history(section=None):
     with db() as c:
-        records=c.execute("SELECT r.*,coalesce(l.amount,0) AS earned_points,(l.id IS NOT NULL) AS has_points_entry,coalesce(t.kind,'free') AS task_kind,coalesce(t.title,'自主训练') AS title,coalesce(t.week,substr(r.created,1,10)) AS week FROM records r LEFT JOIN tasks t ON t.id=r.task_id LEFT JOIN ledger l ON l.record_id=r.id WHERE r.user_id=? ORDER BY r.id DESC",(current()['id'],)).fetchall()
+        records=c.execute("SELECT r.*,(SELECT w.id FROM workout_logs w WHERE w.record_id=r.id) workout_id,coalesce(l.amount,0) AS earned_points,(l.id IS NOT NULL) AS has_points_entry,coalesce(t.kind,'free') AS task_kind,coalesce(t.title,'自主训练') AS title,coalesce(t.week,substr(r.created,1,10)) AS week FROM records r LEFT JOIN tasks t ON t.id=r.task_id LEFT JOIN ledger l ON l.record_id=r.id WHERE r.user_id=? ORDER BY r.id DESC",(current()['id'],)).fetchall()
         reports=c.execute('SELECT * FROM reports WHERE user_id=? ORDER BY week DESC',(current()['id'],)).fetchall()
         past_tasks=c.execute('SELECT * FROM tasks WHERE deleted=0 AND week<? ORDER BY week DESC,id DESC LIMIT 100',(week(),)).fetchall()
         trend=training_trend(c,current()['id'])
@@ -1161,6 +1194,7 @@ lottery.register(app, db=db, current=current, login_required=login_required, now
 match_center.register(app, db=db, current=current, login_required=login_required, now=now)
 training_leave.register(app, db=db, current=current, login_required=login_required, now=now,
                         week=week, plans_enabled=plans_enabled)
+workouts.register(app, db=db, current=current, login_required=login_required, now=now, week=week)
 match_leave.register(app, db=db, current=current, login_required=login_required, now=now)
 if __name__=='__main__':
     import argparse

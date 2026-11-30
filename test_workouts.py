@@ -1,0 +1,112 @@
+"""Regression coverage for saved doses and the existing photo approval path."""
+import io
+import json
+import os
+import tempfile
+import unittest
+import uuid
+
+os.environ['TEAM_DATA_DIR'] = tempfile.mkdtemp(prefix='club_workouts_')
+os.environ['TEAM_SECRET'] = 'workout-test'
+from PIL import Image
+import app as club
+
+
+class Workouts(unittest.TestCase):
+    def setUp(self):
+        with club.db() as c:
+            ids = [c.execute('INSERT INTO users(name,password,role) VALUES(?,?,?)',
+                             (str(uuid.uuid4()), 'fixture', role)).lastrowid
+                   for role in ('member', 'member', 'admin')]
+        self.member, self.other, self.admin = [self.account(uid) for uid in ids]
+        self.plan = {'title': '球场力量', 'items': [
+            {'id': 'pull-up', 'sets': 4, 'target': 10, 'kg': 2.5, 'rest': 90},
+            {'id': 'cycle', 'sets': 1, 'target': 4.5, 'rest': 0},
+            {'id': 'hike', 'unit': 'min', 'sets': 1, 'target': 15, 'rest': 0}]}
+
+    def account(self, uid):
+        client = club.app.test_client()
+        with client.session_transaction() as session:
+            session.update(uid=uid, version=0, csrf='fixture-token')
+        return client
+
+    def post(self, client, path, **data):
+        return client.post(path, data={'csrf': 'fixture-token', **data})
+
+    def finish(self):
+        plan = json.loads(json.dumps(self.plan))
+        for item, actual in zip(plan['items'], [
+                [{'target': 8, 'kg': 2.5}, {'target': 9, 'kg': 5}], [{'target': 3.7}], [{'target': 2.5}]]):
+            item['done'] = actual
+        plan.update(token=str(uuid.uuid4()), seconds=600)
+        response = self.post(self.member, '/workouts/logs', payload=json.dumps(plan))
+        self.assertEqual(response.status_code, 200, response.data)
+        return plan, response.json['url']
+
+    def test_owned_plan_revision_and_ranges(self):
+        self.assertEqual(club.app.test_client().get('/workouts').status_code, 302)
+        self.assertEqual(self.member.get('/workouts/catalog').status_code, 200)
+        post = lambda revision, payload: self.post(self.member, '/workouts/plan', revision=revision, payload=json.dumps(payload))
+        self.assertEqual(post(0, self.plan).json['revision'], 1)
+        self.assertEqual(post(0, self.plan).status_code, 409)
+        self.assertEqual(len(self.member.get('/workouts/plan').json['items']), 3)
+        self.assertEqual(self.other.get('/workouts/plan').json['items'], [])
+        self.plan['items'][0]['target'] = 1.5
+        self.assertEqual(post(1, self.plan).status_code, 400)
+        self.plan['items'][0].update(target=5, unit='km')
+        self.assertEqual(post(1, self.plan).status_code, 400)
+        self.assertEqual(self.member.post('/workouts/plan', data={'revision': 1}).status_code, 400)
+
+    def test_actuals_and_finish_retries(self):
+        plan, url = self.finish()
+        self.assertEqual(self.post(self.member, '/workouts/logs', payload=json.dumps(plan)).json['url'], url)
+        self.assertEqual(self.other.get(url).status_code, 404)
+        self.assertEqual(self.admin.get(url).status_code, 404)
+        self.assertEqual(self.other.get('/workouts/logs').json['logs'], [])
+        logs = self.member.get('/workouts/logs').json['logs']
+        self.assertEqual(len(logs), 1)
+        self.assertEqual(logs[0]['totals'], dict(sets=4, reps=17, kg=65, meters=3700, timed=150))
+        self.assertIsNone(logs[0]['session_load'])
+        plan['seconds'] += 1
+        self.assertEqual(self.post(self.member, '/workouts/logs', payload=json.dumps(plan)).status_code, 409)
+
+    def test_once_only_photo_link_and_review(self):
+        _, url = self.finish()
+        log_id = url.rsplit('/', 1)[1]
+        fields = dict(workout_id=log_id, sport='力量', minutes='10', effort='6', moments_notice='1')
+        with club.db() as c:
+            fields['workout_task'] = c.execute("INSERT INTO tasks(title, detail, week, kind) VALUES('试训','',?,'required')",
+                                               (club.week(),)).lastrowid
+        self.assertEqual(self.post(self.other, '/free', **fields).status_code, 404)
+        self.assertEqual(self.post(self.member, '/free', **fields).location, url)
+        bad = io.BytesIO(b'invalid image')
+        self.post(self.member, '/free', image=(bad, 'bad.png'), **fields)
+        self.assertIsNone(self.member.get('/workouts/logs').json['logs'][0]['status'])
+        proof = io.BytesIO()
+        Image.new('RGB', (8, 8), 'green').save(proof, format='PNG')
+        proof.seek(0)
+        self.assertEqual(self.post(self.member, '/free', image=(proof, 'pitch.png'), **fields).location, url)
+        self.assertEqual(self.post(self.member, '/free', **fields).location, url)
+        with club.db() as c:
+            row = c.execute('SELECT r.* FROM records r JOIN workout_logs w ON w.record_id=r.id WHERE w.id=?',
+                            (log_id,)).fetchone()
+            self.assertEqual(row['task_id'], fields['workout_task'])
+            self.assertEqual(c.execute('SELECT count(*) FROM records WHERE user_id=?', (row['user_id'],)).fetchone()[0], 1)
+            self.assertEqual(c.execute('SELECT count(*) FROM moment_posts WHERE record_id=?', (row['id'],)).fetchone()[0], 1)
+        self.assertEqual(self.admin.get(url).status_code, 200)
+        self.assertEqual(self.other.get(url).status_code, 404)
+        self.post(self.admin, '/admin/review/%d' % row['id'], action='approved')
+        data = self.member.get('/workouts/logs').json['logs'][0]
+        self.assertEqual((data['status'], data['session_load']), ('approved', 60))
+        self.assertIn(url.encode(), self.member.get('/history').data)
+
+    def test_rendering_under_production_prefix(self):
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        original = club.app.wsgi_app
+        club.app.wsgi_app = ProxyFix(original, x_prefix=1)
+        self.addCleanup(setattr, club.app, 'wsgi_app', original)
+        html = self.member.get('/workouts', headers={'X-Forwarded-Prefix': '/football'}).get_data(as_text=True)
+        self.assertIn('data-finish="/football/workouts/logs"', html)
+        self.assertIn('/football/static/workout/planner.js', html)
+        self.assertIn('/football/team/anthem', self.member.get('/team', headers={'X-Forwarded-Prefix': '/football'}).get_data(as_text=True))
+        self.assertIn('lingnan-practice.mp3', self.member.get('/team/anthem').get_data(as_text=True))
