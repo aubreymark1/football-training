@@ -1,36 +1,32 @@
 {% extends 'base.html' %}
-{% block title %}岭南学院院歌 · LINGNAN UNITED{% endblock %}
-{% block main_class %}wide studio-page song-page{% endblock %}
+{% block title %}我们的队歌 · LINGNAN UNITED{% endblock %}
+{% block body_class %}songbook-shell{% endblock %}
+{% block main_class %}wide song-page{% endblock %}
 {% block head %}
-<link rel="stylesheet" href="{{ url_for('static',filename='workout/studio.css') }}">
-<link rel="preload" as="image" href="{{ url_for('anthem_print') }}">
-<script defer src="{{ url_for('static',filename='workout/lettering.js') }}"></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='workout/songbook.css') }}">
 <script defer src="{{ url_for('static',filename='workout/anthem.js') }}"></script>
 {% endblock %}
 {% block content %}
-<nav class="studio-topline"><a class="back" href="{{ url_for('team') }}">球队</a><a href="{{ official }}" target="_blank" rel="noopener">学院原谱</a></nav>
-<header class="anthem-mast"><h1>岭南学院院歌</h1></header>
-<div id="anthem" data-notation="staff" data-language="cantonese" data-print="{{ url_for('anthem_print') }}" data-choir="{{ choir }}" data-piano="{{ url_for('static',filename='workout/lingnan-practice.mp3') }}">
-  <div class="song-player">
-    <div class="track-controls">
-      <select id="song-source" aria-label="音轨"><option value="piano">钢琴导唱</option><option value="choir">粤语范唱</option></select>
-      <div class="transport-options"><select id="song-speed" aria-label="播放速度"><option value=".75">0.75×</option><option value="1" selected>1×</option><option value="1.15">1.15×</option></select>
-      <button id="song-loop" type="button" aria-pressed="false">单句循环</button></div>
-    </div>
-    <audio id="song-audio" controls preload="metadata" playsinline src="{{ url_for('static',filename='workout/lingnan-practice.mp3') }}" aria-label="院歌播放器"></audio>
-    <p class="studio-note song-message" id="song-error" role="status"></p>
-  </div>
-  <div class="score-tools"><div class="notation-switch" aria-label="记谱方式" role="group"><button id="show-staff" type="button" aria-pressed="true">五线谱</button><button id="show-degrees" type="button" aria-pressed="false">简谱</button></div>
-  <select id="song-language" aria-label="歌词版本"><option value="cantonese">粤语词</option><option value="mandarin">普通话词</option></select></div>
+<article id="anthem" class="songbook" data-notation="lyrics">
+  <header class="song-cover">
+    <a class="song-back" href="{{ url_for('team') }}" aria-label="返回球队"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg></a>
+    <div class="song-identity"><h1 aria-label="我们的队歌"><span class="song-hand">我们的</span><span class="song-display">队歌</span></h1>
+    <button id="song-play" class="song-play" type="button" aria-label="播放队歌" title="播放队歌" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path class="play-glyph" d="M7 4.5 20 12 7 19.5Z"/><path class="pause-glyph" d="M7 5h3.6v14H7zM14 5h3.6v14H14z"/></svg></button></div>
+    <img class="song-woodcut" src="{{ url_for('static',filename='workout/songbook-woodcut.webp') }}" width="920" height="613" alt="">
+  </header>
+  <audio id="song-audio" preload="none" playsinline src="{{ choir }}" aria-label="粤语队歌" hidden></audio>
+  <noscript><a class="song-nojs" href="{{ choir }}">播放队歌</a></noscript>
+  <p id="song-error" role="status"></p>
   {% include '_anthem_symbols.html' %}
-  <div class="score-key" aria-label="A 大调，四四拍">1 = A <span>4/4</span></div>
-  <div class="engraved-score" aria-label="岭南学院院歌词谱">
-  {% for systems in phrases %}<button type="button" class="score-row" data-phrase="{{ loop.index0 }}" aria-label="从第{{ ['一','二','三','四'][loop.index0] }}句播放">
-    <span class="phrase-number" aria-hidden="true">{{ '%02d'|format(loop.index) }}</span>
-    <span class="music-systems">{% for measures in systems %}{% include '_anthem_system.html' %}{% endfor %}</span>
-  </button>{% endfor %}</div>
-  <p id="letter-status" class="studio-note song-message" role="status"></p>
-  <footer class="song-credit">曲 · H. S. Thompson　原词 · 陈辑五　集体改词</footer>
-</div>
-<script type="application/json" id="letter-boxes">{{ letters|tojson }}</script>
+  <div class="song-lines" lang="yue-Hans" aria-label="队歌词谱">{% for systems in phrases %}{% set idx=loop.index0 %}{% set words=lyrics[idx] %}
+    <button type="button" class="score-row" data-phrase="{{ idx }}" aria-labelledby="verse-{{ idx }}" title="从第{{ ['一','二','三','四'][idx] }}句播放">
+      <span id="verse-{{ idx }}" class="lyric-line">{% for word in [words[:4],words[4:8],words[8:]] %}<span class="lyric-group">{{ word }}</span>{% endfor %}</span>
+      <span class="music-systems">{% for measures in systems %}{% include '_anthem_system.html' %}{% endfor %}</span>
+    </button>{% endfor %}
+  </div>
+  <footer class="song-imprint">
+    <div class="score-links"><button id="song-view" type="button" aria-pressed="false" hidden>看乐谱</button><button id="score-kind" type="button" hidden>切到简谱</button><span class="score-key">1 = A　4/4</span></div>
+    <details class="song-source"><summary aria-label="词曲与来源" title="词曲与来源"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 10.5v6m0-9v.6"/></svg></summary><div>曲 H. S. Thompson<br>陈辑五原词，集体改词<br><a href="{{ official }}" target="_blank" rel="noopener">学院原谱</a></div></details>
+  </footer>
+</article>
 {% endblock %}

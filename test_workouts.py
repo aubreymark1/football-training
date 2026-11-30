@@ -2,6 +2,8 @@
 import io
 import json
 import os
+import re
+from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -144,18 +146,51 @@ class Workouts(unittest.TestCase):
         html = self.member.get('/workouts', headers={'X-Forwarded-Prefix': '/football'}).get_data(as_text=True)
         self.assertIn('data-finish="/football/workouts/logs"', html)
         self.assertIn('/football/static/workout/planner.js', html)
-        for module in ('moves', 'runner', 'set-editor'):
+        for module in ('moves', 'runner', 'set-editor', 'body-map'):
             self.assertRegex(html, rf'"/football/static/workout/{module}\.js":\s*"/football/static/workout/{module}\.js\?v=\d+"')
         self.assertIn('/football/team/anthem', self.member.get('/team', headers={'X-Forwarded-Prefix': '/football'}).get_data(as_text=True))
         sheet = self.member.get('/team/anthem', headers={'X-Forwarded-Prefix':'/football'}).get_data(as_text=True)
-        self.assertIn('lingnan-practice.mp3', sheet)
+        self.assertIn('我们的队歌', sheet)
+        self.assertIn('data-notation="lyrics"', sheet)
+        self.assertEqual(sheet.count('class="lyric-group"'), 12)
+        for control in ('song-speed','song-loop','song-language','song-source" type="button"','<select','lettering.js'):
+            self.assertNotIn(control,sheet)
         self.assertIn('/football/team/anthem/voice.m4a', sheet)
-        self.assertIn('/football/team/anthem/print', sheet)
+        self.assertNotIn('/football/team/anthem/print', sheet)
         self.assertEqual(sheet.count('data-bar='), 16)
-        self.assertEqual(sheet.count('class="lyric-letter"'), 104)
+        self.assertEqual(sheet.count('class="lyric-letter"'), 52)
+        lines = [''.join(re.findall(r'<span class="lyric-group">(.*?)</span>', verse)) for verse in
+                 re.findall(r'<span id="verse-\d+" class="lyric-line">(.*?)</span>\s*<span class="music-systems">',sheet,re.S)]
+        import anthem_score
+        self.assertEqual(lines, anthem_score.DATA['lyrics'])
         self.assertEqual(sheet.count('<audio'), 1)
         self.assertNotIn('<video', sheet)
-        import anthem_score
         reply = self.member.get('/team/anthem/voice.m4a', headers={'Range':'bytes=2-4'})
         self.assertEqual((reply.status_code, reply.mimetype, reply.data), (206, 'audio/mp4', anthem_score.HEADER[2:5]))
         self.assertEqual(self.member.get('/team/anthem/voice.m4a', headers={'Range':'bytes=99999999-'}).status_code, 416)
+
+    def test_catalogue_art_and_body_parts(self):
+        catalog = self.member.get('/workouts/catalog').json
+        exercises = catalog['exercises']
+        self.assertEqual(len(catalog['bodyOrder']), 12)
+        self.assertEqual(len({x['id'] for x in exercises}), len(exercises))
+        bench = next(x for x in exercises if x['id']=='barbell-bench-press')
+        self.assertEqual((bench['primaryPart'],bench['parts']['chest']),('chest',2))
+        self.assertGreaterEqual(len(exercises),200)
+        for ex in exercises:
+            self.assertIn(ex['primaryPart'],ex['parts'])
+            self.assertEqual(ex['parts'][ex['primaryPart']],2)
+            self.assertTrue(ex['art']['alt'])
+            self.assertTrue((Path(__file__).parent/'static/workout'/ex['art']['image']).is_file(),ex['id'])
+
+    def test_body_map_uses_completed_sets_and_custom_part(self):
+        row = {'id':'custom','name':'球门前步法','part':'feet','focus':'speed','unit':'sec',
+               'sets':4,'target':30,'rest':30,'done':[{'target':20},{'target':25}]}
+        payload = {'title':'步法','seconds':60,'token':str(uuid.uuid4()),'items':[row]}
+        response = self.post(self.member,'/workouts/logs',payload=json.dumps(payload))
+        self.assertEqual(response.status_code,200)
+        page = self.member.get(response.json['url']).get_data(as_text=True)
+        rows = json.loads(re.search(r'<script type="application/json" data-log-body>(.*?)</script>',page).group(1))
+        self.assertEqual(rows,[{'sets':2,'focus':['speed'],'parts':{'feet':2}}])
+        row['part']='unknown'
+        self.assertEqual(self.post(self.member,'/workouts/plan',revision=0,payload=json.dumps(payload)).status_code,400)

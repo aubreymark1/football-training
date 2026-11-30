@@ -8,6 +8,11 @@ from flask import Response, abort, jsonify, render_template, request, url_for
 import anthem_score
 
 CATALOG = json.loads(Path(__file__).with_name('workout_catalog.json').read_text(encoding='utf-8'))
+ILLUSTRATIONS = json.loads(Path(__file__).with_name('workout_illustrations.json').read_text(encoding='utf-8'))
+CATALOG['bodyOrder'] = list(CATALOG['bodyParts'])
+for exercise in CATALOG['exercises']:
+    exercise['primaryPart'] = next(iter(exercise['parts']))
+    exercise['art'] = ILLUSTRATIONS[exercise['id']]
 EXERCISES = {item['id']: item for item in CATALOG['exercises']}
 UNITS = {'reps': '次', 'sec': '秒', 'min': '分钟', 'm': '米', 'km': '公里'}
 LIMITS = {'reps': 2000, 'sec': 86400, 'min': 1440, 'm': 200000, 'km': 200}
@@ -54,6 +59,10 @@ def normalize(payload, *, completed=False):
             if not isinstance(unit, str) or unit not in UNITS or not isinstance(focus, str) or focus not in CATALOG['dimensions']:
                 raise ValueError('请选择自定义动作的计量方式和训练方向')
             entry.update(name=label(raw.get('name'), 30), unit=unit, focus=focus)
+            if raw.get('part'):
+                if not isinstance(raw['part'], str) or raw['part'] not in CATALOG['bodyParts']:
+                    raise ValueError('请选择有效的训练部位')
+                entry['part'] = raw['part']
         elif key in EXERCISES:
             ex = EXERCISES[key]
             unit = raw.get('unit', ex['unit'])
@@ -106,13 +115,15 @@ def summarize(items):
     focus = {key: 0 for key in CATALOG['dimensions']}
     totals = {'sets': 0, 'reps': 0, 'kg': 0, 'meters': 0, 'timed': 0}
     regions = set()
-    detail = []
+    detail, body_rows = [], []
     for row in items:
         ex = EXERCISES.get(row['id']) or row
         sets = row['done']
         unit = row.get('unit', ex['unit'])
         if sets:
             areas = [ex['focus']] if row['id'] == 'custom' else ex['focus']
+            parts = ex.get('parts') or ({row['part']:2} if row.get('part') else {})
+            body_rows.append(dict(sets=len(sets), parts=parts, focus=areas))
             regions.update(ex.get('regions', []))
             for index, key in enumerate(areas):
                 focus[key] += len(sets) * (2 if index == 0 else 1)
@@ -130,7 +141,7 @@ def summarize(items):
                    row.get('per_set', {}).get(str(i), {}) for i in range(1, row['sets']+1)]
         detail.append(dict(name=ex['name'], sets=row['sets'], target=row['target'], kg=row['kg'],
                            unit=UNITS[unit], done=sets, planned=planned, varied=bool(row.get('per_set'))))
-    return dict(totals=totals, focus=focus, regions=[s for s in REGIONS if s in regions], detail=detail)
+    return dict(totals=totals, focus=focus, regions=[s for s in REGIONS if s in regions], detail=detail, body_rows=body_rows)
 
 
 def plan_for(c, uid):
@@ -154,10 +165,8 @@ def register(app, *, db, current, login_required, now, week):
         uid = current()['id']
         with db() as c:
             plan = plan_for(c, uid)
-            recent = c.execute('''SELECT w.id,w.title,w.seconds,w.created,r.status FROM workout_logs w
-                LEFT JOIN records r ON r.id=w.record_id WHERE w.user_id=? ORDER BY w.created DESC,w.rowid DESC LIMIT 4''',
-                (uid,)).fetchall()
-        return render_template('workouts.html', catalog=CATALOG, plan=plan, recent=recent)
+        return render_template('workouts.html', catalog=CATALOG, plan=plan, body_parts=CATALOG['bodyParts'],
+                               dimensions=CATALOG['dimensions'])
 
     @app.get('/workouts/catalog')
     @login_required
@@ -250,14 +259,14 @@ def register(app, *, db, current, login_required, now, week):
                               (week(),)).fetchall() if row['user_id']==user['id'] and not row['record_id'] else []
         summary = summarize(json.loads(row['items']))
         return render_template('workout_log.html', log=row, summary=summary, dimensions=CATALOG['dimensions'],
-                               regions=REGIONS, tasks=tasks, minutes=max(1, math.ceil(row['seconds']/60)))
+                               body_parts=CATALOG['bodyParts'], tasks=tasks, minutes=max(1, math.ceil(row['seconds']/60)))
 
     @app.get('/team/anthem')
     @login_required
     def team_anthem():
         return render_template('anthem.html', official=anthem_score.OFFICIAL,
                                choir=url_for('anthem_voice'), phrases=anthem_score.layout(),
-                               letters=anthem_score.DATA['letters'])
+                               lyrics=anthem_score.DATA['lyrics'])
 
     @app.get('/team/anthem/voice.m4a')
     @login_required
@@ -277,13 +286,3 @@ def register(app, *, db, current, login_required, now, week):
             status = 206
         headers['Content-Length'] = str(stop-start)
         return Response(anthem_score.voice_range(start, stop), status=status, headers=headers, mimetype='audio/mp4')
-
-    @app.get('/team/anthem/print')
-    @login_required
-    def anthem_print():
-        try:
-            data=anthem_score.source_print()
-        except (OSError, ValueError):
-            abort(502)
-        return Response(data, mimetype='image/jpeg',
-                        headers={'Cache-Control':'private, max-age=86400'})

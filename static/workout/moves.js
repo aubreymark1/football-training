@@ -1,18 +1,14 @@
 export const units = {reps: '次', sec: '秒', min: '分钟', m: '米', km: '公里'};
 export const limits = {reps: 2000, sec: 86400, min: 1440, m: 200000, km: 200};
 export const regions = {upper: '上肢', lower: '下肢', core: '躯干'};
-export const artwork = {
-  squat: 'squat', 'pull-up': 'pull-up', 'cone-dribble': 'dribble', acceleration: 'accelerate',
-  'push-up': 'push-up', 'reverse-lunge': 'reverse-lunge', 'glute-bridge': 'glute-bridge',
-  'kettlebell-hinge': 'kettlebell-hinge', 'lateral-shuffle': 'lateral-shuffle', 'wall-pass': 'wall-pass',
-  hike: 'hike', cycle: 'cycle', 'easy-run': 'jog', 'brisk-walk': 'walk', climbing: 'boulder'
-};
 export const catalog = JSON.parse(document.getElementById('catalog-data').textContent);
 export const moves = Object.fromEntries(catalog.exercises.map(move => [move.id, move]));
+export const artwork=Object.fromEntries(catalog.exercises.filter(move=>move.art).map(move=>[move.id,move.art]));
 export const root = document.getElementById('studio');
-export function artUrl(id, format = 'webp') {
+export function artUrl(id, animated = false) {
   const url = new URL(root.dataset.art, location.href);
-  url.pathname += artwork[id] + '.' + format;
+  const art=artwork[id];
+  url.pathname += (animated && art.animation) || art.image;
   return url.href;
 }
 export const $ = id => document.getElementById(id);
@@ -27,7 +23,7 @@ export function spec(row) {
     const ex=moves[row.id];
     return row.unit && ex.paces?.[row.unit] ? {...ex, unit:row.unit, pace:ex.paces[row.unit]} : ex;
   }
-  return {name: row.name, unit: row.unit, focus: [row.focus], weighted: row.unit === 'reps', regions: [],
+  return {name: row.name, unit: row.unit, focus: [row.focus], weighted: row.unit === 'reps', regions: [], parts:row.part?{[row.part]:2}:{},
     cue: '',
     pace: {reps: 3, sec: 1, min: 60, m: 0.4, km: 400}[row.unit]};
 }
@@ -132,7 +128,7 @@ export function matchesSearch(move, query) {
   const normalize = text => text.toLowerCase().replace(/[\s_-]+/g, '');
   const needle = normalize(query);
   const words = [move.name, move.id, move.gear, catalog.groups[move.group], ...move.muscles,
-    ...move.regions.map(key => regions[key]), ...move.focus.map(key => catalog.dimensions[key]),
+    ...Object.keys(move.parts||{}).map(key => catalog.bodyParts[key]), ...move.regions.map(key => regions[key]), ...move.focus.map(key => catalog.dimensions[key]),
     ...Object.keys(aliases).filter(name => aliases[name] === move.id)];
   return words.some(word => normalize(word).includes(needle));
 }

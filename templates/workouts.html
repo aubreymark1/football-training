@@ -4,7 +4,7 @@
 {% block head %}
 <link rel="stylesheet" href="{{ url_for('static',filename='workout/studio.css') }}">
 {% set modules = {} %}
-{% for name in ['moves','runner','set-editor'] %}{% set asset = url_for('static', filename='workout/' ~ name ~ '.js') %}{% set _ = modules.update({asset.split('?')[0]:asset}) %}{% endfor %}
+{% for name in ['moves','runner','set-editor','body-map'] %}{% set asset = url_for('static', filename='workout/' ~ name ~ '.js') %}{% set _ = modules.update({asset.split('?')[0]:asset}) %}{% endfor %}
 <script type="importmap">{{ {'imports': modules}|tojson }}</script>
 <script type="module" src="{{ url_for('static',filename='workout/planner.js') }}"></script>
 {% endblock %}
@@ -26,11 +26,11 @@
     <div class="plan-actions"><button type="button" id="add-movement" class="add-line">＋ 添加动作</button><button class="studio-primary" id="start" type="button" hidden>开始训练</button></div>
     <div id="resume-box" class="resume-box" hidden><strong id="resume-title"></strong><button class="studio-primary" type="button" id="resume">继续训练</button></div>
     <div class="save-line"><span id="save-state" role="status"></span><button class="text-action" id="retry-save" type="button" hidden>重试</button><button class="text-action" id="reload-plan" type="button" hidden>读取最新计划</button></div>
-    <details id="focus-details" class="plain-disclosure" hidden><summary>训练分布</summary><div id="focus-bars" class="focus-bars"></div><p id="body-mix" class="studio-note"></p></details>
+    <details id="focus-details" class="plain-disclosure" hidden><summary>训练分布</summary>{% include '_workout_body.html' %}</details>
   </section>
   <section id="view-library" role="tabpanel" aria-labelledby="tab-library" hidden>
-    <div class="library-toolbar"><label class="search-label"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input type="search" id="exercise-search" placeholder="搜动作、器材或部位" aria-label="搜索动作、器材或训练部位" autocomplete="off"></label><select id="group-filter" aria-label="动作类别"><option value="all">全部类别</option></select></div>
-    <div class="library-options"><label><input id="bodyweight-only" type="checkbox">徒手</label><label><input id="illustrated-only" type="checkbox">有图解</label><button class="text-action" type="button" id="add-custom">自定义动作</button></div>
+    <div class="library-toolbar"><label class="search-label"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input type="search" id="exercise-search" placeholder="搜动作、器材或部位" aria-label="搜索动作、器材或训练部位" autocomplete="off"></label><label class="library-select"><span class="sr-only">按身体部位筛选</span><select id="part-filter"><option value="">全部部位</option>{% for key,label in body_parts.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label></div>
+    <div class="library-options"><label><input id="bodyweight-only" type="checkbox">徒手</label><select id="group-filter" aria-label="训练类型"><option value="all">全部训练类型</option></select><button class="text-action" type="button" id="add-custom">自定义动作</button></div>
     <p id="library-count" class="studio-note" role="status"></p><div id="library-list" class="catalog-list"></div>
     <div class="library-footer"><span id="library-status" role="status"></span><button class="studio-primary" type="button" id="back-to-plan">查看计划</button></div>
   </section>
@@ -41,7 +41,7 @@
     </div>
   </dialog>
   <dialog id="custom" class="studio-sheet" aria-labelledby="custom-title"><header class="sheet-top"><h2 id="custom-title">自定义动作</h2><button class="cross" type="button" data-close aria-label="关闭自定义动作">×</button></header>
-    <form class="sheet-inner" id="custom-form"><label>动作名称<input name="customName" maxlength="30" required></label><div class="field-grid"><label>计量单位<select name="unit"></select></label><label>训练方向<select name="focus"></select></label></div>
+    <form class="sheet-inner" id="custom-form"><label>动作名称<input name="customName" maxlength="30" required></label><div class="field-grid"><label>计量单位<select name="unit"></select></label><label>训练方向<select name="focus"></select></label></div><label>主练部位<select name="part"><option value="">未指定</option>{% for key,label in body_parts.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
       <div class="sheet-end"><button class="studio-primary" type="submit">加入计划</button></div>
     </form>
   </dialog>

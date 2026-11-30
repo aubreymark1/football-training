@@ -25,9 +25,7 @@
           {% if n.pitch and n.pitch<69 %}<circle cx="{{ n.x }}" cy="{{ 52 if n.duration==0.5 else 49 }}" r="1.8"/>{% endif %}
           {% if n.duration==1.5 %}<circle cx="{{ n.x+10 }}" cy="32" r="1.8"/>{% elif n.duration==0.5 %}<path class="stem" d="M{{ n.x-6 }} 43h12"/>{% elif n.duration==3 %}<path class="stem" d="M{{ n.x+16 }} 33h10m14 0h10"/>{% endif %}
         </g>
-        {% if n.pitch %}{% for language,box in n.letters.items() %}
-          <svg class="lyric-letter" data-lang="{{ language }}" data-syllable="{{ n.syllable }}" x="{{ (n.x-box[2]*0.26)|round(2) }}" y="66.5" width="{{ (box[2]*0.52)|round(2) }}" height="{{ (box[3]*0.52)|round(2) }}" viewBox="0 0 {{ box[2] }} {{ box[3] }}"><path fill-rule="evenodd"/></svg>
-        {% endfor %}{% endif %}
+        {% if n.pitch %}<text class="lyric-letter" x="{{ n.x }}" y="80" text-anchor="middle">{{ n.letter }}</text>{% endif %}
       </g>
     {% endfor %}
   </g>

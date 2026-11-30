@@ -223,8 +223,8 @@ export function setupRunner() {
   $('run-demo').addEventListener('toggle',()=>{
     const demo=$('run-demo'), img=$('run-demo-image');
     if(demo.open && artwork[demo.dataset.move]) {
-      img.src=artUrl(demo.dataset.move, matchMedia('(prefers-reduced-motion: reduce)').matches?'webp':'gif');
-      img.alt=spec(row()).name+'动作示意';
+      img.src=artUrl(demo.dataset.move, !matchMedia('(prefers-reduced-motion: reduce)').matches);
+      img.alt=artwork[demo.dataset.move].alt;
     } else img.removeAttribute('src');
   });
   $('fold-run').onclick=()=>dialog.close();

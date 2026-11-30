@@ -1,7 +1,8 @@
-import {root, $, el, catalog, regions, units, artwork, artUrl, defaults, spec, prescription,
+import {root, $, el, catalog, units, artwork, artUrl, defaults, spec, prescription,
   estimate, localRead, localWrite, postData, makeRecipe, writtenPlan, matchesSearch} from './moves.js';
 import {setupRunner} from './runner.js';
 import {buildSetEditor} from './set-editor.js';
+import {attachBodyMap} from './body-map.js';
 
 const server=JSON.parse($('plan-data').textContent);
 const draftKey='lu:workout:draft:'+root.dataset.user;
@@ -13,6 +14,7 @@ if(saved?.plan && Number.isInteger(saved.revision)){
   if(revision!==server.revision)conflict=server;
 }
 const runner=setupRunner();
+const bodyMap=attachBodyMap($('focus-details').querySelector('[data-body-map]'));
 const coach=$('coach'), info=$('move-info');
 let written=false, sourceMove=null, animated=false;
 
@@ -81,15 +83,10 @@ function overview(){
   if($('focus-details').open)renderFocus();
 }
 function renderFocus(){
-  const directions=Object.fromEntries(Object.keys(catalog.dimensions).map(k=>[k,0])), used=new Set();
-  for(const r of plan.items){const move=spec(r);move.focus.forEach((k,i)=>directions[k]+=r.sets*(i?1:2));move.regions.forEach(k=>used.add(k));}
-  const max=Math.max(1,...Object.values(directions)), bars=$('focus-bars');bars.replaceChildren();
-  for(const [k,name] of Object.entries(catalog.dimensions)){
-    const line=el('div'), track=el('b'), bar=el('i');bar.style.width=directions[k]*100/max+'%';
-    track.append(bar);line.append(el('span',name),track,el('small',directions[k]));bars.append(line);
-  }
-  const missing=Object.keys(regions).filter(k=>!used.has(k)).map(k=>regions[k]);
-  $('body-mix').textContent=missing.length?'可补充 · '+missing.join('、'):'已覆盖上肢、下肢和躯干';
+  bodyMap.update(plan.items.map(row=>{
+    const x=spec(row);
+    return {sets:row.sets,parts:x.parts,focus:x.focus};
+  }));
 }
 $('focus-details').ontoggle=()=>{if($('focus-details').open)renderFocus();};
 
@@ -112,6 +109,13 @@ document.addEventListener('click',event=>{
 document.addEventListener('keydown',event=>{
   if(event.key==='Escape')document.querySelectorAll('.row-menu[open]').forEach(menu=>{menu.open=false;menu.querySelector('summary').focus();});
 });
+function thumbnail(id) {
+  const art=artwork[id];
+  if(!art)return null;
+  const img=el('img',undefined,'exercise-thumb');
+  img.loading='lazy';img.decoding='async';img.width=72;img.height=54;img.alt='';img.src=artUrl(id);
+  return img;
+}
 function renderPlan(){
   const has=plan.items.length>0;
   $('plan-empty').hidden=has;$('plan-filled').hidden=!has;$('plan-name').value=plan.title;
@@ -120,7 +124,11 @@ function renderPlan(){
     const li=el('li'), head=el('div',undefined,'move-head');
     const name=spec(row).name;
     if(row.id==='custom')head.append(el('h3',name,'move-name'));
-    else head.append(button(name,'move-name',()=>showInfo(row,false),name+' 动作要领'));
+    else{
+      const item=button('','move-name plan-move',()=>showInfo(row,false),name+' 动作要领');
+      const thumb=thumbnail(row.id);if(thumb)item.append(thumb);
+      item.append(el('span',name));head.append(item);
+    }
     head.append(rowMenu(row,index));
     li.append(head,buildSetEditor(row,()=>{changed();overview();}));list.append(li);
   });
@@ -132,33 +140,37 @@ function addMove(row){
   $('library-status').textContent='已加入'+spec(row).name;
   return true;
 }
-const group=$('group-filter');
+const group=$('group-filter'), part=$('part-filter');
 for(const [id,name] of Object.entries(catalog.groups))group.add(new Option(name,id));
 function renderLibrary(){
-  const q=$('exercise-search').value.trim(), list=$('library-list');
+  const q=$('exercise-search').value.trim(), list=$('library-list'), chosen=part.value;
   const matches=catalog.exercises.filter(x=>(group.value==='all'||group.value===x.group)
-    &&(!$('bodyweight-only').checked||x.gear.includes('徒手'))
-    &&(!$('illustrated-only').checked||artwork[x.id])&&matchesSearch(x,q));
-  $('library-count').textContent=matches.length?(q?matches.length+' 个结果':''):'没有匹配动作';
+    &&(!chosen || x.parts[chosen])
+    &&(!$('bodyweight-only').checked||x.gear.includes('徒手'))&&matchesSearch(x,q));
+  $('library-count').textContent=matches.length?(q||chosen||group.value!=='all'?matches.length+' 个动作':''):'没有匹配动作';
   list.replaceChildren();
-  for(const [category,title] of Object.entries(catalog.groups)){
-    const members=matches.filter(x=>x.group===category);
+  const counts=new Map();
+  for(const r of plan.items)counts.set(r.id,(counts.get(r.id)||0)+1);
+  const categories=chosen?[chosen]:catalog.bodyOrder;
+  for(const category of categories){
+    const members=matches.filter(x=>chosen||x.primaryPart===category);
     if(!members.length)continue;
-    if(group.value==='all')list.append(el('h3',title,'catalog-group'));
+    if(!chosen)list.append(el('h3',catalog.bodyParts[category],'catalog-group'));
     for(const x of members){
-      const row=el('div',undefined,'catalog-line'), detail=button('','catalog-item',()=>showInfo(defaults(x.id),true),x.name+' 动作要领');
+      const row=el('div',undefined,'catalog-line');
+      const detail=button('','catalog-item',()=>showInfo(defaults(x.id),true),x.name+' 动作要领');
+      const thumb=thumbnail(x.id);if(thumb)detail.append(thumb);
       const words=el('span');words.append(el('strong',x.name),el('small',x.gear));detail.append(words);
       const add=button('＋','quick-add',()=>{
-        if(addMove(defaults(x.id))){const n=plan.items.filter(r=>r.id===x.id).length;add.textContent='＋'+n;}
+        if(addMove(defaults(x.id))){const n=(counts.get(x.id)||0)+1;counts.set(x.id,n);add.textContent='＋'+n;}
       },'加入'+x.name);
-      const existing=plan.items.filter(r=>r.id===x.id).length;
-      if(existing)add.textContent='＋'+existing;
+      if(counts.get(x.id))add.textContent='＋'+counts.get(x.id);
       row.append(detail,add);list.append(row);
     }
   }
 }
 $('exercise-search').oninput=renderLibrary;
-group.onchange=$('bodyweight-only').onchange=$('illustrated-only').onchange=renderLibrary;
+group.onchange=part.onchange=$('bodyweight-only').onchange=renderLibrary;
 
 function showInfo(row, canAdd){
   const x=spec(row); sourceMove=x; animated=false;
@@ -166,13 +178,14 @@ function showInfo(row, canAdd){
   $('info-purpose').textContent=x.purpose; $('info-gear').textContent=[x.gear,...x.muscles].join(' · ');
   $('info-add').hidden=!canAdd;
   const has=!!artwork[x.id];$('info-media').hidden=!has;
-  if(has){$('info-image').src=artUrl(x.id);$('info-image').alt=x.name+'动作图解';}
+  if(has){$('info-image').src=artUrl(x.id);$('info-image').alt=artwork[x.id].alt;}
   else $('info-image').removeAttribute('src');
+  $('play-demo').hidden=!artwork[x.id]?.animation;
   $('play-demo').textContent='播放图解';$('play-demo').setAttribute('aria-pressed','false');
   info.showModal();
 }
 $('play-demo').onclick=()=>{
-  animated=!animated;$('info-image').src=artUrl(sourceMove.id,animated?'gif':'webp');
+  animated=!animated;$('info-image').src=artUrl(sourceMove.id,animated);
   $('play-demo').textContent=animated?'静态图解':'播放图解';$('play-demo').setAttribute('aria-pressed',String(animated));
 };
 info.addEventListener('close',()=>{$('info-image').removeAttribute('src');});
@@ -186,7 +199,7 @@ $('custom-form').onsubmit=e=>{
   e.preventDefault();const name=fields.customName.value.trim();
   if(!name){fields.customName.focus();return;}
   const unit=fields.unit.value;
-  if(addMove({id:'custom',name,unit,focus:fields.focus.value,sets:1,target:{reps:8,sec:30,min:5,km:1,m:20}[unit],kg:0,rest:60})){
+  if(addMove({id:'custom',name,unit,focus:fields.focus.value,...(fields.part.value?{part:fields.part.value}:{}),sets:1,target:{reps:8,sec:30,min:5,km:1,m:20}[unit],kg:0,rest:60})){
     custom.close();showView('plan');$('plan-list').lastElementChild?.querySelector('input')?.focus();
   }
 };

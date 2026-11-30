@@ -1,6 +1,5 @@
-"""Engrave the college's 16-bar A-major melody and align its two lyric rows."""
+"""Engrave the college's 16-bar melody with its Cantonese lyrics."""
 from base64 import b64decode
-from functools import lru_cache
 from hashlib import sha256
 import json
 import math
@@ -8,7 +7,6 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 OFFICIAL = 'https://lingnan.sysu.edu.cn/song'
-PRINT = 'https://lingnan.sysu.edu.cn/sites/default/files/inline-images/%E9%99%A2%E6%AD%8C%E4%BA%94%E7%BA%BF%E8%B0%B120261119.jpg'
 CHOIR = 'https://webvideos.sysu.edu.cn/xiaowai/vod/storage/mp4/10E9F130D122B56AE1B42658F6C0A651'
 DATA = json.loads(Path(__file__).with_name('anthem_score.json').read_text())
 AUDIO = json.loads(Path(__file__).with_name('anthem_audio_index.json').read_text())
@@ -18,18 +16,6 @@ _warm_voice = None
 # Relative to the bottom line of the treble staff. Degree 1 is A4.
 NOTES = {64:(54,'5'), 66:(50,'6'), 68:(46,'7'), 69:(42,'1'),
          71:(38,'2'), 73:(34,'3'), 74:(30,'4'), 0:(38,'0')}
-
-
-@lru_cache(maxsize=1)
-def source_print():
-    # The edition-specific source has no CORS header. Use the same published
-    # file as input to the player's on-device outline renderer.
-    req = Request(PRINT, headers={'User-Agent':'LingnanUnited/1.0', 'Referer':OFFICIAL})
-    with urlopen(req, timeout=25) as response:
-        data = response.read(2_000_001)
-    if len(data)>2_000_000 or not data.startswith(b'\xff\xd8'):
-        raise ValueError('College score unavailable')
-    return data
 
 
 def audio_segments(first, stop):
@@ -90,7 +76,7 @@ def voice_range(first, stop):
 
 def layout():
     phrases = []
-    for phrase, letters in enumerate(DATA['letters']):
+    for phrase, line in enumerate(DATA['lyrics']):
         systems = []
         syllable = 0
         for half in range(2):
@@ -111,8 +97,7 @@ def layout():
                                 degree=degree, beat=beat, down=pitch>=71)
                     if pitch:
                         tone['syllable'] = syllable
-                        # Render each note's lyric at the same physical type size.
-                        tone['letters'] = {lang: boxes[syllable] for lang, boxes in letters.items()}
+                        tone['letter'] = line[syllable]
                         syllable += 1
                     notes.append(tone)
                     x += span*weight

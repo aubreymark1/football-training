@@ -1,0 +1,12 @@
+<div class="body-analysis" data-body-map>
+  <div class="body-toolbar">
+    <label><span class="sr-only">按能力查看训练分布</span><select data-ability><option value="">全部能力</option>{% for key,label in dimensions.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
+    <span class="heat-key" title="按参与组数着色。每个主练组记 1，辅助组记 0.5。" aria-label="颜色由浅至深表示参与组数由少到多">少<span aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>多</span>
+  </div>
+  <div class="body-content"><div class="body-figure">{% include '_body_figure.svg' %}</div>
+    <div class="body-reading">
+      <label><span class="sr-only">查看身体部位</span><select data-region>{% for key,label in body_parts.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
+      <p class="body-tally" data-tally aria-live="polite"></p><dl class="body-abilities" data-breakdown></dl>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,58 @@
+@font-face{font-family:SongHand;src:url(song-hand.woff) format("woff");font-display:swap}
+@font-face{font-family:SongDisplay;src:url(song-display.woff) format("woff");font-display:swap}
+@font-face{font-family:SongVerse;src:url(song-verse.woff) format("woff");font-display:swap}
+.songbook-shell{--paper:#eee5cb;--ink:#302a21;--faded:#665841;--red-ink:#8a2f24;--rule:#a69a7e;background:var(--paper) url(print-grain.svg) repeat}
+body.has-shell main.song-page{max-width:1090px;width:100%;margin:0 auto;padding:clamp(20px,3.8vw,55px) clamp(18px,5vw,76px) calc(var(--nav-h) + 34px + env(safe-area-inset-bottom));color:var(--ink)}
+.songbook{color-scheme:light}
+.songbook [hidden]{display:none!important}
+.songbook :is(button,select,input,a):focus-visible{outline:2px solid var(--red-ink);outline-offset:4px}
+.song-cover{position:relative;isolation:isolate;display:flex;align-items:center;justify-content:space-between;min-height:clamp(168px,23vw,263px);gap:12px;border-top:4px double var(--red-ink);border-bottom:2px solid var(--ink);padding:9px 0 11px}
+.song-identity{display:flex;align-items:flex-end;gap:clamp(10px,2.6vw,28px)}
+.song-cover h1{display:flex;flex-direction:column;align-items:flex-start;flex:none;gap:1px;margin:0 0 0 clamp(8px,3vw,36px);line-height:1;color:var(--red-ink)}
+.song-hand{font:400 clamp(1.6rem,3.7vw,3.65rem)/1.05 SongHand,"Kaiti SC",serif;transform:rotate(-5deg);letter-spacing:.035em}
+.song-display{display:block;font:400 clamp(4.6rem,12.1vw,9.6rem)/.98 SongDisplay,"Noto Sans CJK SC",sans-serif;letter-spacing:-.035em;transform:skewX(-4deg);-webkit-text-stroke:.022em currentColor}
+.song-back{position:absolute;z-index:1;left:-18px;top:7px;display:grid;place-items:center;width:28px;height:30px;color:var(--faded)}
+.song-back svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}
+.song-woodcut{display:block;width:clamp(185px,46%,430px);height:clamp(151px,21vw,241px);object-fit:contain;object-position:80% 100%;mix-blend-mode:multiply;margin:0 2% 0 0}
+.songbook button{border:0;border-radius:0;box-shadow:none;background:transparent;color:inherit;font-family:inherit;cursor:pointer}
+.songbook .song-play{display:grid;place-items:center;flex:none;margin:0 0 .3em;padding:0;width:44px;height:44px;border:1.5px solid var(--red-ink);border-radius:50%;color:var(--red-ink)}
+.song-play:hover,.song-play[data-playing=true]{color:var(--paper);background:var(--red-ink)}
+.song-play svg{width:20px;height:20px;fill:currentColor}
+.pause-glyph,[data-playing=true] .play-glyph{display:none}
+[data-playing=true] .pause-glyph{display:block}
+#song-error,.song-nojs{color:var(--red-ink);font-size:.9rem;margin:8px 0}#song-error:empty{display:none}
+.lyric-line{display:flex;align-items:baseline;gap:clamp(.45em,2.6vw,1.15em);flex-wrap:wrap;font:400 clamp(1.25rem,2.8vw,2.35rem)/1.5 SongVerse,"Songti SC","Noto Serif CJK SC",serif;letter-spacing:.055em}
+.lyric-group{white-space:nowrap}
+.songbook .score-row{position:relative;display:block;width:100%;text-align:left;padding:9px clamp(4px,1.4vw,20px);border-bottom:1px solid rgba(111,88,58,.26);-webkit-user-select:text;user-select:text}
+.score-row[aria-current=true]{color:var(--red-ink)}
+.score-row[aria-current=true]::before{content:"";position:absolute;left:0;top:27%;height:46%;width:2px;background:var(--red-ink)}
+#anthem[data-notation=lyrics] .score-row{padding-block:clamp(8px,1.3vw,17px)}
+.song-lines{margin-top:7px}
+.music-systems{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.score-system{display:block;width:100%;height:auto;color:inherit;fill:currentColor;overflow:visible}
+.score-system .stem,.score-system .staff-line{fill:none;stroke:currentColor;stroke-width:1.15}
+.score-system .staff-line{opacity:.67;stroke-width:.85}
+.score-system .meter{font:700 17px Georgia,serif;text-anchor:middle}
+.score-system .degree{font:600 23px var(--mono);text-anchor:middle}
+.score-system .bar-label{fill:var(--faded);font:12px var(--mono)}
+.score-system .lyric-letter{font:400 17px SongVerse,"Songti SC",serif}
+.score-note.sounding{color:var(--red-ink);fill:var(--red-ink)}
+.songbook:not([data-notation=lyrics]) .score-row{color:var(--ink)}
+.notation-defs{position:absolute;width:0;height:0;overflow:hidden}
+#anthem[data-notation=lyrics] :is(.music-systems,.score-key),#anthem:not([data-notation=lyrics]) .lyric-line,#anthem[data-notation=staff] .numbered-notation,#anthem[data-notation=numbered] .staff-notation{display:none}
+.song-imprint,.score-links{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.song-imprint{padding-top:7px;color:var(--faded);font-size:.85rem}
+.score-links button,.song-source summary{display:inline-flex;align-items:center;justify-content:center;min-height:42px;cursor:pointer;color:var(--faded);font-size:.9rem}
+.score-links button{padding:0}.score-links button:hover,.song-imprint a{text-decoration:underline;text-underline-offset:3px}
+.score-key{font:500 .8rem var(--mono);color:var(--faded)}
+.song-source{position:relative}.song-source summary{width:37px;list-style:none}.song-source summary::-webkit-details-marker{display:none}
+.song-source svg{width:20px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round}
+.song-source div{position:absolute;z-index:2;bottom:100%;right:0;min-width:13em;line-height:1.8;padding:10px 13px;border:1px solid var(--rule);background:var(--paper)}
+.song-source a{color:var(--red-ink)}
+@media(max-width:680px){
+ .song-cover{min-height:145px;padding:7px 0}.song-back{left:-13px;top:3px}.song-cover h1{margin-left:5px}.song-hand{font-size:1.68rem}.song-display{font-size:4.75rem}
+ .song-woodcut{width:43%;min-width:0;height:145px;margin:0}.song-identity{gap:9px}.songbook .song-play{width:38px;height:38px;margin-bottom:5px}
+ .music-systems{grid-template-columns:1fr;gap:0}.songbook .score-row{padding-inline:8px}.lyric-line{font-size:clamp(1.03rem,4.6vw,1.65rem);letter-spacing:.035em;gap:clamp(6px,1.85vw,12px)}
+}
+@media(max-width:360px){.song-display{font-size:4.15rem}.song-woodcut{height:122px}.lyric-line{letter-spacing:0}.song-identity{gap:5px}.songbook .song-play{width:34px;height:34px}}
+@media(prefers-reduced-motion:no-preference){.song-play,.score-row{transition:color .15s,background-color .15s}.song-play[aria-busy=true]{animation:ink-pulse 1.6s ease-in-out infinite}@keyframes ink-pulse{50%{opacity:.55}}}
