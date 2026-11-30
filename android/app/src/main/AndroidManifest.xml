@@ -1,18 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="https" />
-        </intent>
-        <intent>
-            <action android:name="android.support.customtabs.action.CustomTabsService" />
-        </intent>
-    </queries>
+    <uses-permission android:name="android.permission.INTERNET" />
     <application android:label="@string/app_name" android:icon="@mipmap/club_icon"
-        android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar"
-        android:usesCleartextTraffic="false">
+        android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar"
+        android:usesCleartextTraffic="false" android:enableOnBackInvokedCallback="true">
         <meta-data android:name="asset_statements" android:resource="@string/asset_statements" />
-        <activity android:name=".ClubActivity" android:exported="true">
+        <activity android:name=".ClubActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

@@ -58,7 +58,7 @@ SQLite 数据库、训练截图、球队问答语料和服务器连接资料未�
 
 ## 手机安装
 
-队员可从登录页或账号设置的「安装到手机」下载[安卓 APK](static/downloads/lingzu.apk)，从桌面直接进入正式官网。iPhone 可在 Safari 打开 [球队官网](https://lingnanunited.site/football/)，从分享菜单选择「添加到主屏幕」。两端都使用现有球队账号。安卓构建、签名和域名验证见 [安卓项目说明](android/README.md)。
+队员可从登录页或账号设置的「安装到手机」下载[安卓 APK](static/downloads/lingzu.apk)。点桌面队徽即可在「岭足」内登录和打卡，官网更新后下拉即可刷新。iPhone 可在 Safari 打开 [球队官网](https://lingnanunited.site/football/)，从分享菜单选择「添加到主屏幕」。两端都使用现有球队账号。安卓构建、签名和域名验证见 [安卓项目说明](android/README.md)。
 
 ## 生产维护
 

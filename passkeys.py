@@ -10,6 +10,16 @@ from webauthn.helpers.structs import (AuthenticatorSelectionCriteria, ResidentKe
                                       UserVerificationRequirement, PublicKeyCredentialDescriptor)
 
 
+# The production Android certificate published in static/android-assetlinks.json.
+ANDROID_PASSKEY_ORIGIN = 'android:apk-key-hash:3li99Vzcz3jMp4w9mr4QP0LpqNfbCY-Rs1pYB0cecIA'
+
+
+def passkey_origins(web_origin):
+    if web_origin == 'https://lingnanunited.site':
+        return [web_origin, ANDROID_PASSKEY_ORIGIN]
+    return web_origin
+
+
 def setup(app, db, current, login_required, now, start_login):
     def relying_party():
         url=urllib.parse.urlsplit(os.environ.get('TEAM_PUBLIC_URL','http://localhost:5050'))
@@ -80,7 +90,7 @@ def setup(app, db, current, login_required, now, start_login):
             return jsonify(error='验证已过期，请重新开始。'),400
         try:
             rp_id,origin=relying_party(); data=credential()
-            result=verify_registration_response(credential=data,expected_challenge=challenge['challenge'],expected_rp_id=rp_id,expected_origin=origin,require_user_verification=True)
+            result=verify_registration_response(credential=data,expected_challenge=challenge['challenge'],expected_rp_id=rp_id,expected_origin=passkey_origins(origin),require_user_verification=True)
             label=request.form.get('label','').strip()[:40] or '通行密钥'
             with db() as c:
                 c.execute('BEGIN IMMEDIATE')
@@ -113,7 +123,7 @@ def setup(app, db, current, login_required, now, start_login):
                 c.execute('BEGIN IMMEDIATE')
                 row=c.execute('SELECT p.*,u.active,u.deleted,u.session_version FROM passkeys p JOIN users u ON u.id=p.user_id WHERE p.credential_id=?',(data['id'],)).fetchone()
                 if not row or not row['active'] or row['deleted']:raise ValueError('unknown credential')
-                verified=verify_authentication_response(credential=data,expected_challenge=challenge['challenge'],expected_rp_id=rp_id,expected_origin=origin,credential_public_key=row['public_key'],credential_current_sign_count=row['sign_count'],require_user_verification=True)
+                verified=verify_authentication_response(credential=data,expected_challenge=challenge['challenge'],expected_rp_id=rp_id,expected_origin=passkey_origins(origin),credential_public_key=row['public_key'],credential_current_sign_count=row['sign_count'],require_user_verification=True)
                 c.execute('UPDATE passkeys SET sign_count=?,last_used=? WHERE id=?',(verified.new_sign_count,now(),row['id']))
                 uid,version=row['user_id'],row['session_version']
         except Exception:

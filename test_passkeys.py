@@ -21,6 +21,17 @@ class PasskeyTests(unittest.TestCase):
  def login(self):self.post('/login',{'name':self.name,'password':'examplepass123'})
  def add_key(self):
   with m.db() as c:c.execute('INSERT INTO passkeys(user_id,credential_id,public_key,sign_count,label,created) VALUES(?,?,?,?,?,?)',(self.uid,self.credential_id,b'key',0,'测试密钥',m.now()))
+ def test_android_origin_matches_the_published_signer_only_for_the_team_site(self):
+  import json
+  from pathlib import Path
+  import passkeys
+  entry=json.loads((Path(__file__).parent/'static/android-assetlinks.json').read_text())[0]
+  self.assertEqual(entry['target']['package_name'],'site.lingnanunited.football')
+  self.assertIn('delegate_permission/common.get_login_creds',entry['relation'])
+  digest=bytes.fromhex(entry['target']['sha256_cert_fingerprints'][0].replace(':',''))
+  prod='https://lingnanunited.site'
+  self.assertEqual(passkeys.passkey_origins(prod),[prod,'android:apk-key-hash:'+bytes_to_base64url(digest)])
+  self.assertEqual(passkeys.passkey_origins('http://localhost:5055'),'http://localhost:5055')
  def test_registration_requires_password_and_consumes_challenge(self):
   self.login()
   self.assertEqual(self.post('/passkey/register/options',{'password':'bad'}).status_code,400)

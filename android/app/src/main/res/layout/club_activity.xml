@@ -1,0 +1,27 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@color/club_surface">
+    <LinearLayout android:id="@+id/external_header" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:gravity="center_vertical" android:visibility="gone">
+        <Button android:id="@+id/return_home" style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/back_to_team" android:textColor="#ffffff" />
+        <TextView android:id="@+id/external_host" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:layout_marginEnd="12dp"
+            android:ellipsize="end" android:maxLines="1" android:textColor="#e4e1dc" />
+    </LinearLayout>
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <androidx.swiperefreshlayout.widget.SwipeRefreshLayout android:id="@+id/refresh"
+            android:layout_width="match_parent" android:layout_height="match_parent">
+            <WebView android:id="@+id/website" android:layout_width="match_parent" android:layout_height="match_parent" />
+        </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+        <LinearLayout android:id="@+id/connection_panel" android:visibility="gone"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:orientation="vertical" android:gravity="center" android:background="@color/club_surface">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="@string/connection_error" android:textColor="#ffffff" android:textSize="18sp" />
+            <Button android:id="@+id/retry" android:layout_marginTop="12dp"
+                android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/retry" />
+        </LinearLayout>
+    </FrameLayout>
+</LinearLayout>
