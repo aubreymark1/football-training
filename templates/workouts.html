@@ -3,108 +3,66 @@
 {% block main_class %}wide studio-page{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="{{ url_for('static',filename='workout/studio.css') }}">
-{% set moves_url=url_for('static',filename='workout/moves.js') %}
-{% set runner_url=url_for('static',filename='workout/runner.js') %}
-<script type="importmap">{{ {'imports': {moves_url.split('?')[0]:moves_url, runner_url.split('?')[0]:runner_url}}|tojson }}</script>
-<script src="{{ url_for('static',filename='workout/planner.js') }}" type="module"></script>
+{% set modules = {} %}
+{% for name in ['moves','runner','set-editor'] %}{% set asset = url_for('static', filename='workout/' ~ name ~ '.js') %}{% set _ = modules.update({asset.split('?')[0]:asset}) %}{% endfor %}
+<script type="importmap">{{ {'imports': modules}|tojson }}</script>
+<script type="module" src="{{ url_for('static',filename='workout/planner.js') }}"></script>
 {% endblock %}
 {% block content %}
-<div id="studio" data-user="{{ me.id }}" data-csrf="{{ csrf_token }}"
-     data-plan="{{ url_for('workout_plan') }}" data-finish="{{ url_for('workout_finish') }}"
-     data-art="{{ url_for('static',filename='workout/') }}">
-  <nav class="studio-topline"><a class="back" href="{{ url_for('home') }}">本周训练</a><a href="{{ url_for('workout_history') }}">我的训练手记</a></nav>
-  <header class="training-cover">
-    <div class="cover-copy">
-      <img class="ink-signature" src="{{ url_for('static',filename='workout/signature.webp') }}" alt="Lingnan">
-      <h1>个人训练场</h1>
-      <p>选动作，定组数，跟着练。</p>
-      <div class="cover-tools"><button type="button" class="ink-button" data-open="library">选动作</button><button type="button" class="paper-link" data-open="coach">帮我配一套</button></div>
-    </div>
-  </header>
-  <noscript><p class="notice">请打开浏览器的 JavaScript 以使用编排和计时。也可以从本周训练页直接上传照片打卡。</p></noscript>
-  <div class="studio-layout">
-    <section class="plan-column">
-      <div class="studio-heading"><h2>今日计划</h2><button type="button" class="text-action" data-open="library">＋ 添加动作</button></div>
-      <div id="plan-empty" class="plan-empty">
-        <h3>今天练什么？</h3><p>自己挑动作，或按训练目标和可用时间配一套。</p>
-        <button class="studio-outline" type="button" data-open="coach">按目标配练</button>
-      </div>
-      <div id="plan-filled" hidden>
-        <label class="plan-title">训练名称<input id="plan-name" maxlength="40" value="{{ plan.title }}"></label>
-        <ol id="plan-list" class="plan-list"></ol>
-        </div>
-      <div class="start-row"><button class="studio-primary" id="start" type="button" hidden>开始训练</button><span id="save-state" role="status"></span><button class="text-action" id="retry-save" type="button" hidden>重试保存</button><button class="text-action" id="reload-plan" type="button" hidden>读取最新计划</button></div>
-      <div id="resume-box" class="resume-box" hidden><div><strong id="resume-title">训练进行中</strong><p>这台设备保留了逐组进度。</p></div><button class="studio-primary" type="button" id="resume">继续训练</button></div>
-    </section>
-    <aside class="focus-column">
-      <div class="studio-heading"><h2>训练侧重</h2><span id="estimate"></span></div>
-      <div id="focus-bars" class="focus-bars"></div>
-      <p class="studio-note" id="body-mix"></p>
-    </aside>
+<div id="studio" data-user="{{ me.id }}" data-csrf="{{ csrf_token }}" data-plan="{{ url_for('workout_plan') }}" data-finish="{{ url_for('workout_finish') }}" data-art="{{ url_for('static',filename='workout/') }}">
+  <nav class="studio-topline"><a class="back" href="{{ url_for('home') }}">本周训练</a><a href="{{ url_for('workout_history') }}">训练记录</a></nav>
+  <header class="studio-mast"><h1>训练场</h1><button type="button" class="plain-action" id="open-coach">帮我配练</button></header>
+  <noscript><p>请启用 JavaScript 以编辑计划和计时。</p></noscript>
+  <div class="studio-tabs" role="tablist" aria-label="个人训练场">
+    <button type="button" role="tab" id="tab-plan" aria-controls="view-plan" aria-selected="true">今日计划</button>
+    <button type="button" role="tab" id="tab-library" aria-controls="view-library" aria-selected="false" tabindex="-1">动作库 <span>{{ catalog.exercises|length }}</span></button>
   </div>
-  <section class="featured">
-    <div class="studio-heading"><h2>动作图解</h2><button class="text-action" data-open="library" type="button">查看全部动作</button></div>
-    <div class="feature-grid">
-      {% for id,name,kind,asset in [('cone-dribble','绕桩带球','有球训练','dribble'),('squat','深蹲','力量训练','squat'),('acceleration','短距加速','无球训练','accelerate')] %}
-      <button class="feature" type="button" data-exercise="{{ id }}"><img loading="lazy" src="{{ url_for('static',filename='workout/' ~ asset ~ '.webp') }}" alt=""><span><strong>{{ name }}</strong><small>{{ kind }}</small></span></button>
-      {% endfor %}
+  <section id="view-plan" role="tabpanel" aria-labelledby="tab-plan">
+    <div id="plan-empty" class="empty-line">还没有安排动作。</div>
+    <div id="plan-filled" hidden>
+      <div class="plan-caption"><label class="plan-title"><span class="sr-only">训练名称</span><input id="plan-name" maxlength="40" value="{{ plan.title }}"></label><span id="estimate"></span></div>
+      <ol id="plan-list" class="plan-list"></ol>
     </div>
+    <div class="plan-actions"><button type="button" id="add-movement" class="add-line">＋ 添加动作</button><button class="studio-primary" id="start" type="button" hidden>开始训练</button></div>
+    <div id="resume-box" class="resume-box" hidden><strong id="resume-title"></strong><button class="studio-primary" type="button" id="resume">继续训练</button></div>
+    <div class="save-line"><span id="save-state" role="status"></span><button class="text-action" id="retry-save" type="button" hidden>重试</button><button class="text-action" id="reload-plan" type="button" hidden>读取最新计划</button></div>
+    <details id="focus-details" class="plain-disclosure" hidden><summary>训练分布</summary><div id="focus-bars" class="focus-bars"></div><p id="body-mix" class="studio-note"></p></details>
   </section>
-  {% if recent %}<section class="studio-history"><div class="studio-heading"><h2>最近训练</h2><a href="{{ url_for('workout_history') }}">全部手记</a></div>{% with rows=recent %}{% include '_workout_rows.html' %}{% endwith %}</section>{% endif %}
-  <dialog id="library" class="studio-sheet" aria-labelledby="library-title">
-    <header class="sheet-top"><h2 id="library-title">动作库</h2><button class="cross" type="button" data-close aria-label="关闭动作库">×</button></header>
-    <div class="sheet-inner">
-      <label class="search-label"><span class="sr-only">搜索动作、器材或训练部位</span><input type="search" id="exercise-search" placeholder="搜索动作、器材或训练部位" autocomplete="off"></label>
-      <div id="filters" class="choice-strip" aria-label="动作类别"></div>
-      <div class="library-options"><label><input id="bodyweight-only" type="checkbox">徒手可练</label><label><input id="illustrated-only" type="checkbox">有动作图解</label></div>
-      <p id="library-count" class="studio-note" role="status"></p><div id="library-list" class="catalog-list"></div>
-      <button class="text-action" type="button" id="add-custom">＋ 自定义动作</button>
-      <div class="sheet-end"><span id="library-status" role="status"></span><button class="studio-primary" type="button" data-close>回到计划</button></div>
+  <section id="view-library" role="tabpanel" aria-labelledby="tab-library" hidden>
+    <div class="library-toolbar"><label class="search-label"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input type="search" id="exercise-search" placeholder="搜动作、器材或部位" aria-label="搜索动作、器材或训练部位" autocomplete="off"></label><select id="group-filter" aria-label="动作类别"><option value="all">全部类别</option></select></div>
+    <div class="library-options"><label><input id="bodyweight-only" type="checkbox">徒手</label><label><input id="illustrated-only" type="checkbox">有图解</label><button class="text-action" type="button" id="add-custom">自定义动作</button></div>
+    <p id="library-count" class="studio-note" role="status"></p><div id="library-list" class="catalog-list"></div>
+    <div class="library-footer"><span id="library-status" role="status"></span><button class="studio-primary" type="button" id="back-to-plan">查看计划</button></div>
+  </section>
+  <dialog id="move-info" class="studio-sheet" aria-labelledby="info-title"><header class="sheet-top"><h2 id="info-title">动作要领</h2><button type="button" data-close class="cross" aria-label="关闭动作要领">×</button></header>
+    <div class="sheet-inner"><div class="move-media" id="info-media" hidden><img id="info-image" alt=""><button type="button" id="play-demo" class="motion-switch">播放图解</button></div>
+      <p id="info-cue" class="move-cue"></p><p id="info-purpose" class="studio-note"></p><div id="info-gear" class="info-gear"></div>
+      <div class="sheet-end"><button id="info-add" class="studio-primary" type="button">加入计划</button></div>
     </div>
   </dialog>
-  <dialog id="editor" class="studio-sheet editor-sheet" aria-labelledby="editor-title">
-    <header class="sheet-top"><h2 id="editor-title">动作设置</h2><button class="cross" type="button" data-close aria-label="关闭动作设置">×</button></header>
-    <form class="sheet-inner" id="edit-form">
-      <div class="move-media" id="edit-media" hidden><img id="edit-img" alt=""><button class="motion-switch" type="button" id="play-demo">播放动作示意</button></div>
-      <p class="move-cue" id="edit-cue"></p><p class="studio-note" id="edit-purpose"></p><p class="body-tags" id="edit-muscles" aria-label="主要参与肌群"></p>
-      <div id="custom-fields" hidden><label>动作名称<input name="customName" maxlength="30"></label><div class="field-grid"><label>计量方式<select name="unit"></select></label><label>主要方向<select name="focus"></select></label></div></div>
-      <label id="measure-field" hidden>计量方式<select name="measure"></select></label>
-      <div class="field-grid">
-        <label>组数<input type="number" name="sets" min="1" max="50" required inputmode="numeric"></label>
-        <label><span id="target-label">每组次数</span><input type="number" name="target" required></label>
-        <label id="weight-field">外加重量（kg）<input type="number" name="kg" min="0" max="1000" step="0.1" inputmode="decimal"></label>
-        <label>组后休息（秒）<input type="number" name="rest" min="0" max="900" required inputmode="numeric"></label>
-      </div>
-      <p id="edit-total" class="dose-total"></p>
-      <div class="sheet-end"><button class="text-action danger-action" id="remove-exercise" type="button">移除动作</button><button class="studio-primary" type="submit" id="edit-submit">加入计划</button></div>
+  <dialog id="custom" class="studio-sheet" aria-labelledby="custom-title"><header class="sheet-top"><h2 id="custom-title">自定义动作</h2><button class="cross" type="button" data-close aria-label="关闭自定义动作">×</button></header>
+    <form class="sheet-inner" id="custom-form"><label>动作名称<input name="customName" maxlength="30" required></label><div class="field-grid"><label>计量单位<select name="unit"></select></label><label>训练方向<select name="focus"></select></label></div>
+      <div class="sheet-end"><button class="studio-primary" type="submit">加入计划</button></div>
     </form>
   </dialog>
-  <dialog id="coach" class="studio-sheet" aria-labelledby="coach-title">
-    <header class="sheet-top"><h2 id="coach-title">帮我配一套</h2><button class="cross" type="button" data-close aria-label="关闭配练">×</button></header>
-    <div class="sheet-inner">
-      <div class="choice-strip" role="group" aria-label="配练方式"><button type="button" id="coach-guided" aria-pressed="true">按目标配练</button><button type="button" id="coach-written" aria-pressed="false">按文字录入</button></div>
-      <div id="coach-goals"><p>选今天想练的方向。动作、组数和休息都可以再调。</p>
-      <div class="coach-fields"><fieldset><legend>训练目标</legend><div class="choice-strip">
-        {% for v,n in [('hybrid','球场混合'),('strength','全身力量'),('ball','球感与传接'),('outdoor','户外耐力')] %}<label class="seg-option"><input type="radio" name="goal" value="{{ v }}" {{ 'checked' if loop.first }}><span>{{ n }}</span></label>{% endfor %}
-      </div></fieldset><fieldset><legend>可用时间</legend><div class="choice-strip">
-        {% for n in [15,30,45] %}<label class="seg-option"><input type="radio" name="budget" value="{{ n }}" {{ 'checked' if n==30 }}><span>{{ n }} 分钟</span></label>{% endfor %}
-      </div></fieldset></div></div>
-      <label id="coach-text-field" hidden>训练安排，每行一个动作<textarea id="coach-text" maxlength="2500" rows="4" placeholder="引体向上 共40次 分4组 休息90秒&#10;骑行 20分钟"></textarea></label>
-      <div id="coach-preview"></div><p id="coach-note" class="studio-note"></p>
-      <div class="sheet-end"><button class="studio-primary" type="button" id="use-recipe">使用这套安排</button></div>
+  <dialog id="coach" class="studio-sheet" aria-labelledby="coach-title"><header class="sheet-top"><h2 id="coach-title">帮我配练</h2><button type="button" class="cross" data-close aria-label="关闭配练">×</button></header>
+    <div class="sheet-inner"><div class="choice-strip" role="group" aria-label="配练方式"><button type="button" id="coach-guided" aria-pressed="true">按目标</button><button type="button" id="coach-written" aria-pressed="false">按文字</button></div>
+      <div id="coach-goals" class="coach-fields"><fieldset><legend>方向</legend><div class="choice-strip">{% for v,n in [('hybrid','球场混合'),('strength','全身力量'),('ball','球感传接'),('outdoor','户外耐力')] %}<label class="seg-option"><input type="radio" name="goal" value="{{ v }}" {{ 'checked' if loop.first }}><span>{{ n }}</span></label>{% endfor %}</div></fieldset>
+      <fieldset><legend>时长</legend><div class="choice-strip">{% for n in [15,30,45] %}<label class="seg-option"><input type="radio" name="budget" value="{{ n }}" {{ 'checked' if n==30 }}><span>{{ n }} 分钟</span></label>{% endfor %}</div></fieldset></div>
+      <label id="coach-text-field" hidden>每行一个动作<textarea id="coach-text" maxlength="2500" rows="3" placeholder="引体向上 共40次 分4组 休息90秒&#10;骑行 20分钟"></textarea></label>
+      <div id="coach-preview"></div><div class="sheet-end"><span id="coach-note" class="studio-note"></span><button class="studio-primary" id="use-recipe" type="button">使用计划</button></div>
     </div>
   </dialog>
   <dialog id="runner" class="studio-sheet runner-sheet" aria-labelledby="run-title">
     <header class="sheet-top"><span id="run-kicker"></span><button class="text-action" id="fold-run" type="button">收起</button></header>
-    <div class="runner-body">
-      <div class="run-progress"><i id="run-progress-bar"></i></div><h2 id="run-title"></h2><p id="run-set"></p>
-      <div class="run-dial"><span id="run-dose" hidden></span><span id="run-clock" role="timer">00:00</span><small id="run-phase">本组用时</small></div>
-      <p id="run-cue" class="move-cue"></p><p id="run-next" class="studio-note"></p>
-      <details class="run-demo" id="run-demo" hidden><summary>查看动作图解</summary><img id="run-demo-image" alt=""></details>
-      <div id="run-actual" class="field-grid"><label><span id="actual-label">本组实做</span><input id="actual-target" type="number" required></label><label id="actual-weight-field">实际外加重量（kg）<input id="actual-weight" type="number" min="0" max="1000" step="0.1"></label></div>
+    <div class="runner-body"><div class="run-progress"><i id="run-progress-bar"></i></div><p id="run-set"></p><h2 id="run-title"></h2>
+      <div class="run-dial"><span id="run-dose" hidden></span><span id="run-clock" role="timer">00:00</span><small id="run-phase"></small></div>
+      <p id="run-next" class="studio-note"></p>
+      <div id="run-actual" class="field-grid"><label><span id="actual-label">实做</span><input id="actual-target" type="number"></label><label>实际负重（kg）<input id="actual-weight" type="number" min="0" max="1000" step="0.001" inputmode="decimal"></label></div>
+      <div class="run-actions"><button id="run-main" type="button" class="studio-primary"></button><button id="extend-rest" type="button" class="studio-outline" hidden>多休 15 秒</button><button id="run-pause" type="button" class="studio-outline">暂停</button></div>
       <p id="run-message" role="status" class="studio-note"></p>
-      <div class="run-actions"><button type="button" id="run-main" class="studio-primary"></button><button type="button" id="extend-rest" class="studio-outline" hidden>多休 15 秒</button><button type="button" id="run-pause" class="studio-outline">暂停</button></div>
-      <details id="run-more"><summary>其他操作</summary><div><button class="text-action" id="skip-ex" type="button">跳过此动作</button><button class="text-action" id="finish-early" type="button">提前结束本次训练</button></div></details>
+      <details class="plain-disclosure run-demo" id="run-demo"><summary>动作要领</summary><p id="run-cue"></p><img id="run-demo-image" alt="" hidden></details>
+      <details id="run-more" class="plain-disclosure"><summary>其他操作</summary><div><button class="text-action" id="skip-ex" type="button">跳过动作</button><button class="text-action" id="finish-early" type="button">提前结束</button></div></details>
     </div>
   </dialog>
 </div>

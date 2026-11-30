@@ -1,11 +1,20 @@
-import {root, $, spec, units, artwork, artUrl, configureTarget, localRead, localWrite, postData} from './moves.js';
+import {root, $, spec, units, artwork, artUrl, setDose, configureTarget, localRead, localWrite, postData} from './moves.js';
 
 const clock = seconds => String(Math.floor(seconds / 60)).padStart(2,'0') + ':' + String(seconds % 60).padStart(2,'0');
 const isTimed = unit => unit === 'sec' || unit === 'min';
 export function setupRunner() {
   const key = 'lu:workout:run:' + root.dataset.user;
   const dialog = $('runner'), dial=dialog.querySelector('.run-dial');
-  let run = localRead(key), busy = false, sound, tickId, wakeLock;
+  function readRun() {
+    const saved=localRead(key);
+    if(saved && !saved.manualTime){
+      const current=saved.items[saved.index];
+      if(saved.phase==='work' && current && isTimed(spec(current).unit))saved.actualTarget='';
+      saved.manualTime=true;
+    }
+    return saved;
+  }
+  let run = readRun(), busy = false, sound, tickId, wakeLock;
   const row = () => run.items[run.index];
   function persist() {
     if (!localWrite(key,run)) $('run-message').textContent='此浏览器无法保留进度，请在本页完成训练。';
@@ -65,7 +74,7 @@ export function setupRunner() {
       fraction=1-elapsed/run.rest;
     }
     else if(run.phase==='work'&&isTimed(unit)){
-      const target=current.target*(unit==='min'?60:1);
+      const target=setDose(current,current.done.length).target*(unit==='min'?60:1);
       if(seconds>=target&&!run.bell){run.bell=true;persist();bell();}
       seconds=Math.max(0,target-seconds);
       fraction=1-elapsed/target;
@@ -77,13 +86,15 @@ export function setupRunner() {
   function resetActual() {
     const r=row();
     if(!r) return;
-    run.actualTarget=r.target; run.actualKg=r.kg;
+    const dose=setDose(r,r.done.length);
+    run.actualTarget=isTimed(spec(r).unit)?'':dose.target; run.actualKg=dose.kg;
   }
   function render() {
     if(!run)return;
     const current=row(), entry=current && spec(current), work=run.phase==='work', rest=run.phase==='rest';
     const ready=run.phase==='ready', end=run.phase==='end', paused=(work||rest)&&run.since===null;
-    $('run-kicker').textContent=run.title;
+    const dose=current && setDose(current,current.done.length);
+    $('run-kicker').textContent=entry?.name===run.title?'':run.title;
     $('run-title').textContent=end?'训练完成':rest?'组间休息':ready?'准备下一组':entry.name;
     $('run-set').textContent=end?'已记录 '+phasesDone()+' 组':
       (work?'':'下一项 · '+entry.name+' · ')+'第 '+(current.done.length+1)+' / '+current.sets+' 组';
@@ -91,34 +102,36 @@ export function setupRunner() {
     dial.classList.toggle('has-dose',showDose);
     $('run-clock').hidden=ready;
     $('run-dose').hidden=!showDose;
-    if(showDose)$('run-dose').textContent=current.target+' '+units[entry.unit];
+    if(showDose)$('run-dose').textContent=dose.target+' '+units[entry.unit];
     $('run-phase').textContent=paused?'已暂停':end?'本次训练用时':rest?'休息倒计时':ready?'下一组目标':isTimed(entry.unit)?'本组倒计时':'本组用时';
-    $('run-cue').textContent=work?entry.cue:end?'逐组记录将保存在你的训练手记。':ready?'准备好后再开始。':'调整呼吸，准备下一组。';
+    $('run-cue').textContent=entry?.cue || '';
     const upNext=work && (current.done.length+1<current.sets ? current : run.items[run.index+1]);
     const next=$('run-next');
     if (work) {
-      const weight=current.kg?'本组负重 '+current.kg+' kg · ':'';
-      const restAfter=current.rest?'休息 '+current.rest+' 秒后，':'';
-      next.textContent=weight+(upNext?restAfter+'下一组练'+spec(upNext).name:'最后一组，完成后保存手记。');
+      const weight=dose.kg?dose.kg+' kg · ':'';
+      const restAfter=dose.rest?'休 '+dose.rest+' 秒 · ':'';
+      next.textContent=weight+(upNext?restAfter+'下一组 '+spec(upNext).name:'最后一组');
     } else {
-      next.textContent=end?'':'下一组 · '+current.target+' '+units[entry.unit]+(current.kg?' · '+current.kg+' kg':'');
+      next.textContent=end?'':ready?(dose.kg?dose.kg+' kg':''):dose.target+' '+units[entry.unit]+(dose.kg?' · '+dose.kg+' kg':'');
     }
-    const demo=$('run-demo'), illustrated=work&&artwork[current.id];
-    demo.hidden=!illustrated;
-    if (!illustrated || demo.dataset.move!==current.id) {
-      demo.open=false; demo.dataset.move=illustrated?current.id:'';
-      $('run-demo-image').removeAttribute('src');
+    const demo=$('run-demo'), moveId=work?current.id:'';
+    demo.hidden=!work || !entry?.cue;
+    if(demo.dataset.move!==moveId){
+      demo.open=false;demo.dataset.move=moveId;$('run-demo-image').removeAttribute('src');
     }
+    $('run-demo-image').hidden=!artwork[moveId];
     const total=run.items.reduce((n,x)=>n+x.sets,0);
     $('run-progress-bar').style.width=(end?100:100*phasesDone()/total)+'%';
     dial.style.setProperty('--filled','100%');
-    $('run-actual').hidden=!work||isTimed(entry?.unit);
-    $('actual-weight-field').hidden=!entry?.weighted;
+    $('run-actual').hidden=!work;
     if(work){
-      configureTarget($('actual-target'),entry.unit);
-      $('actual-label').textContent='实际完成（'+units[entry.unit]+'）';
-      $('actual-target').value=run.actualTarget??current.target;
-      $('actual-weight').value=run.actualKg??current.kg;
+      const input=$('actual-target'), timed=isTimed(entry.unit);
+      configureTarget(input,entry.unit); input.required=!timed;
+      if(entry.unit==='min'){input.step=input.min='0.001';input.inputMode='decimal';}
+      input.placeholder=timed?'按计时':'';
+      $('actual-label').textContent='实做（'+units[entry.unit]+'）';
+      input.value=run.actualTarget??(timed?'':dose.target);
+      $('actual-weight').value=run.actualKg??dose.kg;
     }
     $('run-main').textContent=busy?'保存中…':end?'保存训练手记':paused?'继续计时':rest?'提前开始下一组':ready?'开始下一组':'完成本组';
     $('run-main').disabled=busy;
@@ -137,11 +150,11 @@ export function setupRunner() {
     clearInterval(tickId);tickId=setInterval(tick,250);
   }
   function start(plan) {
-    run=localRead(key)||run;
+    run=readRun()||run;
     if(run){open();return;}
     if(!plan.items.length)return;
-    run={token:crypto.randomUUID(),title:plan.title,items:plan.items.map(r=>({...r,done:[]})),
-      index:0, phase:'work',rest:0, bankedMs:0, heldMs:0,since:Date.now(),bell:false};
+    run={token:crypto.randomUUID(),title:plan.title,items:JSON.parse(JSON.stringify(plan.items)).map(r=>({...r,done:[]})),
+      index:0, phase:'work',rest:0, bankedMs:0, heldMs:0,since:Date.now(),bell:false,manualTime:true};
     resetActual();persist();open();
   }
   function end() {
@@ -159,19 +172,18 @@ export function setupRunner() {
   }
   function completeSet() {
     const r=row(), entry=spec(r), unit=entry.unit;
-    let target, kg=0;
-    if(isTimed(unit)){
+    if(!$('actual-weight').reportValidity() || !$('actual-target').reportValidity())return;
+    const kg=Number($('actual-weight').value)||0;
+    const restAfter=setDose(r,r.done.length).rest;
+    let target=Number($('actual-target').value);
+    if(isTimed(unit) && !$('actual-target').value){
       const seconds=Math.min(86400,Math.max(1,Math.round(phaseMs()/1000)));
       target=unit==='min'?Number((seconds/60).toFixed(3)):seconds;
-    } else {
-      if(!$('actual-target').reportValidity())return;
-      target=Number($('actual-target').value);
-      if(entry.weighted){if(!$('actual-weight').reportValidity())return;kg=Number($('actual-weight').value)||0;}
     }
     r.done.push({target,kg});
     if(r.done.length>=r.sets)run.index+=1;
     if(run.index>=run.items.length){end();saveLog();return;}
-    run.rest=r.rest; phase(run.rest?'rest':'ready');resetActual();persist();render();
+    run.rest=restAfter; phase(run.rest?'rest':'ready');resetActual();persist();render();
   }
   $('run-main').onclick=()=>{
     if(!run)return;
@@ -210,7 +222,7 @@ export function setupRunner() {
   };
   $('run-demo').addEventListener('toggle',()=>{
     const demo=$('run-demo'), img=$('run-demo-image');
-    if(demo.open&&demo.dataset.move) {
+    if(demo.open && artwork[demo.dataset.move]) {
       img.src=artUrl(demo.dataset.move, matchMedia('(prefers-reduced-motion: reduce)').matches?'webp':'gif');
       img.alt=spec(row()).name+'动作示意';
     } else img.removeAttribute('src');
@@ -219,7 +231,7 @@ export function setupRunner() {
   dialog.addEventListener('close',()=>{clearInterval(tickId); wakeLock?.release().catch(()=>{});refresh();});
   window.addEventListener('storage',event=>{
     if(event.key!==key)return;
-    run=localRead(key);refresh();
+    run=readRun();refresh();
     if(!run&&dialog.open)dialog.close();
     else if(run&&dialog.open)render();
   });

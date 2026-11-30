@@ -1,40 +1,36 @@
 {% extends 'base.html' %}
-{% set official='https://lingnan.sysu.edu.cn/song' %}
-{% set score='https://lingnan.sysu.edu.cn/sites/default/files/inline-images/%E9%99%A2%E6%AD%8C%E4%BA%94%E7%BA%BF%E8%B0%B120261119.jpg' %}
-{% set performance='https://webvideos.sysu.edu.cn/xiaowai/vod/storage/mp4/10E9F130D122B56AE1B42658F6C0A651' %}
-{% block title %}学唱队歌 · LINGNAN UNITED{% endblock %}
-{% block main_class %}wide studio-page{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static',filename='workout/studio.css') }}"><script defer src="{{ url_for('static',filename='workout/anthem.js') }}"></script>{% endblock %}
+{% block title %}岭南学院院歌 · LINGNAN UNITED{% endblock %}
+{% block main_class %}wide studio-page song-page{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static',filename='workout/studio.css') }}">
+<link rel="preload" as="image" href="{{ url_for('anthem_print') }}">
+<script defer src="{{ url_for('static',filename='workout/lettering.js') }}"></script>
+<script defer src="{{ url_for('static',filename='workout/anthem.js') }}"></script>
+{% endblock %}
 {% block content %}
-<nav class="studio-topline"><a class="back" href="{{ url_for('team') }}">球队</a><a href="{{ official }}" target="_blank" rel="noopener">学院原页</a></nav>
-<header class="anthem-cover"><img src="{{ url_for('static',filename='workout/anthem.webp') }}" alt="红灰球衣的队友搭着肩，一起唱歌"><div>
-<p class="anthem-label">岭南联队 · 队歌</p><h1>岭南学院院歌</h1><p>先听队友要一起唱的粤语，再跟着旋律逐句练。</p>
-<a class="light-button" href="#recording" id="listen-demo">听学院示范</a><a class="light-link" href="#practice">逐句练唱</a>
-</div></header>
-<div class="anthem-layout">
-<section id="practice"><div class="studio-heading"><h2>逐句练唱</h2><span>钢琴练习轨 · 4/4 拍</span></div>
-<p>整首从四拍预备开始。点一句就能听旋律、看对应的歌词。</p>
-<audio id="practice-track" controls preload="metadata" playsinline src="{{ url_for('static',filename='workout/lingnan-practice.mp3') }}">请使用支持音频播放的浏览器。</audio>
-<div class="track-controls"><label>练唱速度<select id="practice-speed"><option value="0.75">慢速 · 63 BPM</option><option value="1" selected>原练习速度 · 84 BPM</option><option value="1.15">快速 · 97 BPM</option></select></label>
-<label class="check-option"><input id="phrase-loop" type="checkbox">循环当前句</label></div>
-<div class="beat-line"><span id="phrase-name" role="status">四拍预备</span><div id="beat-lights" aria-label="四拍节奏" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>
-<div class="studio-heading score-heading"><h3>歌词与曲谱</h3><button id="zoom-score" class="text-action" type="button">放大曲谱</button></div>
-<p class="studio-note">谱下第一行是粤语，第二行是普通话。乐谱来自学院审定版本。</p>
-<div id="song-phrases" role="group" aria-label="选择练唱乐句">
-{% for name in ['第一句','第二句','第三句','第四句'] %}<button type="button" data-phrase="{{ loop.index0 }}" aria-controls="phrase-score">{{ name }}</button>{% endfor %}</div>
-<figure id="phrase-score" style="--score-top:-108.333%;--second-left:-105.8%">
-  <figcaption id="score-caption">第一句 · 第 1–4 小节</figcaption>
-  <div class="staff-window" id="score-line"><img src="{{ score }}" alt="第一句五线谱及粤语、普通话歌词"></div>
-  <div class="staff-window staff-continuation" aria-hidden="true"><img src="{{ score }}" alt=""></div>
-</figure>
-<div class="phrase-actions"><button type="button" class="studio-outline" id="repeat-phrase">重听本句</button><button type="button" class="text-action" id="next-phrase">下一句 →</button></div>
-<p id="score-help" hidden>可打开学院原页查看完整词谱，也可跟随右侧示范中的粤语字幕。</p>
-<p id="audio-status" role="status"></p>
-</section>
-<aside><section id="recording" class="recording"><div class="studio-heading"><h2>学院示范</h2></div><p>粤语演唱 · 画面附歌词</p>
-<video id="college-video" controls playsinline preload="none" poster="{{ url_for('static',filename='workout/anthem.webp') }}"><source src="{{ performance }}" type="video/mp4"></video>
-<p id="video-status" class="studio-note"></p><a class="source-link" href="{{ official }}" target="_blank" rel="noopener">在学院官网收看</a></section>
-<section class="song-source"><h3>曲谱来源</h3><p>本页采用岭南学院 2023 年审定的院歌词谱。练习轨依谱录制，每分钟 84 拍。</p><a class="source-link" href="{{ score }}" target="_blank" rel="noopener">学院原版词谱</a></section></aside>
+<nav class="studio-topline"><a class="back" href="{{ url_for('team') }}">球队</a><a href="{{ official }}" target="_blank" rel="noopener">学院原谱</a></nav>
+<header class="anthem-mast"><h1>岭南学院院歌</h1></header>
+<div id="anthem" data-notation="staff" data-language="cantonese" data-print="{{ url_for('anthem_print') }}" data-choir="{{ choir }}" data-piano="{{ url_for('static',filename='workout/lingnan-practice.mp3') }}">
+  <div class="song-player">
+    <div class="track-controls">
+      <select id="song-source" aria-label="音轨"><option value="piano">钢琴导唱</option><option value="choir">粤语范唱</option></select>
+      <div class="transport-options"><select id="song-speed" aria-label="播放速度"><option value=".75">0.75×</option><option value="1" selected>1×</option><option value="1.15">1.15×</option></select>
+      <button id="song-loop" type="button" aria-pressed="false">单句循环</button></div>
+    </div>
+    <audio id="song-audio" controls preload="metadata" playsinline src="{{ url_for('static',filename='workout/lingnan-practice.mp3') }}" aria-label="院歌播放器"></audio>
+    <p class="studio-note song-message" id="song-error" role="status"></p>
+  </div>
+  <div class="score-tools"><div class="notation-switch" aria-label="记谱方式" role="group"><button id="show-staff" type="button" aria-pressed="true">五线谱</button><button id="show-degrees" type="button" aria-pressed="false">简谱</button></div>
+  <select id="song-language" aria-label="歌词版本"><option value="cantonese">粤语词</option><option value="mandarin">普通话词</option></select></div>
+  {% include '_anthem_symbols.html' %}
+  <div class="score-key" aria-label="A 大调，四四拍">1 = A <span>4/4</span></div>
+  <div class="engraved-score" aria-label="岭南学院院歌词谱">
+  {% for systems in phrases %}<button type="button" class="score-row" data-phrase="{{ loop.index0 }}" aria-label="从第{{ ['一','二','三','四'][loop.index0] }}句播放">
+    <span class="phrase-number" aria-hidden="true">{{ '%02d'|format(loop.index) }}</span>
+    <span class="music-systems">{% for measures in systems %}{% include '_anthem_system.html' %}{% endfor %}</span>
+  </button>{% endfor %}</div>
+  <p id="letter-status" class="studio-note song-message" role="status"></p>
+  <footer class="song-credit">曲 · H. S. Thompson　原词 · 陈辑五　集体改词</footer>
 </div>
-<dialog id="score-dialog" class="studio-sheet score-sheet" aria-labelledby="full-score-title"><header class="sheet-top"><h2 id="full-score-title">完整词谱</h2><button id="close-score" class="cross" type="button" aria-label="关闭完整词谱">×</button></header><p class="studio-note">手机上可左右滑动看清歌词。</p><div class="score-scroll"><img src="{{ score }}" alt="岭南学院院歌完整五线谱，粤语歌词在上，普通话歌词在下"></div><p><a href="{{ score }}" class="source-link" target="_blank" rel="noopener">打开原图</a></p></dialog>
+<script type="application/json" id="letter-boxes">{{ letters|tojson }}</script>
 {% endblock %}

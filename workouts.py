@@ -4,7 +4,8 @@ import math
 import uuid
 from pathlib import Path
 
-from flask import abort, jsonify, render_template, request, url_for
+from flask import Response, abort, jsonify, render_template, request, url_for
+import anthem_score
 
 CATALOG = json.loads(Path(__file__).with_name('workout_catalog.json').read_text(encoding='utf-8'))
 EXERCISES = {item['id']: item for item in CATALOG['exercises']}
@@ -53,7 +54,6 @@ def normalize(payload, *, completed=False):
             if not isinstance(unit, str) or unit not in UNITS or not isinstance(focus, str) or focus not in CATALOG['dimensions']:
                 raise ValueError('请选择自定义动作的计量方式和训练方向')
             entry.update(name=label(raw.get('name'), 30), unit=unit, focus=focus)
-            weighted = unit == 'reps'
         elif key in EXERCISES:
             ex = EXERCISES[key]
             unit = raw.get('unit', ex['unit'])
@@ -61,19 +61,36 @@ def normalize(payload, *, completed=False):
                 raise ValueError('这个动作不支持该计量方式')
             if unit != ex['unit']:
                 entry['unit'] = unit
-            weighted = ex['weighted']
         else:
             raise ValueError('动作不在当前动作库中')
-        def dose(data, *, actual=False):
+        def target_value(value, *, actual=False):
             fractional = unit == 'km' or (actual and unit == 'min')
-            target = number(data.get('target'), 0.001 if fractional else 1, LIMITS[unit], whole=not fractional)
-            kg = number(data.get('kg', 0), 0, 1000)
-            if kg and not weighted:
-                raise ValueError('这个动作不使用外加重量')
-            return {'target': target, 'kg': kg}
+            return number(value, 0.001 if fractional else 1, LIMITS[unit], whole=not fractional)
+        def dose(data, *, actual=False):
+            return {'target': target_value(data.get('target'), actual=actual),
+                    'kg': number(data.get('kg', 0), 0, 1000)}
         entry.update(dose(raw))
         entry.update(sets=number(raw.get('sets'), 1, 50, whole=True),
                      rest=number(raw.get('rest'), 0, 900, whole=True))
+        overrides = raw.get('per_set', {})
+        if not isinstance(overrides, dict) or len(overrides) > entry['sets']:
+            raise ValueError('请检查逐组安排')
+        for position in sorted(overrides, key=str):
+            fields = overrides[position]
+            if not isinstance(position, str) or not position.isascii() or not position.isdigit() or len(position)>2 or str(int(position))!=position or not 1<=int(position)<=entry['sets']:
+                raise ValueError('逐组安排的组号有误')
+            if not isinstance(fields, dict) or fields.keys() - {'target','kg','rest'}:
+                raise ValueError('逐组安排仅支持目标、重量和休息')
+            values = {}
+            if 'target' in fields:
+                values['target'] = target_value(fields['target'])
+            if 'kg' in fields:
+                values['kg'] = number(fields['kg'], 0, 1000)
+            if 'rest' in fields:
+                values['rest'] = number(fields['rest'], 0, 900, whole=True)
+            differences = {key:value for key,value in values.items() if value != entry[key]}
+            if differences:
+                entry.setdefault('per_set', {})[position] = differences
         if completed:
             done = raw.get('done')
             if not isinstance(done, list) or len(done) > entry['sets'] or any(not isinstance(s, dict) for s in done):
@@ -109,8 +126,10 @@ def summarize(items):
                 totals['meters'] += target * (1000 if unit == 'km' else 1)
             else:
                 totals['timed'] += target * (60 if unit == 'min' else 1)
+        planned = [dict(target=row['target'], kg=row['kg'], rest=row['rest']) |
+                   row.get('per_set', {}).get(str(i), {}) for i in range(1, row['sets']+1)]
         detail.append(dict(name=ex['name'], sets=row['sets'], target=row['target'], kg=row['kg'],
-                           unit=UNITS[unit], done=sets))
+                           unit=UNITS[unit], done=sets, planned=planned, varied=bool(row.get('per_set'))))
     return dict(totals=totals, focus=focus, regions=[s for s in REGIONS if s in regions], detail=detail)
 
 
@@ -236,4 +255,35 @@ def register(app, *, db, current, login_required, now, week):
     @app.get('/team/anthem')
     @login_required
     def team_anthem():
-        return render_template('anthem.html')
+        return render_template('anthem.html', official=anthem_score.OFFICIAL,
+                               choir=url_for('anthem_voice'), phrases=anthem_score.layout(),
+                               letters=anthem_score.DATA['letters'])
+
+    @app.get('/team/anthem/voice.m4a')
+    @login_required
+    def anthem_voice():
+        length, etag = anthem_score.VOICE_LENGTH, anthem_score.AUDIO['sha256']
+        headers = {'Accept-Ranges':'bytes', 'Cache-Control':'private, max-age=86400',
+                   'ETag':f'"{etag}"', 'X-Accel-Buffering':'no'}
+        if request.if_none_match.contains(etag):
+            return Response(status=304, headers=headers)
+        start, stop, status = 0, length, 200
+        if 'Range' in request.headers and request.headers.get('If-Range') in (None, headers['ETag']):
+            part = request.range and request.range.range_for_length(length)
+            if not part:
+                return Response(status=416, headers={**headers, 'Content-Range':f'bytes */{length}'})
+            start, stop = part
+            headers['Content-Range'] = f'bytes {start}-{stop-1}/{length}'
+            status = 206
+        headers['Content-Length'] = str(stop-start)
+        return Response(anthem_score.voice_range(start, stop), status=status, headers=headers, mimetype='audio/mp4')
+
+    @app.get('/team/anthem/print')
+    @login_required
+    def anthem_print():
+        try:
+            data=anthem_score.source_print()
+        except (OSError, ValueError):
+            abort(502)
+        return Response(data, mimetype='image/jpeg',
+                        headers={'Cache-Control':'private, max-age=86400'})

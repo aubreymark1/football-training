@@ -10,10 +10,12 @@
 {% if summary.totals.timed %}<div><strong>{{ '%g'|format(summary.totals.timed/60) }}<small>分</small></strong><span>定时动作累计</span></div>{% endif %}
 {% if log.effort %}<div><strong>{{ log.minutes*log.effort }}<small>AU</small></strong><span>打卡 {{ log.minutes }} 分钟 × 用力 {{ log.effort }}/10</span></div>{% endif %}</div>
 <div class="studio-layout log-layout"><section><div class="studio-heading"><h2>逐组记录</h2></div><ol class="log-list">{% for x in summary.detail %}
-<li><h3>{{ x.name }}</h3><small>计划 {{ x.sets }} 组 × {{ x.target }} {{ x.unit }}{% if x.kg %} · {{ x.kg }} kg{% endif %}</small>
-<p>{% for s in x.done %}<span class="set-stamp">第 {{ loop.index }} 组 · {{ s.target }} {{ x.unit }}{% if s.kg %} × {{ s.kg }} kg{% endif %}</span>{% else %}已跳过{% endfor %}</p></li>{% endfor %}</ol></section>
-<aside><div class="studio-heading"><h2>训练侧重</h2></div><div class="focus-bars">{% set peak=(summary.focus.values()|max) or 1 %}{% for key,label in dimensions.items() %}<div><span>{{ label }}</span><b><i style="width:{{ (summary.focus[key]*100/peak)|round }}%"></i></b><small>{{ summary.focus[key] }}</small></div>{% endfor %}</div><p class="studio-note">按实际组数统计，每组给主要方向记 2、次要方向记 1，用于回看本次安排。</p>{% if summary.regions %}<p class="body-tags">{% for r in summary.regions %}<span>{{ regions[r] }}</span>{% endfor %}</p>{% endif %}</aside></div>
-{% if not log.record_id %}<section id="proof"><div class="studio-heading"><h2>附照片，提交球队审核</h2></div><p class="proof-hint">逐组数据已保存。你可以现在打卡，也可以稍后从训练手记回来提交。提交后管理员可查看逐组明细。</p>
+<li><h3>{{ x.name }}</h3>
+<table class="set-log"><thead><tr><th scope="col">组</th><th scope="col">计划</th><th scope="col">实做</th></tr></thead><tbody>
+{% for step in x.planned %}<tr><th scope="row">{{ loop.index }}</th><td>{{ step.target }} {{ x.unit }}{% if step.kg %} · {{ step.kg }} kg{% endif %}</td>
+<td>{% if loop.index0 < x.done|length %}{% set actual=x.done[loop.index0] %}{{ actual.target }} {{ x.unit }}{% if actual.kg %} · {{ actual.kg }} kg{% endif %}{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></li>{% endfor %}</ol></section>
+<aside><div class="studio-heading"><h2>训练侧重</h2></div><div class="focus-bars">{% set peak=(summary.focus.values()|max) or 1 %}{% for key,label in dimensions.items() %}<div><span>{{ label }}</span><b><i style="width:{{ (summary.focus[key]*100/peak)|round }}%"></i></b><small>{{ summary.focus[key] }}</small></div>{% endfor %}</div>{% if summary.regions %}<p class="body-tags">{% for r in summary.regions %}<span>{{ regions[r] }}</span>{% endfor %}</p>{% endif %}</aside></div>
+{% if not log.record_id %}<section id="proof"><div class="studio-heading"><h2>照片打卡</h2></div><p class="proof-hint">提交后管理员可查看逐组记录。</p>
 {% set action_url=url_for('free_training') %}{% set submit_label='提交球队审核' %}{% include '_record_form.html' %}</section>
 {% else %}<div class="notice"><span>{{ status_label(log.status) }}{% if log.review_note %} · {{ log.review_note }}{% endif %}</span><a href="{{ url_for('image',rid=log.record_id) }}" data-zoom>查看训练凭证</a></div>{% endif %}
 {% endblock %}

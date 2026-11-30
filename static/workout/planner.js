@@ -1,236 +1,220 @@
-import {root, $, el, catalog, regions, units, artwork, artUrl, moves, defaults, spec, prescription,
-  estimate, configureTarget, localRead, localWrite, postData, makeRecipe, writtenPlan, matchesSearch} from './moves.js';
+import {root, $, el, catalog, regions, units, artwork, artUrl, defaults, spec, prescription,
+  estimate, localRead, localWrite, postData, makeRecipe, writtenPlan, matchesSearch} from './moves.js';
 import {setupRunner} from './runner.js';
+import {buildSetEditor} from './set-editor.js';
 
-const server = JSON.parse($('plan-data').textContent);
-const draftKey = 'lu:workout:draft:' + root.dataset.user;
-let plan = {title: server.title, items: server.items};
-let revision = server.revision, dirty = false, sending = false, timer, conflict = null;
-const saved = localRead(draftKey);
-if (saved?.plan && Number.isInteger(saved.revision)) {
-  plan = saved.plan; revision = saved.revision; dirty = true;
-  if (revision !== server.revision) conflict = server;
+const server=JSON.parse($('plan-data').textContent);
+const draftKey='lu:workout:draft:'+root.dataset.user;
+let plan={title:server.title,items:server.items}, revision=server.revision;
+let dirty=false, sending=false, timer, conflict=null;
+const saved=localRead(draftKey);
+if(saved?.plan && Number.isInteger(saved.revision)){
+  plan=saved.plan; revision=saved.revision; dirty=true;
+  if(revision!==server.revision)conflict=server;
 }
-const runner = setupRunner();
-const edit = $('editor'), editForm = $('edit-form'), library = $('library'), coach = $('coach');
-let selected = 'all', editing = null, editIndex = -1, animated = false;
-function setSave(text, retry = false) {
-  $('save-state').textContent = text;
-  $('retry-save').hidden = !retry;
-  $('reload-plan').hidden = !conflict;
+const runner=setupRunner();
+const coach=$('coach'), info=$('move-info');
+let written=false, sourceMove=null, animated=false;
+
+function status(message, retry=false){
+  $('save-state').textContent=message; $('retry-save').hidden=!retry; $('reload-plan').hidden=!conflict;
 }
-function changed() {
-  dirty = true;
-  localWrite(draftKey, {revision, plan});
-  setSave('正在保存…');
-  clearTimeout(timer);
-  timer = setTimeout(save, 160);
+function changed(){
+  dirty=true; localWrite(draftKey,{revision,plan});
+  clearTimeout(timer); timer=setTimeout(save,250);
 }
-async function save() {
-  if (conflict) { setSave('另一处已更新计划，本机草稿仍在。'); return; }
-  if (!dirty || sending) return;
-  sending = true;
-  const snapshot = JSON.stringify(plan);
-  try {
-    const data = await postData(root.dataset.plan, {revision, payload: snapshot});
-    revision = data.revision;
-    dirty = JSON.stringify(plan) !== snapshot;
-    localWrite(draftKey, dirty ? {revision, plan} : null);
-    setSave(dirty ? '正在保存…' : '已保存至账号');
-  } catch (err) {
-    conflict = err.current || null;
-    setSave(err.message, !conflict);
-    return;
-  } finally { sending = false; }
-  if (dirty) save();
+async function save(){
+  if(conflict){status('计划已在另一处更新，本机草稿已保留。');return;}
+  if(!dirty||sending)return;
+  const snapshot=JSON.stringify(plan); sending=true;
+  try{
+    const result=await postData(root.dataset.plan,{revision,payload:snapshot});
+    revision=result.revision; dirty=JSON.stringify(plan)!==snapshot;
+    localWrite(draftKey,dirty?{revision,plan}:null);status('');
+  }catch(error){conflict=error.current||null;status(error.message,!conflict);return;}
+  finally{sending=false;}
+  if(dirty)save();
 }
-$('reload-plan').onclick = () => {
-  if (!conflict || !confirm('读取账号中的最新安排并替换本机草稿？')) return;
-  plan = {title: conflict.title, items: conflict.items}; revision = conflict.revision;
-  conflict = null; dirty = false; localWrite(draftKey, null); setSave('已读取账号计划'); draw();
+$('reload-plan').onclick=()=>{
+  if(!conflict||!confirm('用最新计划替换本机草稿？'))return;
+  plan={title:conflict.title,items:conflict.items};revision=conflict.revision;
+  dirty=false;conflict=null;localWrite(draftKey,null);status('');renderPlan();
 };
-$('retry-save').onclick = save;
-addEventListener('online', save);
-addEventListener('pagehide', () => { if (dirty) localWrite(draftKey, {revision, plan}); });
-function swap(from, to) {
-  const rows = plan.items; [rows[from], rows[to]] = [rows[to], rows[from]];
-  changed(); draw();
-  $('plan-list').children[to]?.querySelector('.row-edit')?.focus();
+$('retry-save').onclick=save;
+addEventListener('online',save);
+addEventListener('pagehide',()=>{if(dirty)localWrite(draftKey,{revision,plan});});
+
+function button(label,style,handler,accessible){
+  const b=el('button',label,style); b.type='button'; b.onclick=handler;
+  if(accessible)b.setAttribute('aria-label',accessible); return b;
 }
-function action(label, className, fn) {
-  const b = el('button', label, className); b.type = 'button'; b.onclick = fn; return b;
+function showView(view,focus=false){
+  for(const key of ['plan','library']){
+    const active=key===view, tab=$('tab-'+key);
+    tab.setAttribute('aria-selected',String(active)); tab.tabIndex=active?0:-1;
+    $('view-'+key).hidden=!active;
+  }
+  if(view==='library')renderLibrary(); else renderPlan();
+  if(focus)$('tab-'+view).focus();
 }
-function draw() {
-  const has = plan.items.length > 0;
-  $('plan-empty').hidden = has; $('plan-filled').hidden = !has;
-  $('plan-name').value = plan.title;
-  const list = $('plan-list'); list.replaceChildren();
-  plan.items.forEach((r, i) => {
-    const li = el('li'), entry = spec(r);
-    const b = action('', 'row-edit', () => openEditor(r, i));
-    const art = artwork[r.id];
-    if (art) { const img = el('img'); img.src = artUrl(r.id); img.alt = ''; b.append(img); }
-    const words = el('span'); words.append(el('strong', entry.name), el('small', prescription(r))); b.append(words);
-    const order = el('div', undefined, 'order-tools');
-    for (const [n, label, char] of [[i-1,'上移','↑'],[i+1,'下移','↓']]) {
-      const step = action(char, '', () => swap(i,n)); step.disabled = n<0 || n>=plan.items.length;
-      step.setAttribute('aria-label', label + entry.name); order.append(step);
+for(const key of ['plan','library']){
+  const tab=$('tab-'+key); tab.onclick=()=>showView(key);
+  tab.onkeydown=e=>{
+    if(['ArrowRight','ArrowLeft','Home','End'].includes(e.key)){
+      e.preventDefault();
+      const next=e.key==='Home'?'plan':e.key==='End'?'library':key==='plan'?'library':'plan';
+      showView(next,true);
     }
-    li.append(b,order); list.append(li);
-  });
-  const score = Object.fromEntries(Object.keys(catalog.dimensions).map(k=>[k,0])), used = new Set();
-  plan.items.forEach(r => {const x=spec(r); x.focus.forEach((k,i)=>score[k]+=r.sets*(i ? 1 : 2)); x.regions.forEach(k=>used.add(k));});
-  const max = Math.max(1,...Object.values(score));
-  const bars=$('focus-bars'); bars.replaceChildren();
-  for (const [k,v] of Object.entries(catalog.dimensions)) {
-    const row=el('div'), track=el('b'), bar=el('i'); bar.style.width=score[k]*100/max+'%';
-    track.append(bar); row.append(el('span',v),track,el('small',String(score[k]))); bars.append(row);
+  };
+}
+$('add-movement').onclick=()=>showView('library',true);
+$('back-to-plan').onclick=()=>{showView('plan',true);$('tab-plan').scrollIntoView({block:'nearest'});};
+$('plan-name').onchange=e=>{plan.title=e.target.value.trim()||'我的训练';e.target.value=plan.title;changed();};
+$('start').onclick=()=>{save();runner.start(plan);};
+$('resume').onclick=runner.open;
+
+function overview(){
+  const count=plan.items.reduce((n,r)=>n+r.sets,0);
+  $('estimate').textContent=count+' 组 · 约 '+Math.max(1,Math.round(estimate(plan.items)/60))+' 分钟';
+  $('back-to-plan').textContent=plan.items.length?'查看计划（'+plan.items.length+'）':'查看计划';
+  $('focus-details').hidden=!count;
+  if($('focus-details').open)renderFocus();
+}
+function renderFocus(){
+  const directions=Object.fromEntries(Object.keys(catalog.dimensions).map(k=>[k,0])), used=new Set();
+  for(const r of plan.items){const move=spec(r);move.focus.forEach((k,i)=>directions[k]+=r.sets*(i?1:2));move.regions.forEach(k=>used.add(k));}
+  const max=Math.max(1,...Object.values(directions)), bars=$('focus-bars');bars.replaceChildren();
+  for(const [k,name] of Object.entries(catalog.dimensions)){
+    const line=el('div'), track=el('b'), bar=el('i');bar.style.width=directions[k]*100/max+'%';
+    track.append(bar);line.append(el('span',name),track,el('small',directions[k]));bars.append(line);
   }
   const missing=Object.keys(regions).filter(k=>!used.has(k)).map(k=>regions[k]);
-  $('estimate').textContent = has ? '约 ' + Math.max(1,Math.round(estimate(plan.items)/60)) + ' 分钟' : '';
-  $('body-mix').textContent = !has ? '加入动作后，查看训练覆盖了哪些方向。' :
-    (missing.length ? '想兼顾全身，还可以加入' + missing.join('、') + '动作。' : '这套安排已覆盖上肢、下肢和躯干。') + ' 每组主方向记 2、次方向记 1。';
-  runner.refresh();
+  $('body-mix').textContent=missing.length?'可补充 · '+missing.join('、'):'已覆盖上肢、下肢和躯干';
 }
-$('plan-name').onchange = e => {plan.title=e.target.value.trim() || '我的训练'; e.target.value=plan.title; changed();};
-$('start').onclick = () => { save(); runner.start(plan); };
-$('resume').onclick = runner.open;
+$('focus-details').ontoggle=()=>{if($('focus-details').open)renderFocus();};
 
-for (const b of document.querySelectorAll('[data-open]')) b.onclick = () => {
-  if (b.dataset.open === 'library') { $('library-status').textContent=''; drawLibrary(); library.showModal(); }
-  else { drawCoach(); coach.showModal(); }
-};
-for (const b of document.querySelectorAll('[data-close]')) b.onclick=()=>b.closest('dialog').close();
-for (const b of document.querySelectorAll('[data-exercise]')) b.onclick=()=>openEditor(defaults(b.dataset.exercise));
-const filters=$('filters');
-for (const [id, name] of Object.entries({all:'全部', ...catalog.groups})) {
-  const b=action(name, '', () => {selected=id; drawLibrary();}); b.dataset.filter=id; filters.append(b);
+function reorder(index, by){
+  const to=index+by;
+  [plan.items[to],plan.items[index]]=[plan.items[index],plan.items[to]];
+  changed();renderPlan();$('plan-list').children[to].querySelector('summary').focus();
 }
-function drawLibrary() {
-  for (const b of filters.children) b.setAttribute('aria-pressed',String(b.dataset.filter===selected));
-  const q=$('exercise-search').value.trim();
-  const matches=catalog.exercises.filter(x=>(selected==='all'||x.group===selected) &&
-    (!$('bodyweight-only').checked || x.gear.includes('徒手')) &&
-    (!$('illustrated-only').checked || artwork[x.id]) && matchesSearch(x,q));
-  $('library-count').textContent=matches.length ? matches.length+' 个动作' : '没有找到匹配动作，可换个关键词或自定义。';
-  const list=$('library-list'); list.replaceChildren();
-  for (const x of matches) {
-    const line=el('div', undefined, 'catalog-line');
-    const b=action('', 'catalog-item', ()=>openEditor(defaults(x.id)));
-    if (artwork[x.id]) {
-      const img=el('img'); img.alt=''; img.loading='lazy'; img.src=artUrl(x.id); b.append(img);
-    }
-    const copy=el('span'); copy.append(el('strong',x.name),el('small',catalog.groups[x.group]+' · '+x.gear));
-    const dose=el('span',x.sets+' × '+x.target+' '+units[x.unit], 'catalog-dose');
-    const quick=action('＋', 'quick-add', ()=>{if(appendMove(defaults(x.id))){changed();draw();}});
-    quick.setAttribute('aria-label','按默认组数加入'+x.name); quick.title='按默认组数加入';
-    b.append(copy,dose); line.append(b,quick); list.append(line);
-  }
+function rowMenu(row,index){
+  const menu=el('details',undefined,'row-menu'), trigger=el('summary','···'), list=el('div',undefined,'row-menu-list');
+  trigger.setAttribute('aria-label',spec(row).name+' 更多操作');
+  const up=button('上移','',()=>reorder(index,-1)), down=button('下移','',()=>reorder(index,1));
+  up.disabled=index===0;down.disabled=index===plan.items.length-1;
+  const remove=button('移除','danger-action',()=>{plan.items.splice(index,1);changed();renderPlan();});
+  list.append(up,down,remove);menu.append(trigger,list);return menu;
 }
-function appendMove(row) {
-  if(plan.items.length>=40){
-    const feedback=edit.open ? $('edit-total') : $('library-status');
-    feedback.textContent='每份计划最多 40 个动作'; return false;
-  }
-  plan.items.push(row);
-  $('library-status').textContent='已加入'+spec(row).name+' · 计划共 '+plan.items.length+' 项';
+document.addEventListener('click',event=>{
+  document.querySelectorAll('.row-menu[open]').forEach(menu=>{if(!menu.contains(event.target))menu.open=false;});
+});
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape')document.querySelectorAll('.row-menu[open]').forEach(menu=>{menu.open=false;menu.querySelector('summary').focus();});
+});
+function renderPlan(){
+  const has=plan.items.length>0;
+  $('plan-empty').hidden=has;$('plan-filled').hidden=!has;$('plan-name').value=plan.title;
+  const list=$('plan-list');list.replaceChildren();
+  plan.items.forEach((row,index)=>{
+    const li=el('li'), head=el('div',undefined,'move-head');
+    const name=spec(row).name;
+    if(row.id==='custom')head.append(el('h3',name,'move-name'));
+    else head.append(button(name,'move-name',()=>showInfo(row,false),name+' 动作要领'));
+    head.append(rowMenu(row,index));
+    li.append(head,buildSetEditor(row,()=>{changed();overview();}));list.append(li);
+  });
+  overview();runner.refresh();
+}
+function addMove(row){
+  if(plan.items.length>=40){$('library-status').textContent='单次最多安排 40 个动作';return false;}
+  plan.items.push(row);changed();overview();
+  $('library-status').textContent='已加入'+spec(row).name;
   return true;
 }
-$('exercise-search').oninput=drawLibrary;
-$('bodyweight-only').onchange=$('illustrated-only').onchange=drawLibrary;
-const f=editForm.elements;
-for (const [k,v] of Object.entries(units)) f.unit.add(new Option(v,k));
-for (const [k,v] of Object.entries(catalog.dimensions)) f.focus.add(new Option(v,k));
-$('add-custom').onclick=()=>openEditor({id:'custom',name:'',unit:'reps',focus:'strength',sets:3,target:8,kg:0,rest:60});
-function showArt(id) {
-  const art=artwork[id]; animated=false; $('edit-media').hidden=!art;
-  $('play-demo').textContent='播放动作示意'; $('play-demo').setAttribute('aria-pressed','false');
-  if (!art) { $('edit-img').removeAttribute('src'); return; }
-  $('edit-img').src=artUrl(id); $('edit-img').alt=spec(editing).name+'起始与完成姿势';
+const group=$('group-filter');
+for(const [id,name] of Object.entries(catalog.groups))group.add(new Option(name,id));
+function renderLibrary(){
+  const q=$('exercise-search').value.trim(), list=$('library-list');
+  const matches=catalog.exercises.filter(x=>(group.value==='all'||group.value===x.group)
+    &&(!$('bodyweight-only').checked||x.gear.includes('徒手'))
+    &&(!$('illustrated-only').checked||artwork[x.id])&&matchesSearch(x,q));
+  $('library-count').textContent=matches.length?(q?matches.length+' 个结果':''):'没有匹配动作';
+  list.replaceChildren();
+  for(const [category,title] of Object.entries(catalog.groups)){
+    const members=matches.filter(x=>x.group===category);
+    if(!members.length)continue;
+    if(group.value==='all')list.append(el('h3',title,'catalog-group'));
+    for(const x of members){
+      const row=el('div',undefined,'catalog-line'), detail=button('','catalog-item',()=>showInfo(defaults(x.id),true),x.name+' 动作要领');
+      const words=el('span');words.append(el('strong',x.name),el('small',x.gear));detail.append(words);
+      const add=button('＋','quick-add',()=>{
+        if(addMove(defaults(x.id))){const n=plan.items.filter(r=>r.id===x.id).length;add.textContent='＋'+n;}
+      },'加入'+x.name);
+      const existing=plan.items.filter(r=>r.id===x.id).length;
+      if(existing)add.textContent='＋'+existing;
+      row.append(detail,add);list.append(row);
+    }
+  }
+}
+$('exercise-search').oninput=renderLibrary;
+group.onchange=$('bodyweight-only').onchange=$('illustrated-only').onchange=renderLibrary;
+
+function showInfo(row, canAdd){
+  const x=spec(row); sourceMove=x; animated=false;
+  $('info-title').textContent=x.name; $('info-cue').textContent=x.cue;
+  $('info-purpose').textContent=x.purpose; $('info-gear').textContent=[x.gear,...x.muscles].join(' · ');
+  $('info-add').hidden=!canAdd;
+  const has=!!artwork[x.id];$('info-media').hidden=!has;
+  if(has){$('info-image').src=artUrl(x.id);$('info-image').alt=x.name+'动作图解';}
+  else $('info-image').removeAttribute('src');
+  $('play-demo').textContent='播放图解';$('play-demo').setAttribute('aria-pressed','false');
+  info.showModal();
 }
 $('play-demo').onclick=()=>{
-  animated=!animated; $('edit-img').src=artUrl(editing.id, animated?'gif':'webp');
-  $('play-demo').textContent=animated?'停在图解':'播放动作示意'; $('play-demo').setAttribute('aria-pressed',String(animated));
+  animated=!animated;$('info-image').src=artUrl(sourceMove.id,animated?'gif':'webp');
+  $('play-demo').textContent=animated?'静态图解':'播放图解';$('play-demo').setAttribute('aria-pressed',String(animated));
 };
-edit.addEventListener('close',()=>{if(animated){animated=false;$('edit-img').removeAttribute('src');}});
-function editUnit() {
-  const custom=editing.id==='custom', unit=custom ? f.unit.value : f.measure.value || spec(editing).unit;
-  $('target-label').textContent='每组目标（'+units[unit]+'）'; configureTarget(f.target,unit);
-  $('weight-field').hidden=!(custom ? unit==='reps' : spec(editing).weighted);
-  f.kg.disabled=$('weight-field').hidden; if(f.kg.disabled)f.kg.value=0;
-  const total=Number(f.sets.value)*Number(f.target.value);
-  $('edit-total').textContent=Number.isFinite(total)&&total>0?'共 '+Number(total.toFixed(3))+' '+units[unit]:'';
-}
-function openEditor(row, index=-1) {
-  editing={...row}; editIndex=index; const x=spec(row), custom=row.id==='custom';
-  $('editor-title').textContent=custom?'自定义动作':x.name;
-  $('edit-cue').textContent=custom?'':x.cue; $('edit-purpose').textContent=custom?'':x.purpose+' · '+x.gear;
-  const muscleTags=$('edit-muscles'); muscleTags.replaceChildren();
-  if(!custom) x.muscles.forEach(m=>muscleTags.append(el('span',m)));
-  $('custom-fields').hidden=!custom; f.customName.required=custom;
-  f.customName.value=custom?row.name:''; f.unit.value=x.unit; f.focus.value=x.focus[0];
-  f.measure.replaceChildren();
-  const paces=moves[row.id]?.paces;
-  $('measure-field').hidden=!paces;
-  if(paces) {
-    for(const k of Object.keys(paces))f.measure.add(new Option(units[k],k));
-    f.measure.value=x.unit; f.measure.dataset.previous=x.unit;
+info.addEventListener('close',()=>{$('info-image').removeAttribute('src');});
+$('info-add').onclick=()=>{if(addMove(defaults(sourceMove.id))){info.close();renderLibrary();}};
+for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>b.closest('dialog').close();
+const custom=$('custom'), fields=$('custom-form').elements;
+for(const [k,v] of Object.entries(units))fields.unit.add(new Option(v,k));
+for(const [k,v] of Object.entries(catalog.dimensions))fields.focus.add(new Option(v,k));
+$('add-custom').onclick=()=>{$('custom-form').reset();fields.focus.value='strength';custom.showModal();};
+$('custom-form').onsubmit=e=>{
+  e.preventDefault();const name=fields.customName.value.trim();
+  if(!name){fields.customName.focus();return;}
+  const unit=fields.unit.value;
+  if(addMove({id:'custom',name,unit,focus:fields.focus.value,sets:1,target:{reps:8,sec:30,min:5,km:1,m:20}[unit],kg:0,rest:60})){
+    custom.close();showView('plan');$('plan-list').lastElementChild?.querySelector('input')?.focus();
   }
-  for(const k of ['sets','target','rest','kg'])f[k].value=row[k];
-  $('remove-exercise').hidden=index===-1;
-  $('edit-submit').textContent=index===-1?'加入计划':'保存修改';
-  showArt(row.id); editUnit(); edit.showModal();
-}
-f.measure.addEventListener('change',()=>{
-  const paces=moves[editing.id]?.paces;
-  if(!paces)return;
-  const value=Number(f.target.value)*paces[f.measure.dataset.previous]/paces[f.measure.value];
-  f.target.value=f.measure.value==='km' ? Math.max(.1,Math.round(value*10)/10) : Math.max(1,Math.round(value));
-  f.measure.dataset.previous=f.measure.value; editUnit();
-});
-editForm.addEventListener('input', editUnit);
-$('remove-exercise').onclick=()=>{plan.items.splice(editIndex,1); changed(); draw(); edit.close();};
-editForm.onsubmit=e=>{
-  e.preventDefault();
-  const row={id:editing.id};
-  for(const k of ['sets','target','rest','kg'])row[k]=Number(f[k].value)||0;
-  if(f.measure.value && f.measure.value!==moves[row.id]?.unit)row.unit=f.measure.value;
-  if(row.id==='custom'){
-    const name=f.customName.value.trim();
-    if(!name){f.customName.focus();return;}
-    Object.assign(row,{name,unit:f.unit.value,focus:f.focus.value});
-  }
-  if(editIndex===-1) {
-    if(!appendMove(row))return;
-  } else plan.items[editIndex]=row;
-  changed(); draw(); edit.close();
 };
-let written=false;
-function setCoachMode(value) {
-  written=value; $('coach-goals').hidden=value; $('coach-text-field').hidden=!value;
-  $('coach-guided').setAttribute('aria-pressed',String(!value));
-  $('coach-written').setAttribute('aria-pressed',String(value));
-  drawCoach(); if(value)$('coach-text').focus();
-}
-$('coach-guided').onclick=()=>setCoachMode(false);
-$('coach-written').onclick=()=>setCoachMode(true);
-$('coach-text').oninput=drawCoach;
-function currentRecipe() {
+
+function recipe(){
   if(written)return writtenPlan($('coach-text').value);
   return makeRecipe(coach.querySelector('[name=goal]:checked').value,Number(coach.querySelector('[name=budget]:checked').value));
 }
-function drawCoach() {
-  let recipe;
-  try {recipe=currentRecipe();}
-  catch(err){$('coach-preview').replaceChildren();$('coach-note').textContent=err.message;$('use-recipe').disabled=true;return;}
+function drawCoach(){
+  let result;
+  try{result=recipe();}
+  catch(error){$('coach-preview').replaceChildren();$('use-recipe').disabled=true;$('coach-note').textContent=$('coach-text').value?error.message:'';return;}
   $('use-recipe').disabled=false;
   const list=el('ol',undefined,'recipe-list');
-  for(const r of recipe.items){const li=el('li'); li.append(el('strong',spec(r).name),el('span',prescription(r)));list.append(li);}
+  for(const r of result.items){const li=el('li');li.append(el('strong',spec(r).name),el('span',prescription(r)));list.append(li);}
   $('coach-preview').replaceChildren(list);
-  $('coach-note').textContent='预计 '+Math.round(estimate(recipe.items)/60)+' 分钟，含组后休息。'+
-    (plan.items.length?'使用后会替换今日计划，已完成的手记会保留。':'使用后可以调整每一项。');
+  $('coach-note').textContent='约 '+Math.max(1,Math.round(estimate(result.items)/60))+' 分钟';
+  $('use-recipe').textContent=plan.items.length?'替换今日计划':'使用计划';
 }
-coach.addEventListener('change',drawCoach);
-$('use-recipe').onclick=()=>{plan=currentRecipe(); changed(); draw(); coach.close(); $('start').focus();};
-draw();
-if(dirty)save(); else setSave(server.revision?'已保存至账号':'');
+function coachMode(value){
+  written=value;$('coach-goals').hidden=value;$('coach-text-field').hidden=!value;
+  $('coach-guided').setAttribute('aria-pressed',String(!value));$('coach-written').setAttribute('aria-pressed',String(value));
+  drawCoach();if(value)$('coach-text').focus();
+}
+$('open-coach').onclick=()=>{drawCoach();coach.showModal();};
+$('coach-guided').onclick=()=>coachMode(false);$('coach-written').onclick=()=>coachMode(true);
+coach.addEventListener('change',drawCoach);$('coach-text').oninput=drawCoach;
+$('use-recipe').onclick=()=>{plan=recipe();changed();coach.close();showView('plan',true);};
+runner.refresh();overview();
+showView(plan.items.length || !$('resume-box').hidden?'plan':'library');
+if(dirty)save();

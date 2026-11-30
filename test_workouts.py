@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 
 os.environ['TEAM_DATA_DIR'] = tempfile.mkdtemp(prefix='club_workouts_')
@@ -70,6 +71,25 @@ class Workouts(unittest.TestCase):
         plan['seconds'] += 1
         self.assertEqual(self.post(self.member, '/workouts/logs', payload=json.dumps(plan)).status_code, 409)
 
+    def test_different_sets_survive_planning_and_logging(self):
+        row = self.plan['items'][0]
+        row.update(id='barbell-bench-press', sets=2, target=8, kg=40,
+                   per_set={'2': {'target': 6, 'kg': 42.5, 'rest': 45}})
+        self.plan['items'][2]['kg'] = 7
+        self.assertEqual(self.post(self.member, '/workouts/plan', revision=0,
+                                   payload=json.dumps(self.plan)).status_code, 200)
+        saved = self.member.get('/workouts/plan').json['items']
+        self.assertEqual(saved[0]['per_set'], row['per_set'])
+        self.assertEqual(saved[2]['kg'], 7)
+        _, url = self.finish()
+        text = self.member.get(url).get_data(as_text=True)
+        self.assertIn('6 次 · 42.5 kg', text)
+        self.assertIn('9 次 · 5 kg', text)
+        for bad in ({'3': {'kg': 42}}, {'1': {'target': 1.3}}, {'2': {'kg': -4}}):
+            row['per_set'] = bad
+            self.assertEqual(self.post(self.member, '/workouts/plan', revision=1,
+                                       payload=json.dumps(self.plan)).status_code, 400)
+
     def test_once_only_photo_link_and_review(self):
         _, url = self.finish()
         log_id = url.rsplit('/', 1)[1]
@@ -100,6 +120,22 @@ class Workouts(unittest.TestCase):
         self.assertEqual((data['status'], data['session_load']), ('approved', 60))
         self.assertIn(url.encode(), self.member.get('/history').data)
 
+    def test_audio_seeking_reads_only_requested_packets(self):
+        import anthem_score as score
+        size = len(score.HEADER)
+        first, stop = size + score.AUDIO['ranges'][0][1] - 7, size + score.AUDIO['ranges'][0][1] + 9
+        spans = score.audio_segments(first, stop)
+        self.assertEqual([length for _,length in spans], [7,9])
+        begin, end = spans[0][0], sum(spans[-1])
+        sample = bytes(n % 251 for n in range(begin, end))
+        upstream = io.BytesIO(sample)
+        upstream.status = 206
+        upstream.headers = {'Content-Range':f'bytes {begin}-{end-1}/{score.AUDIO["sourceBytes"]}'}
+        with patch('anthem_score.urlopen', return_value=upstream) as fetch:
+            reply = self.member.get('/team/anthem/voice.m4a', headers={'Range':f'bytes={first}-{stop-1}'})
+            self.assertEqual(reply.data, sample[:7] + sample[-9:])
+        self.assertEqual(fetch.call_args.args[0].get_header('Range'), f'bytes={begin}-{end-1}')
+
     def test_rendering_under_production_prefix(self):
         from werkzeug.middleware.proxy_fix import ProxyFix
         original = club.app.wsgi_app
@@ -108,7 +144,18 @@ class Workouts(unittest.TestCase):
         html = self.member.get('/workouts', headers={'X-Forwarded-Prefix': '/football'}).get_data(as_text=True)
         self.assertIn('data-finish="/football/workouts/logs"', html)
         self.assertIn('/football/static/workout/planner.js', html)
-        for module in ('moves', 'runner'):
+        for module in ('moves', 'runner', 'set-editor'):
             self.assertRegex(html, rf'"/football/static/workout/{module}\.js":\s*"/football/static/workout/{module}\.js\?v=\d+"')
         self.assertIn('/football/team/anthem', self.member.get('/team', headers={'X-Forwarded-Prefix': '/football'}).get_data(as_text=True))
-        self.assertIn('lingnan-practice.mp3', self.member.get('/team/anthem').get_data(as_text=True))
+        sheet = self.member.get('/team/anthem', headers={'X-Forwarded-Prefix':'/football'}).get_data(as_text=True)
+        self.assertIn('lingnan-practice.mp3', sheet)
+        self.assertIn('/football/team/anthem/voice.m4a', sheet)
+        self.assertIn('/football/team/anthem/print', sheet)
+        self.assertEqual(sheet.count('data-bar='), 16)
+        self.assertEqual(sheet.count('class="lyric-letter"'), 104)
+        self.assertEqual(sheet.count('<audio'), 1)
+        self.assertNotIn('<video', sheet)
+        import anthem_score
+        reply = self.member.get('/team/anthem/voice.m4a', headers={'Range':'bytes=2-4'})
+        self.assertEqual((reply.status_code, reply.mimetype, reply.data), (206, 'audio/mp4', anthem_score.HEADER[2:5]))
+        self.assertEqual(self.member.get('/team/anthem/voice.m4a', headers={'Range':'bytes=99999999-'}).status_code, 416)

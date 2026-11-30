@@ -1,0 +1,35 @@
+<svg class="score-system" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 416 95" role="img" aria-label="第 {{ measures[0].number }} 至 {{ measures[1].number }} 小节">
+  <g class="staff-notation">
+    {% for y in [22,30,38,46,54] %}<path class="staff-line" d="M3 {{ y }}H412"/>{% endfor %}
+    <use href="#notation-clef" transform="translate(4 54) scale(.032 -.032)"/>
+    {% for x,y in [(25,22),(32,34),(39,18)] %}<use href="#notation-sharp" transform="translate({{ x }} {{ y+4 }}) scale(.021 -.021)"/>{% endfor %}
+    {% if measures[0].number==1 %}<text class="meter" x="55" y="37">4</text><text class="meter" x="55" y="53">4</text>{% endif %}
+  </g>
+  <g class="numbered-notation"><text class="bar-label" x="4" y="34">{{ measures[0].number }}</text></g>
+  {% for measure in measures %}
+  <g data-bar="{{ measure.number }}">
+    <path class="staff-line staff-notation" d="M{{ measure.right }} 22v32"/><path class="staff-line numbered-notation" d="M{{ measure.right }} 24v21"/>
+    {% if measure.number==16 %}<path class="staff-notation" stroke="currentColor" stroke-width="3.4" d="M{{ measure.right-1 }} 22v32"/><path class="staff-line staff-notation" d="M{{ measure.right-6 }} 22v32"/>{% endif %}
+    {% for n in measure.notes %}
+      <g class="score-note" data-beat="{{ (measure.number-1)*4+n.beat }}" data-length="{{ n.duration }}">
+        <g class="staff-notation">
+        {% if n.pitch %}
+          <ellipse cx="{{ n.x }}" cy="{{ n.y }}" rx="4.8" ry="3.2" transform="rotate(-18 {{ n.x }} {{ n.y }})"{% if n.duration==3 %} fill="none" stroke="currentColor" stroke-width="1.8"{% endif %}/>
+          {% set stem_x=n.x+(-4.25 if n.down else 4.25) %}{% set direction=1 if n.down else -1 %}
+          <path class="stem" d="M{{ stem_x }} {{ n.y+direction }}v{{ 23*direction }}"/>
+          {% if n.duration==0.5 %}<path d="M{{ stem_x }} {{ n.y+24*direction }}q{{ 13*direction*-1 }} {{ -7*direction }} {{ -5*direction }} {{ -16*direction }}q{{ 2*direction }} {{ 6*direction }} {{ 5*direction }} {{ 9*direction }}Z"/>{% endif %}
+          {% if n.duration in [1.5,3] %}<circle cx="{{ n.x+9 }}" cy="{{ n.y-3.3 if n.y in [22,30,38,46,54] else n.y }}" r="1.65"/>{% endif %}
+        {% else %}<use href="#notation-rest" transform="translate({{ n.x-5 }} 54) scale(.032 -.032)"/>{% endif %}
+        </g>
+        <g class="numbered-notation"><text class="degree" x="{{ n.x }}" y="39">{{ n.degree }}</text>
+          {% if n.pitch and n.pitch<69 %}<circle cx="{{ n.x }}" cy="{{ 52 if n.duration==0.5 else 49 }}" r="1.8"/>{% endif %}
+          {% if n.duration==1.5 %}<circle cx="{{ n.x+10 }}" cy="32" r="1.8"/>{% elif n.duration==0.5 %}<path class="stem" d="M{{ n.x-6 }} 43h12"/>{% elif n.duration==3 %}<path class="stem" d="M{{ n.x+16 }} 33h10m14 0h10"/>{% endif %}
+        </g>
+        {% if n.pitch %}{% for language,box in n.letters.items() %}
+          <svg class="lyric-letter" data-lang="{{ language }}" data-syllable="{{ n.syllable }}" x="{{ (n.x-box[2]*0.26)|round(2) }}" y="66.5" width="{{ (box[2]*0.52)|round(2) }}" height="{{ (box[3]*0.52)|round(2) }}" viewBox="0 0 {{ box[2] }} {{ box[3] }}"><path fill-rule="evenodd"/></svg>
+        {% endfor %}{% endif %}
+      </g>
+    {% endfor %}
+  </g>
+  {% endfor %}
+</svg>

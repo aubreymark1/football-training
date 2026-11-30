@@ -28,7 +28,7 @@ export function spec(row) {
     return row.unit && ex.paces?.[row.unit] ? {...ex, unit:row.unit, pace:ex.paces[row.unit]} : ex;
   }
   return {name: row.name, unit: row.unit, focus: [row.focus], weighted: row.unit === 'reps', regions: [],
-    cue: '按自己设置的目标完成一组，完成后记录实际训练量。',
+    cue: '',
     pace: {reps: 3, sec: 1, min: 60, m: 0.4, km: 400}[row.unit]};
 }
 export function defaults(id) {
@@ -39,8 +39,20 @@ export function prescription(row) {
   return row.sets + ' 组 × ' + row.target + ' ' + units[spec(row).unit] +
     (row.kg ? ' · ' + row.kg + ' kg' : '') + (row.rest ? ' · 休 ' + row.rest + ' 秒' : '');
 }
+export function setDose(row, index) {
+  return {target: row.target, kg: row.kg, rest: row.rest, ...row.per_set?.[index + 1]};
+}
 export function estimate(items) {
-  return items.reduce((sum, r) => sum + r.sets * (r.target * spec(r).pace + r.rest), 0) - (items.at(-1)?.rest || 0);
+  let seconds = 0, lastRest = 0;
+  for (const row of items) {
+    const pace = spec(row).pace;
+    for (let i = 0; i < row.sets; i++) {
+      const dose = setDose(row, i);
+      seconds += dose.target * pace + dose.rest;
+      lastRest = dose.rest;
+    }
+  }
+  return seconds - lastRest;
 }
 export function configureTarget(input, unit) {
   input.min = input.step = unit === 'km' ? '0.001' : '1';
@@ -106,6 +118,8 @@ export function makeRecipe(goal, minutes) {
 
 // Short, explicit prescriptions can also be entered without a model service.
 const aliases = {
+  '卧推':'barbell-bench-press','背蹲':'barbell-back-squat','传统硬拉':'barbell-deadlift','杠铃硬拉':'barbell-deadlift','硬拉':'barbell-deadlift',
+  '腿举':'leg-press','臀推':'hip-thrust','上斜卧推':'incline-dumbbell-press','农夫走':'farmers-carry',
   '慢跑':'easy-run','跑步':'easy-run','步行':'brisk-walk','走路':'brisk-walk','爬山':'hike','骑车':'cycle',
   '自行车':'cycle','攀岩':'climbing','平板支撑':'plank','引体':'pull-up','带球绕桩':'cone-dribble',
   '绕桩带球':'cone-dribble','热身':'dynamic-warmup','滑步':'lateral-shuffle','pull up':'pull-up',
@@ -137,7 +151,7 @@ export function writtenPlan(text) {
     const rest=words.match(/(?:组间休息|组后休息|休息|组间歇|rest)\s*(\d+)\s*(分钟|分|秒钟|秒|s|min)?/);
     if(rest){row.rest=Number(rest[1])*(/分|min/.test(rest[2]||'')?60:1);words=words.replace(rest[0],'');}
     const weight=words.match(/(\d+(?:\.\d+)?)\s*(kg|公斤|千克)/);
-    if(weight){if(!ex.weighted)fail('该动作不使用外加重量。');row.kg=Number(weight[1]);words=words.replace(weight[0],'');}
+    if(weight){row.kg=Number(weight[1]);words=words.replace(weight[0],'');}
     const splitTotal=/分(?:成)?\s*\d+\s*组/.test(words);
     const sets=words.match(/(?:分成|分|做)?\s*(\d+)\s*(?:组|sets?)/);
     if(sets){row.sets=Number(sets[1]);words=words.replace(sets[0],'');}

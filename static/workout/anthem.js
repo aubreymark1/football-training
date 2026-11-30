@@ -1,77 +1,127 @@
 (() => {
-  const get=id=>document.getElementById(id), track=get('practice-track'), video=get('college-video');
-  const buttons=Array.from(document.querySelectorAll('[data-phrase]')), beatDots=Array.from(get('beat-lights').children);
-  const beat=60/84, starts=[4,20,36,52].map(n=>n*beat), end=68*beat;
-  const names=['第一句','第二句','第三句','第四句'];
-  // Pixel positions in the college's 1200 × 1697 score. At phone widths the
-  // second pair of bars starts on a new line, at the original barline.
-  const scoreRows=[325,647,969,1291], barlines=[729,726,723,719];
-  const score=get('phrase-score'), scoreImage=get('score-line').querySelector('img');
-  let looping=-1, active=-2, frame=0, restarting=false;
-  function at(time) { return starts.reduce((idx,n,i)=>time+0.02>=n?i:idx,-1); }
-  function paint() {
-    const time=track.currentTime, i=at(time);
-    if(i!==active) {
-      active=i; get('phrase-name').textContent=i<0?'四拍预备':names[i];
-      const selected=Math.max(0,i);
-      score.style.setProperty('--score-top',(-100*scoreRows[selected]/300)+'%');
-      score.style.setProperty('--second-left',(-100*(barlines[selected]-3)/690)+'%');
-      score.style.setProperty('--first-width',((barlines[selected]+4-42)/690*100)+'%');
-      scoreImage.alt=names[selected]+'五线谱及粤语、普通话歌词';
-      get('score-caption').textContent=names[selected]+' · 第 '+(selected*4+1)+'–'+(selected*4+4)+' 小节';
-      get('next-phrase').textContent=selected===3?'回到第一句':'下一句 →';
-      buttons.forEach((b,k)=>{if(k===selected)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current');});
+  'use strict';
+  const get=id=>document.getElementById(id), root=get('anthem'), audio=get('song-audio');
+  const source=get('song-source'), language=get('song-language'), speed=get('song-speed'), repeat=get('song-loop');
+  const buttons=Array.from(root.querySelectorAll('.score-row'));
+  const notes=Array.from(root.querySelectorAll('.score-note'));
+  const pianoBeat=60/84;
+  const windows={piano:[4,20,36,52,68].map(n=>n*pianoBeat),choir:[8.55,17.24,25.88,34.65,43.55]};
+  let currentPhrase=0, loopPhrase=null, lastNote=null, animation=0, pending=null, generation=0;
+  const times=()=>windows[source.value];
+  function phraseAt(time){
+    const t=times();let index=-1;
+    for(let i=0;i<4;i++)if(time+.012>=t[i])index=i;
+    return time<t[4]?index:-1;
+  }
+  function highlight(){
+    const position=audio.currentTime, phrase=phraseAt(position);
+    if(phrase>=0)currentPhrase=phrase;
+    buttons.forEach((button,i)=>{
+      if(i===currentPhrase)button.setAttribute('aria-current','true');else button.removeAttribute('aria-current');
+    });
+    let note=null;
+    if(phrase>=0){
+      const t=times();
+      const beat=phrase*16+16*(position-t[phrase])/(t[phrase+1]-t[phrase]);
+      note=notes.find(n=>beat>=+n.dataset.beat && beat<+n.dataset.beat + +n.dataset.length);
     }
-    beatDots.forEach((b,k)=>b.classList.toggle('on',!track.paused&&k===Math.floor((time+0.015)/beat)%4));
+    if(note!==lastNote){lastNote?.classList.remove('sounding');note?.classList.add('sounding');lastNote=note;}
   }
-  function seek(time) {
-    try {track.currentTime=time;} catch {}
+  function goTo(time){try{audio.currentTime=time;}catch{}}
+  function play(){
+    const request=generation;
+    audio.play().catch(error=>{
+      if(request===generation && error.name!=='AbortError')get('song-error').textContent='请再点一次播放。';
+    });
   }
-  async function playFrom(i) {
-    video.pause();
-    if(get('phrase-loop').checked)looping=i;
-    get('audio-status').textContent='';
-    const position=starts[i];
-    // Some mobile players ignore seeks before they have loaded the first metadata.
-    const play=()=>{seek(position);paint();track.play().catch(()=>{get('audio-status').textContent='请点击音频播放键继续。';});};
-    if(track.readyState<1) {
-      track.addEventListener('loadedmetadata',play,{once:true});track.load();
-    } else play();
+  function usePosition(time,playing){
+    pending={time,playing};
+    if(audio.readyState>=1)applyPosition();
+    else if(playing)play();
   }
-  function update() {
-    if(looping>=0&&!track.paused&&!restarting) {
-      const boundary=starts[looping+1]??end;
-      if(track.currentTime>=boundary-0.035){restarting=true;seek(starts[looping]);restarting=false;}
-    }
-    paint();
+  function applyPosition(){
+    if(!pending)return;
+    const request=pending;pending=null;
+    goTo(request.time);
+    if(request.playing)play();highlight();
   }
-  function loopFrame() { update(); if(!track.paused) frame=requestAnimationFrame(loopFrame); }
-  buttons.forEach((b,i)=>b.onclick=()=>playFrom(i));
-  get('repeat-phrase').onclick=()=>playFrom(Math.max(0,active));
-  get('next-phrase').onclick=()=>playFrom((Math.max(0,active)+1)%buttons.length);
-  get('phrase-loop').onchange=e=>{
-    looping=e.target.checked?Math.max(0,at(track.currentTime)):-1;
-    if(looping>=0 && at(track.currentTime)!==looping)seek(starts[looping]);
+  function rehearse(i){
+    currentPhrase=i; if(loopPhrase!==null)loopPhrase=i;
+    get('song-error').textContent='';usePosition(times()[i],true);
+  }
+  function tick(){
+    if(loopPhrase!==null && !audio.paused && !audio.seeking && !pending && audio.currentTime>=times()[loopPhrase+1]-.025)goTo(times()[loopPhrase]);
+    highlight();
+  }
+  function frame(){tick();if(!audio.paused)animation=requestAnimationFrame(frame);}
+  function selectTrack(next){
+    const shouldPlay=!audio.paused, wasAtStart=audio.currentTime<.1 && !pending;
+    const remembered=currentPhrase;
+    generation++;audio.pause();pending=null;source.value=next;
+    if(next==='choir'){language.value='cantonese';root.dataset.language='cantonese';}
+    audio.preload='metadata';audio.src=root.dataset[next];
+    audio.defaultPlaybackRate=audio.playbackRate=Number(speed.value);
+    get('song-error').textContent='';
+    if(!wasAtStart||shouldPlay||loopPhrase!==null)usePosition(times()[remembered],shouldPlay);
+    highlight();
+  }
+  buttons.forEach((button,i)=>button.onclick=()=>rehearse(i));
+  source.onchange=()=>selectTrack(source.value);
+  language.onchange=()=>{
+    if(language.value==='mandarin' && source.value==='choir')selectTrack('piano');
+    root.dataset.language=language.value;
   };
-  get('practice-speed').onchange=e=>{track.defaultPlaybackRate=track.playbackRate=Number(e.target.value);};
-  track.addEventListener('play',()=>{video.pause();cancelAnimationFrame(frame);loopFrame();});
-  track.addEventListener('pause',()=>{cancelAnimationFrame(frame);paint();});
-  track.addEventListener('timeupdate',update);
-  track.addEventListener('seeking',()=>{if(looping>=0&&!restarting)looping=Math.max(0,at(track.currentTime));paint();});
-  track.addEventListener('ended',()=>{if(looping>=0)playFrom(looping);else paint();});
-  track.addEventListener('error',()=>{get('audio-status').textContent='练习轨加载失败，可先播放学院示范。';});
-  video.addEventListener('play',()=>track.pause());
-  function videoFailure(){get('video-status').textContent='学院视频暂时未能加载。可使用本页钢琴练习轨，或打开学院原页。';}
-  video.addEventListener('error',videoFailure);
-  video.querySelector('source').addEventListener('error',videoFailure);
-  get('listen-demo').onclick=()=>{track.pause();video.play().catch(videoFailure);};
-  const dialog=get('score-dialog');get('zoom-score').onclick=()=>dialog.showModal();get('close-score').onclick=()=>dialog.close();
-  const checkImage=img=>{
-    if(!img.naturalWidth || Math.abs(img.naturalWidth/img.naturalHeight-1200/1697)>0.025){
-      score.hidden=true;
-      get('score-help').hidden=false;
-    }
+  speed.onchange=()=>{audio.defaultPlaybackRate=audio.playbackRate=Number(speed.value);};
+  repeat.onclick=()=>{
+    loopPhrase=loopPhrase===null?currentPhrase:null;
+    repeat.setAttribute('aria-pressed',String(loopPhrase!==null));
+    if(loopPhrase!==null && phraseAt(audio.currentTime)!==loopPhrase)usePosition(times()[loopPhrase],!audio.paused);
   };
-  if(scoreImage.complete)checkImage(scoreImage);else{scoreImage.onload=()=>checkImage(scoreImage);scoreImage.onerror=()=>checkImage(scoreImage);}
-  paint();
+  for(const [id,mode] of [['show-staff','staff'],['show-degrees','numbered']]){
+    get(id).onclick=()=>{
+      root.dataset.notation=mode;
+      get('show-staff').setAttribute('aria-pressed',String(mode==='staff'));
+      get('show-degrees').setAttribute('aria-pressed',String(mode==='numbered'));
+    };
+  }
+  audio.addEventListener('loadedmetadata',()=>{audio.playbackRate=Number(speed.value);applyPosition();});
+  audio.addEventListener('play',()=>{cancelAnimationFrame(animation);frame();});
+  audio.addEventListener('pause',()=>{cancelAnimationFrame(animation);highlight();});
+  audio.addEventListener('timeupdate',tick);
+  audio.addEventListener('seeking',()=>{
+    const i=phraseAt(audio.currentTime);
+    if(i>=0 && loopPhrase!==null)loopPhrase=i;
+    highlight();
+  });
+  audio.addEventListener('ended',()=>{if(loopPhrase!==null)rehearse(loopPhrase);else highlight();});
+  audio.addEventListener('error',()=>{get('song-error').textContent=source.value==='choir'?'学院音频暂时无法播放，可切换钢琴导唱。':'音频暂时无法播放。';});
+
+  async function engraveLetters(){
+    const boxes=JSON.parse(get('letter-boxes').textContent);
+    const manifest={referenceWidth:1200,referenceHeight:1697,phrases:boxes.map((languages,i)=>({
+      number:i+1, rows:Object.fromEntries(Object.entries(languages).map(([key,value])=>[key,value.map(([x,y,width,height],j)=>({x,y,width,height,syllable:j+1}))]))
+    }))};
+    const cacheKey='lingnan:score:20261119:1';
+    let rows;
+    try{rows=JSON.parse(localStorage.getItem(cacheKey));}catch{}
+    if(!Array.isArray(rows) || rows.length!==buttons.length){
+      const image=new Image();image.src=root.dataset.print;
+      rows=await LingnanLettering.trace(image,manifest);
+      try{localStorage.setItem(cacheKey,JSON.stringify(rows));}catch{}
+    }
+    buttons.forEach((button,i)=>{
+      for(const slot of button.querySelectorAll('.lyric-letter')){
+        const glyph=rows[i].rows[slot.dataset.lang][Number(slot.dataset.syllable)];
+        slot.querySelector('path').setAttribute('d',glyph.d);
+      }
+    });
+    root.dataset.lettering='ready';
+  }
+  engraveLetters().catch(()=>{
+    root.dataset.lettering='unavailable';get('letter-status').textContent='学院原谱暂未加载。';
+    const retry=document.createElement('button');retry.type='button';retry.className='text-action';retry.textContent='重试歌词';
+    retry.onclick=()=>{retry.disabled=true;engraveLetters().then(()=>get('letter-status').replaceChildren()).catch(()=>{retry.disabled=false;});};
+    get('letter-status').append(' ',retry);
+  });
+  highlight();
 })();
