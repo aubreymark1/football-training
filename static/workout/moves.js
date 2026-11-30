@@ -1,14 +1,27 @@
 export const units = {reps: '次', sec: '秒', min: '分钟', m: '米', km: '公里'};
 export const limits = {reps: 2000, sec: 86400, min: 1440, m: 200000, km: 200};
 export const regions = {upper: '上肢', lower: '下肢', core: '躯干'};
-export const catalog = JSON.parse(document.getElementById('catalog-data').textContent);
+export const root = document.getElementById('studio');
+async function loadCatalog() {
+  try {
+    const response = await fetch(root.dataset.catalog, {credentials:'same-origin'});
+    if (!response.ok) throw new Error('Catalogue request failed');
+    return await response.json();
+  } catch (error) {
+    const message = document.getElementById('save-state');
+    message.textContent = '动作库暂未载入。';
+    const retry = document.getElementById('retry-save');
+    retry.hidden = false; retry.onclick = () => location.reload();
+    throw error;
+  }
+}
+export const catalog = await loadCatalog();
 export const moves = Object.fromEntries(catalog.exercises.map(move => [move.id, move]));
 export const artwork=Object.fromEntries(catalog.exercises.filter(move=>move.art).map(move=>[move.id,move.art]));
-export const root = document.getElementById('studio');
-export function artUrl(id, animated = false) {
+export function artUrl(id) {
   const url = new URL(root.dataset.art, location.href);
   const art=artwork[id];
-  url.pathname += (animated && art.animation) || art.image;
+  url.pathname += art.image;
   return url.href;
 }
 export const $ = id => document.getElementById(id);
@@ -79,39 +92,6 @@ export async function postData(url, fields) {
   return data;
 }
 
-const recipes = {
-  hybrid: ['球场混合训练', ['dynamic-warmup','push-up','lateral-shuffle','glute-bridge','dribble-sprint','cooldown-walk']],
-  strength: ['全身力量训练', ['dynamic-warmup','squat','push-up','reverse-lunge','dead-bug','cooldown-walk']],
-  ball: ['球感与传接训练', ['dynamic-warmup','inside-touches','wall-pass','cone-dribble','scan-receive','cooldown-walk']],
-  outdoor: ['户外耐力训练', ['brisk-walk','easy-run','cooldown-walk']]
-};
-export function makeRecipe(goal, minutes) {
-  const [title, ids] = recipes[goal];
-  const budget = minutes * 60;
-  const items = ids.map(id => ({...defaults(id), sets: 1}));
-  items[0].target = minutes === 15 ? 3 : 5;
-  items.at(-1).target = minutes === 15 ? 2 : 3;
-  if (goal === 'outdoor') {
-    items[1].target = Math.max(1, Math.floor((budget - estimate(items) + items[1].target * 60) / 60));
-  } else {
-    const body = items.slice(1,-1);
-    while (true) {
-      let increased = false;
-      for (const row of body) {
-        const cost = row.target * spec(row).pace + row.rest;
-        if (row.sets < Math.min(6, defaults(row.id).sets + 2) && estimate(items) + cost <= budget) {
-          row.sets += 1;
-          increased = true;
-        }
-      }
-      if (!increased) break;
-    }
-    const room = Math.floor((budget - estimate(items)) / 60);
-    if (room >= 4) items.splice(-1, 0, {...defaults('easy-run'), sets: 1, target: room, rest: 0});
-  }
-  return {title, items};
-}
-
 // Short, explicit prescriptions can also be entered without a model service.
 const aliases = {
   '卧推':'barbell-bench-press','背蹲':'barbell-back-squat','传统硬拉':'barbell-deadlift','杠铃硬拉':'barbell-deadlift','硬拉':'barbell-deadlift',
@@ -122,15 +102,23 @@ const aliases = {
   'pull-up':'pull-up','push-up':'push-up','squat':'squat','run':'easy-run','cycling':'cycle'
 };
 const names = [...catalog.exercises.flatMap(x=>[[x.name,x.id],[x.id,x.id]]), ...Object.entries(aliases)]
+  .map(([name,id]) => [name.normalize('NFKC').toLowerCase(),id])
   .sort((a,b)=>b[0].length-a[0].length);
 
+const searchNames = {'守门员':'门将','脚踝':'足踝','有氧':'耐力','心肺':'耐力','冲刺跑':'加速','冲刺':'加速','灵敏':'变向','灵活性':'活动度'};
+const normalizeSearch = text => text.normalize('NFKC').toLowerCase().replace(/[\s_-]+/g, '');
+const searchIndex = new Map();
 export function matchesSearch(move, query) {
-  const normalize = text => text.toLowerCase().replace(/[\s_-]+/g, '');
-  const needle = normalize(query);
-  const words = [move.name, move.id, move.gear, catalog.groups[move.group], ...move.muscles,
-    ...Object.keys(move.parts||{}).map(key => catalog.bodyParts[key]), ...move.regions.map(key => regions[key]), ...move.focus.map(key => catalog.dimensions[key]),
-    ...Object.keys(aliases).filter(name => aliases[name] === move.id)];
-  return words.some(word => normalize(word).includes(needle));
+  const terms = normalizeSearch(query);
+  if (!terms) return true;
+  if (!searchIndex.has(move.id)) {
+    const words = [move.name, move.id, move.gear, move.cue, move.purpose, catalog.groups[move.group], ...move.muscles,
+      ...Object.keys(move.parts || {}).map(key => catalog.bodyParts[key]), ...move.regions.map(key => regions[key]),
+      ...move.focus.map(key => catalog.dimensions[key]), ...Object.keys(aliases).filter(name => aliases[name] === move.id)];
+    searchIndex.set(move.id, words.filter(Boolean).map(normalizeSearch).join('\n'));
+  }
+  const words = searchIndex.get(move.id);
+  return words.includes(terms) || words.includes(terms.replace(/守门员|脚踝|有氧|心肺|冲刺跑?|灵敏|灵活性/g, word => searchNames[word]));
 }
 
 export function writtenPlan(text) {

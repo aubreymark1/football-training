@@ -1,12 +1,28 @@
-<div class="body-analysis" data-body-map>
-  <div class="body-toolbar">
-    <label><span class="sr-only">按能力查看训练分布</span><select data-ability><option value="">全部能力</option>{% for key,label in dimensions.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
-    <span class="heat-key" title="按参与组数着色。每个主练组记 1，辅助组记 0.5。" aria-label="颜色由浅至深表示参与组数由少到多">少<span aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>多</span>
-  </div>
-  <div class="body-content"><div class="body-figure">{% include '_body_figure.svg' %}</div>
+<section class="body-analysis" data-body-map data-part-labels='{{ body_parts|tojson }}' aria-label="训练分布">
+  <header class="body-heading">
+    <h2>训练分布</h2>
+    <div class="pose-switch" role="group" aria-label="球员姿势">
+      <button type="button" data-pose="strike" aria-pressed="true">射门</button>
+      <button type="button" data-pose="drive" aria-pressed="false">带球</button>
+      <button type="button" data-pose="receive" aria-pressed="false">接球</button>
+    </div>
+  </header>
+  <div class="body-stage">
+    <div class="body-canvas">
+      {% set strike=url_for('static',filename='workout/athlete-strike.svg') %}
+      <figure data-figure="strike" data-src="{{ strike }}" aria-label="射门姿势"><img src="{{ strike }}" alt="球员摆腿射门" width="420" height="320"></figure>
+      <figure data-figure="drive" data-src="{{ url_for('static',filename='workout/athlete-drive.svg') }}" aria-label="带球姿势" hidden></figure>
+      <figure data-figure="receive" data-src="{{ url_for('static',filename='workout/athlete-receive.svg') }}" aria-label="接球姿势" hidden></figure>
+    </div>
     <div class="body-reading">
-      <label><span class="sr-only">查看身体部位</span><select data-region>{% for key,label in body_parts.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
-      <p class="body-tally" data-tally aria-live="polite"></p><dl class="body-abilities" data-breakdown></dl>
+      <div class="body-caption"><h3 data-region-label>全身</h3><span class="heat-key" title="主练每组计 1，辅助每组计 0.5" aria-label="颜色越深，参与组数越多">少<span aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>多</span></div>
+      <p class="body-tally" data-tally aria-live="polite"></p>
+      <dl class="body-abilities" data-breakdown></dl>
+      {% if allow_browse %}<button class="body-browse" data-browse-part type="button" hidden></button>{% endif %}
     </div>
   </div>
-</div>
+  <div class="body-filters filter-buttons" role="group" aria-label="按能力查看训练分布">
+    <button data-ability="" type="button" aria-pressed="true">全部能力</button>
+    {% for key,label in dimensions.items() %}<button data-ability="{{ key }}" type="button" aria-pressed="false">{{ label }}</button>{% endfor %}
+  </div>
+</section>

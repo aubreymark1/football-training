@@ -146,23 +146,30 @@ class Workouts(unittest.TestCase):
         html = self.member.get('/workouts', headers={'X-Forwarded-Prefix': '/football'}).get_data(as_text=True)
         self.assertIn('data-finish="/football/workouts/logs"', html)
         self.assertIn('/football/static/workout/planner.js', html)
-        for module in ('moves', 'runner', 'set-editor', 'body-map'):
+        for module in ('moves', 'runner', 'set-editor', 'body-map', 'move-media', 'motion/gym-motion', 'motion/field-motion'):
             self.assertRegex(html, rf'"/football/static/workout/{module}\.js":\s*"/football/static/workout/{module}\.js\?v=\d+"')
         self.assertIn('/football/team/anthem', self.member.get('/team', headers={'X-Forwarded-Prefix': '/football'}).get_data(as_text=True))
         sheet = self.member.get('/team/anthem', headers={'X-Forwarded-Prefix':'/football'}).get_data(as_text=True)
         self.assertIn('我们的队歌', sheet)
-        self.assertIn('data-notation="lyrics"', sheet)
-        self.assertEqual(sheet.count('class="lyric-group"'), 12)
+        self.assertIn('data-notation="staff"', sheet)
+        self.assertIn('data-catalog="/football/workouts/catalog?v=', html)
+        self.assertNotIn('帮我配练', html)
+        self.assertNotIn('<select', html)
         for control in ('song-speed','song-loop','song-language','song-source" type="button"','<select','lettering.js'):
             self.assertNotIn(control,sheet)
         self.assertIn('/football/team/anthem/voice.m4a', sheet)
         self.assertNotIn('/football/team/anthem/print', sheet)
         self.assertEqual(sheet.count('data-bar='), 16)
         self.assertEqual(sheet.count('class="lyric-letter"'), 52)
-        lines = [''.join(re.findall(r'<span class="lyric-group">(.*?)</span>', verse)) for verse in
-                 re.findall(r'<span id="verse-\d+" class="lyric-line">(.*?)</span>\s*<span class="music-systems">',sheet,re.S)]
         import anthem_score
-        self.assertEqual(lines, anthem_score.DATA['lyrics'])
+        letters = re.findall(r'<text class="lyric-letter"[^>]*>([^<]+)</text>', sheet)
+        self.assertEqual(''.join(letters), ''.join(anthem_score.DATA['lyrics']))
+        starts = [float(t) for t in re.findall(r'class="score-note" data-time="([\d.]+)"', sheet)]
+        self.assertEqual(len(starts),56)
+        self.assertEqual(starts, sorted(set(starts)))
+        self.assertLess(starts[-1],anthem_score.DATA['performance']['endSeconds'])
+        self.assertEqual(sheet.count('data-glyph='),5)
+        self.assertNotIn('song-woodcut',sheet)
         self.assertEqual(sheet.count('<audio'), 1)
         self.assertNotIn('<video', sheet)
         reply = self.member.get('/team/anthem/voice.m4a', headers={'Range':'bytes=2-4'})
@@ -176,12 +183,17 @@ class Workouts(unittest.TestCase):
         self.assertEqual(len({x['id'] for x in exercises}), len(exercises))
         bench = next(x for x in exercises if x['id']=='barbell-bench-press')
         self.assertEqual((bench['primaryPart'],bench['parts']['chest']),('chest',2))
-        self.assertGreaterEqual(len(exercises),200)
+        self.assertGreaterEqual(len(exercises),450)
         for ex in exercises:
             self.assertIn(ex['primaryPart'],ex['parts'])
             self.assertEqual(ex['parts'][ex['primaryPart']],2)
             self.assertTrue(ex['art']['alt'])
-            self.assertTrue((Path(__file__).parent/'static/workout'/ex['art']['image']).is_file(),ex['id'])
+            self.assertIn(ex['art']['motion'],('gym','field'))
+            if 'image' in ex['art']:
+                self.assertTrue((Path(__file__).parent/'static/workout'/ex['art']['image']).is_file(),ex['id'])
+        response = self.member.get('/workouts/catalog')
+        cached = self.member.get('/workouts/catalog',headers={'If-None-Match': response.headers['ETag']})
+        self.assertEqual(cached.status_code,304)
 
     def test_body_map_uses_completed_sets_and_custom_part(self):
         row = {'id':'custom','name':'球门前步法','part':'feet','focus':'speed','unit':'sec',

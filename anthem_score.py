@@ -91,10 +91,11 @@ def layout():
                 span = (width-15)/sum(weights)
                 x, beat = left+12, 0
                 notes = []
-                for (pitch, duration), weight in zip(original, weights):
+                for (pitch, duration), weight, start_seconds in zip(
+                        original, weights, DATA['performance']['startSeconds'][index], strict=True):
                     y, degree = NOTES[pitch]
                     tone = dict(pitch=pitch, duration=duration, x=round(x,2), y=y,
-                                degree=degree, beat=beat, down=pitch>=71)
+                                degree=degree, beat=beat, down=pitch>=71, start_seconds=start_seconds)
                     if pitch:
                         tone['syllable'] = syllable
                         tone['letter'] = line[syllable]
@@ -102,6 +103,9 @@ def layout():
                     notes.append(tone)
                     x += span*weight
                     beat += duration
+                for i, tone in enumerate(notes):
+                    right = notes[i+1]['x'] - 8 if i+1 < len(notes) else left + width
+                    tone['hit_width'] = round(right - tone['x'] + 8, 2)
                 measures.append(dict(number=index+1, left=round(left,2), right=round(left+width,2), notes=notes))
             systems.append(measures)
         phrases.append(systems)

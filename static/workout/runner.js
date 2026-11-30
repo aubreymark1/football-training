@@ -1,4 +1,5 @@
-import {root, $, spec, units, artwork, artUrl, setDose, configureTarget, localRead, localWrite, postData} from './moves.js';
+import {root, $, spec, units, artwork, setDose, configureTarget, localRead, localWrite, postData} from './moves.js';
+import {clearMedia, showMedia} from './move-media.js';
 
 const clock = seconds => String(Math.floor(seconds / 60)).padStart(2,'0') + ':' + String(seconds % 60).padStart(2,'0');
 const isTimed = unit => unit === 'sec' || unit === 'min';
@@ -117,7 +118,7 @@ export function setupRunner() {
     const demo=$('run-demo'), moveId=work?current.id:'';
     demo.hidden=!work || !entry?.cue;
     if(demo.dataset.move!==moveId){
-      demo.open=false;demo.dataset.move=moveId;$('run-demo-image').removeAttribute('src');
+      demo.open=false;demo.dataset.move=moveId;clearMedia($('run-demo-image'));
     }
     $('run-demo-image').hidden=!artwork[moveId];
     const total=run.items.reduce((n,x)=>n+x.sets,0);
@@ -223,12 +224,11 @@ export function setupRunner() {
   $('run-demo').addEventListener('toggle',()=>{
     const demo=$('run-demo'), img=$('run-demo-image');
     if(demo.open && artwork[demo.dataset.move]) {
-      img.src=artUrl(demo.dataset.move, !matchMedia('(prefers-reduced-motion: reduce)').matches);
-      img.alt=artwork[demo.dataset.move].alt;
-    } else img.removeAttribute('src');
+      showMedia(img,demo.dataset.move,!matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } else clearMedia(img);
   });
   $('fold-run').onclick=()=>dialog.close();
-  dialog.addEventListener('close',()=>{clearInterval(tickId); wakeLock?.release().catch(()=>{});refresh();});
+  dialog.addEventListener('close',()=>{clearInterval(tickId);$('run-demo').open=false;clearMedia($('run-demo-image'));wakeLock?.release().catch(()=>{});refresh();});
   window.addEventListener('storage',event=>{
     if(event.key!==key)return;
     run=readRun();refresh();

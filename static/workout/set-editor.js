@@ -113,11 +113,15 @@ export function buildSetEditor(row, onChange) {
     };
     input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();input.blur();clearPicks();}};
     if(base && key==='target' && moves[row.id]?.paces) {
-      const group=el('div',undefined,'number-field'), select=el('select');
-      select.setAttribute('aria-label',spec(row).name+' 计量单位');
-      for(const option of Object.keys(moves[row.id].paces))select.add(new Option(units[option]+'/组',option));
-      select.value=unit(); select.onchange=()=>changeUnit(select.value);
-      group.append(select,input); return group;
+      const group=el('div',undefined,'number-field'), choices=el('div',undefined,'unit-choices');
+      choices.setAttribute('role','group');choices.setAttribute('aria-label',spec(row).name+' 每组计量单位');
+      for(const key of Object.keys(moves[row.id].paces)) {
+        const option=el('button',units[key]);option.type='button';option.dataset.unit=key;
+        option.setAttribute('aria-pressed',String(key===unit()));
+        option.onclick=()=>{changeUnit(key);grid.querySelector('[data-unit="'+key+'"]')?.focus();};
+        choices.append(option);
+      }
+      group.append(choices,input); return group;
     }
     field.append(caption,input); return field;
   }

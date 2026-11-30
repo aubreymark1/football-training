@@ -2,6 +2,7 @@
 import json
 import math
 import uuid
+from hashlib import sha256
 from pathlib import Path
 
 from flask import Response, abort, jsonify, render_template, request, url_for
@@ -12,8 +13,11 @@ ILLUSTRATIONS = json.loads(Path(__file__).with_name('workout_illustrations.json'
 CATALOG['bodyOrder'] = list(CATALOG['bodyParts'])
 for exercise in CATALOG['exercises']:
     exercise['primaryPart'] = next(iter(exercise['parts']))
-    exercise['art'] = ILLUSTRATIONS[exercise['id']]
+    exercise['art'] = {**ILLUSTRATIONS.get(exercise['id'], {'alt': exercise['name'] + '动作示范'}),
+                       'motion': 'gym' if exercise['group'] in ('strength', 'mobility') else 'field'}
 EXERCISES = {item['id']: item for item in CATALOG['exercises']}
+CATALOG_BYTES = json.dumps(CATALOG, ensure_ascii=False, separators=(',', ':')).encode()
+CATALOG_TAG = sha256(CATALOG_BYTES).hexdigest()
 UNITS = {'reps': '次', 'sec': '秒', 'min': '分钟', 'm': '米', 'km': '公里'}
 LIMITS = {'reps': 2000, 'sec': 86400, 'min': 1440, 'm': 200000, 'km': 200}
 REGIONS = {'upper': '上肢', 'lower': '下肢', 'core': '躯干'}
@@ -165,13 +169,17 @@ def register(app, *, db, current, login_required, now, week):
         uid = current()['id']
         with db() as c:
             plan = plan_for(c, uid)
-        return render_template('workouts.html', catalog=CATALOG, plan=plan, body_parts=CATALOG['bodyParts'],
+        return render_template('workouts.html', catalog=CATALOG, catalog_tag=CATALOG_TAG, plan=plan, body_parts=CATALOG['bodyParts'],
                                dimensions=CATALOG['dimensions'])
 
     @app.get('/workouts/catalog')
     @login_required
     def workout_catalog():
-        return jsonify(CATALOG)
+        response = Response(CATALOG_BYTES, mimetype='application/json')
+        response.cache_control.private = True
+        response.cache_control.no_cache = True
+        response.set_etag(CATALOG_TAG)
+        return response.make_conditional(request)
 
     @app.route('/workouts/plan', methods=['GET', 'POST'])
     @login_required
@@ -266,7 +274,7 @@ def register(app, *, db, current, login_required, now, week):
     def team_anthem():
         return render_template('anthem.html', official=anthem_score.OFFICIAL,
                                choir=url_for('anthem_voice'), phrases=anthem_score.layout(),
-                               lyrics=anthem_score.DATA['lyrics'])
+                               lyrics=anthem_score.DATA['lyrics'], score_end=anthem_score.DATA['performance']['endSeconds'])
 
     @app.get('/team/anthem/voice.m4a')
     @login_required

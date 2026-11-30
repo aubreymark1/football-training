@@ -1,8 +1,9 @@
-import {root, $, el, catalog, units, artwork, artUrl, defaults, spec, prescription,
-  estimate, localRead, localWrite, postData, makeRecipe, writtenPlan, matchesSearch} from './moves.js';
+import {root, $, el, catalog, artwork, defaults, spec, prescription,
+  estimate, localRead, localWrite, postData, writtenPlan, matchesSearch} from './moves.js';
 import {setupRunner} from './runner.js';
 import {buildSetEditor} from './set-editor.js';
 import {attachBodyMap} from './body-map.js';
+import {thumbnail, dropThumbnails, clearMedia, showMedia} from './move-media.js';
 
 const server=JSON.parse($('plan-data').textContent);
 const draftKey='lu:workout:draft:'+root.dataset.user;
@@ -14,9 +15,9 @@ if(saved?.plan && Number.isInteger(saved.revision)){
   if(revision!==server.revision)conflict=server;
 }
 const runner=setupRunner();
-const bodyMap=attachBodyMap($('focus-details').querySelector('[data-body-map]'));
-const coach=$('coach'), info=$('move-info');
-let written=false, sourceMove=null, animated=false;
+const bodyMap=attachBodyMap(root.querySelector('[data-body-map]'),browsePart);
+const info=$('move-info');
+let sourceMove=null, animated=false;
 
 function status(message, retry=false){
   $('save-state').textContent=message; $('retry-save').hidden=!retry; $('reload-plan').hidden=!conflict;
@@ -56,6 +57,7 @@ function showView(view,focus=false){
     tab.setAttribute('aria-selected',String(active)); tab.tabIndex=active?0:-1;
     $('view-'+key).hidden=!active;
   }
+  $('add-movement').hidden=view==='library';
   if(view==='library')renderLibrary(); else renderPlan();
   if(focus)$('tab-'+view).focus();
 }
@@ -79,16 +81,12 @@ function overview(){
   const count=plan.items.reduce((n,r)=>n+r.sets,0);
   $('estimate').textContent=count+' 组 · 约 '+Math.max(1,Math.round(estimate(plan.items)/60))+' 分钟';
   $('back-to-plan').textContent=plan.items.length?'查看计划（'+plan.items.length+'）':'查看计划';
-  $('focus-details').hidden=!count;
-  if($('focus-details').open)renderFocus();
-}
-function renderFocus(){
+
   bodyMap.update(plan.items.map(row=>{
     const x=spec(row);
     return {sets:row.sets,parts:x.parts,focus:x.focus};
   }));
 }
-$('focus-details').ontoggle=()=>{if($('focus-details').open)renderFocus();};
 
 function reorder(index, by){
   const to=index+by;
@@ -109,17 +107,10 @@ document.addEventListener('click',event=>{
 document.addEventListener('keydown',event=>{
   if(event.key==='Escape')document.querySelectorAll('.row-menu[open]').forEach(menu=>{menu.open=false;menu.querySelector('summary').focus();});
 });
-function thumbnail(id) {
-  const art=artwork[id];
-  if(!art)return null;
-  const img=el('img',undefined,'exercise-thumb');
-  img.loading='lazy';img.decoding='async';img.width=72;img.height=54;img.alt='';img.src=artUrl(id);
-  return img;
-}
 function renderPlan(){
   const has=plan.items.length>0;
   $('plan-empty').hidden=has;$('plan-filled').hidden=!has;$('plan-name').value=plan.title;
-  const list=$('plan-list');list.replaceChildren();
+  const list=$('plan-list');dropThumbnails(list);list.replaceChildren();
   plan.items.forEach((row,index)=>{
     const li=el('li'), head=el('div',undefined,'move-head');
     const name=spec(row).name;
@@ -140,94 +131,119 @@ function addMove(row){
   $('library-status').textContent='已加入'+spec(row).name;
   return true;
 }
-const group=$('group-filter'), part=$('part-filter');
-for(const [id,name] of Object.entries(catalog.groups))group.add(new Option(name,id));
-function renderLibrary(){
-  const q=$('exercise-search').value.trim(), list=$('library-list'), chosen=part.value;
-  const matches=catalog.exercises.filter(x=>(group.value==='all'||group.value===x.group)
-    &&(!chosen || x.parts[chosen])
-    &&(!$('bodyweight-only').checked||x.gear.includes('徒手'))&&matchesSearch(x,q));
-  $('library-count').textContent=matches.length?(q||chosen||group.value!=='all'?matches.length+' 个动作':''):'没有匹配动作';
-  list.replaceChildren();
-  const counts=new Map();
-  for(const r of plan.items)counts.set(r.id,(counts.get(r.id)||0)+1);
-  const categories=chosen?[chosen]:catalog.bodyOrder;
-  for(const category of categories){
-    const members=matches.filter(x=>chosen||x.primaryPart===category);
-    if(!members.length)continue;
-    if(!chosen)list.append(el('h3',catalog.bodyParts[category],'catalog-group'));
-    for(const x of members){
-      const row=el('div',undefined,'catalog-line');
-      const detail=button('','catalog-item',()=>showInfo(defaults(x.id),true),x.name+' 动作要领');
-      const thumb=thumbnail(x.id);if(thumb)detail.append(thumb);
-      const words=el('span');words.append(el('strong',x.name),el('small',x.gear));detail.append(words);
-      const add=button('＋','quick-add',()=>{
-        if(addMove(defaults(x.id))){const n=(counts.get(x.id)||0)+1;counts.set(x.id,n);add.textContent='＋'+n;}
-      },'加入'+x.name);
-      if(counts.get(x.id))add.textContent='＋'+counts.get(x.id);
-      row.append(detail,add);list.append(row);
-    }
+const filters = {part:'', group:''};
+const filterGroups = {part:$('part-filter'), group:$('group-filter')};
+const library = $('library-list'), more = $('library-more');
+let results = [], shown = 0, counts = new Map(), lastGroup = '';
+function markChoices(which, value) {
+  filters[which] = value;
+  for (const b of filterGroups[which].querySelectorAll('button')) {
+    b.setAttribute('aria-pressed', String(b.dataset.value === value));
   }
 }
+function browsePart(value) {
+  markChoices('part',value); markChoices('group','');
+  $('exercise-search').value=''; $('bodyweight-only').checked=false;
+  showView('library',true); $('tab-library').scrollIntoView({block:'nearest'});
+}
+for (const [which,bar] of Object.entries(filterGroups)) {
+  bar.onclick = event => {
+    const b=event.target.closest('button[data-value]');
+    if (b) {markChoices(which,b.dataset.value);renderLibrary();}
+  };
+}
+function nextPage() {
+  const end = Math.min(results.length, shown + 36), batch = document.createDocumentFragment();
+  for (const move of results.slice(shown,end)) {
+    if (!filters.part && move.primaryPart !== lastGroup) {
+      lastGroup = move.primaryPart;
+      batch.append(el('h3',catalog.bodyParts[lastGroup],'catalog-group'));
+    }
+    const row=el('div',undefined,'catalog-line');
+    const detail=button('','catalog-item',()=>showInfo(defaults(move.id),true),move.name+' 动作要领');
+    const thumb=thumbnail(move.id); if(thumb) detail.append(thumb);
+    const words=el('span');words.append(el('strong',move.name),el('small',move.gear));detail.append(words);
+    const add=button('＋','quick-add',()=>{
+      if(addMove(defaults(move.id))) {
+        const n=(counts.get(move.id)||0)+1;counts.set(move.id,n);add.textContent='＋'+n;
+      }
+    },'加入'+move.name);
+    if (counts.get(move.id)) add.textContent='＋'+counts.get(move.id);
+    row.append(detail,add);batch.append(row);
+  }
+  library.append(batch); shown=end; more.hidden=shown>=results.length;
+}
+function renderLibrary() {
+  const query=$('exercise-search').value.trim(), bodyweight=$('bodyweight-only').checked;
+  const matches=catalog.exercises.filter(x=>(!filters.group || filters.group===x.group)
+    && (!filters.part || x.parts[filters.part]) && (!bodyweight || x.gear.includes('徒手')) && matchesSearch(x,query));
+  results=filters.part ? matches : catalog.bodyOrder.flatMap(part=>matches.filter(x=>x.primaryPart===part));
+  shown=0;lastGroup='';counts=new Map();
+  for(const r of plan.items)counts.set(r.id,(counts.get(r.id)||0)+1);
+  $('library-count').textContent = results.length ? (query || filters.part || filters.group || bodyweight ? results.length+' 个动作' : '') : '没有匹配动作';
+  dropThumbnails(library);library.replaceChildren();nextPage();
+}
 $('exercise-search').oninput=renderLibrary;
-group.onchange=part.onchange=$('bodyweight-only').onchange=renderLibrary;
+$('bodyweight-only').onchange=renderLibrary;
+more.onclick=nextPage;
+if ('IntersectionObserver' in window) {
+  new IntersectionObserver(entries=>{
+    if (entries.some(e=>e.isIntersecting) && !more.hidden && !$('view-library').hidden) nextPage();
+  },{rootMargin:'200px'}).observe(more);
+}
 
-function showInfo(row, canAdd){
+function showInfo(row, canAdd) {
   const x=spec(row); sourceMove=x; animated=false;
   $('info-title').textContent=x.name; $('info-cue').textContent=x.cue;
   $('info-purpose').textContent=x.purpose; $('info-gear').textContent=[x.gear,...x.muscles].join(' · ');
   $('info-add').hidden=!canAdd;
-  const has=!!artwork[x.id];$('info-media').hidden=!has;
-  if(has){$('info-image').src=artUrl(x.id);$('info-image').alt=artwork[x.id].alt;}
-  else $('info-image').removeAttribute('src');
-  $('play-demo').hidden=!artwork[x.id]?.animation;
-  $('play-demo').textContent='播放图解';$('play-demo').setAttribute('aria-pressed','false');
+  const has=!!artwork[x.id];$('info-media').hidden=!has;$('play-demo').hidden=!has;
+  clearMedia($('info-image'));
+  if(has)showMedia($('info-image'),x.id,false);
+  $('play-demo').textContent='播放示范';$('play-demo').setAttribute('aria-pressed','false');
   info.showModal();
 }
 $('play-demo').onclick=()=>{
-  animated=!animated;$('info-image').src=artUrl(sourceMove.id,animated);
-  $('play-demo').textContent=animated?'静态图解':'播放图解';$('play-demo').setAttribute('aria-pressed',String(animated));
+  animated=!animated; showMedia($('info-image'),sourceMove.id,animated);
+  $('play-demo').textContent=animated?'查看静态图':'播放示范';
+  $('play-demo').setAttribute('aria-pressed',String(animated));
 };
-info.addEventListener('close',()=>{$('info-image').removeAttribute('src');});
+info.addEventListener('close',()=>clearMedia($('info-image')));
 $('info-add').onclick=()=>{if(addMove(defaults(sourceMove.id))){info.close();renderLibrary();}};
 for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>b.closest('dialog').close();
+
 const custom=$('custom'), fields=$('custom-form').elements;
-for(const [k,v] of Object.entries(units))fields.unit.add(new Option(v,k));
-for(const [k,v] of Object.entries(catalog.dimensions))fields.focus.add(new Option(v,k));
-$('add-custom').onclick=()=>{$('custom-form').reset();fields.focus.value='strength';custom.showModal();};
-$('custom-form').onsubmit=e=>{
-  e.preventDefault();const name=fields.customName.value.trim();
+$('add-custom').onclick=()=>{$('custom-form').reset();custom.showModal();};
+$('custom-form').onsubmit=event=>{
+  event.preventDefault();
+  const name=fields.customName.value.trim(), unit=fields.unit.value;
   if(!name){fields.customName.focus();return;}
-  const unit=fields.unit.value;
   if(addMove({id:'custom',name,unit,focus:fields.focus.value,...(fields.part.value?{part:fields.part.value}:{}),sets:1,target:{reps:8,sec:30,min:5,km:1,m:20}[unit],kg:0,rest:60})){
     custom.close();showView('plan');$('plan-list').lastElementChild?.querySelector('input')?.focus();
   }
 };
-
-function recipe(){
-  if(written)return writtenPlan($('coach-text').value);
-  return makeRecipe(coach.querySelector('[name=goal]:checked').value,Number(coach.querySelector('[name=budget]:checked').value));
-}
-function drawCoach(){
-  let result;
-  try{result=recipe();}
-  catch(error){$('coach-preview').replaceChildren();$('use-recipe').disabled=true;$('coach-note').textContent=$('coach-text').value?error.message:'';return;}
-  $('use-recipe').disabled=false;
+const written=$('written'), input=$('written-text'), submit=$('apply-written');
+let imported=null;
+function readWritten() {
+  imported=null; submit.disabled=true; $('written-preview').replaceChildren(); $('written-note').textContent='';
+  if(!input.value.trim())return;
+  try {
+    const parsed=writtenPlan(input.value);
+    if(plan.items.length+parsed.items.length>40)throw new Error('单次训练最多安排 40 个动作。');
+    imported=parsed;
+  } catch(error){$('written-note').textContent=error.message;return;}
   const list=el('ol',undefined,'recipe-list');
-  for(const r of result.items){const li=el('li');li.append(el('strong',spec(r).name),el('span',prescription(r)));list.append(li);}
-  $('coach-preview').replaceChildren(list);
-  $('coach-note').textContent='约 '+Math.max(1,Math.round(estimate(result.items)/60))+' 分钟';
-  $('use-recipe').textContent=plan.items.length?'替换今日计划':'使用计划';
+  for(const r of imported.items){
+    const li=el('li');li.append(el('strong',spec(r).name),el('span',prescription(r)));list.append(li);
+  }
+  $('written-preview').append(list);submit.disabled=false;
 }
-function coachMode(value){
-  written=value;$('coach-goals').hidden=value;$('coach-text-field').hidden=!value;
-  $('coach-guided').setAttribute('aria-pressed',String(!value));$('coach-written').setAttribute('aria-pressed',String(value));
-  drawCoach();if(value)$('coach-text').focus();
-}
-$('open-coach').onclick=()=>{drawCoach();coach.showModal();};
-$('coach-guided').onclick=()=>coachMode(false);$('coach-written').onclick=()=>coachMode(true);
-coach.addEventListener('change',drawCoach);$('coach-text').oninput=drawCoach;
-$('use-recipe').onclick=()=>{plan=recipe();changed();coach.close();showView('plan',true);};
-runner.refresh();overview();
-showView(plan.items.length || !$('resume-box').hidden?'plan':'library');
+$('open-written').onclick=()=>{input.value='';readWritten();written.showModal();input.focus();};
+input.oninput=readWritten;
+submit.onclick=()=>{
+  if(!imported)return;
+  if(!plan.items.length)plan.title=imported.title;
+  plan.items.push(...imported.items);changed();written.close();showView('plan',true);
+};
+showView('plan');
 if(dirty)save();
