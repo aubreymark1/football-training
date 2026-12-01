@@ -829,6 +829,7 @@ body.has-shell main#assistant-view{
   .messages{padding-top:calc(var(--room-heading) + 3px)}
   .agent-workspace{flex:1 0 auto;overflow:visible}
   .messages .message.bot,.messages .group-human{max-width:min(92%,36rem)}
+  .messages .sender-group.incoming>.group-human{max-width:min(100%,36rem)}
   .messages .message.bot:has(>.card){max-width:100%}
   .composer-zone{position:fixed;inset:auto 0 calc(var(--room-nav) + var(--keyboard-inset,0px));width:100%;padding:4px var(--chat-gutter) 6px;background:transparent;pointer-events:none}
   .composer-zone .composer{max-width:720px;min-height:44px;margin:auto;padding-block:3px}
@@ -1001,10 +1002,11 @@ body.agent-active{--identity-shadow:0 2px 9px rgb(0 0 0 / .14)}
 .message-context{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;max-width:100%;margin-bottom:3px;color:var(--text-2);font-size:12px;line-height:1.4}
 .bubble-time,.chat-caption[data-time]::after{font-size:10.5px;font-weight:400;line-height:1.2;font-variant-numeric:tabular-nums;white-space:nowrap}
 .bubble-time{display:block;width:fit-content;margin-inline-start:auto;color:var(--text-2);pointer-events:none}
-.shared-minute:not(:focus-within) .bubble-time{opacity:0}
-@media(hover:hover){.shared-minute:not(:focus-within):hover .bubble-time{opacity:1}}
+.shared-minute .bubble-time{opacity:0}
 .room-bubble>.bubble-time{position:absolute;inset-inline-end:11px;bottom:8px}
-.chat-caption[data-time]::after{content:attr(data-time);display:inline-block;visibility:hidden;padding-inline-start:9px}
+/* Keep the last word and its time on the same line. Earlier messages in the minute need no spacer. */
+.chat-caption[data-time]::after{content:"\2060\a0" attr(data-time);visibility:hidden;padding-inline-start:5px}
+.shared-minute .chat-caption[data-time]::after{content:none}
 .card>.bubble-time{margin-top:5px}
 .message-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px}
 .reply-source{font:inherit;font-weight:400;color:var(--text-2);background:none;border:0;padding:2px 0;text-underline-offset:2px}
