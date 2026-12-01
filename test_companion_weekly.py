@@ -1,8 +1,10 @@
 import datetime as dt
+import io
 import json
 import os
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +14,7 @@ from unittest.mock import patch
 from companion_queue import ChatQueue, QuoteNotFound, RequestConflict
 from companion_weekly import TZ, WEEK, WeeklyReporter, collect, slot
 from companion_notices import ClubNotices, addressed_logistics
+from companion_provider import completion
 
 
 def seed_week(club, room, now, members):
@@ -179,6 +182,83 @@ class WeeklyTests(unittest.TestCase):
             db.execute("UPDATE training_sessions SET status='cancelled' WHERE title='小场对抗'")
         ask=say('周四的小场对抗队训还练吗？');watcher.observe(self.when)
         self.assertEqual(notices()[-1]['quote'],ask);self.assertIn('已取消',notices()[-1]['body'])
+
+    def test_notice_uses_shared_flash_and_can_quote_the_group_while_chat_continues(self):
+        seed_week(self.club,self.room,self.when,self.uids)
+        watcher=ClubNotices(self.room,self.club.db,lambda:True,completion)
+        watcher.observe(self.when)
+        question=self.room.post(self.uids[0],'小夏','bike','车头该往哪边拐，还是骑去西区吗？')
+        now_ms=int(self.when.timestamp()*1000)
+        with self.room.connection() as db:
+            db.execute('UPDATE messages SET sent_at=? WHERE id=?',(now_ms,question))
+        with self.club.db() as db:
+            db.execute("UPDATE training_sessions SET location='东区训练场'")
+            db.execute("UPDATE matches SET status='finished',home_score=2,away_score=1 WHERE status='scheduled'")
+
+        requests=[]
+        started,release=threading.Event(),threading.Event()
+        generated='车头往东！小场对抗改到东区训练场了。岭南联队对南区联队，终场 2 比 1。'
+        def network(request,timeout):
+            requests.append((request.full_url,json.loads(request.data)))
+            started.set()
+            if not release.wait(5):
+                raise TimeoutError('Group could not post during generation')
+            answer={'text':generated,'reply_to':question,'sticker':'score'}
+            return io.BytesIO(json.dumps({'choices':[{'message':{'content':json.dumps(answer)}}]}).encode())
+
+        observe=watcher.observe
+        with patch.dict(os.environ,TEAM_AI_KEY='fixture',TEAM_AI_ENDPOINT='',TEAM_AI_MODEL=''), \
+             patch('urllib.request.urlopen',side_effect=network), \
+             patch.object(watcher,'observe',side_effect=lambda stamp:observe(self.when)):
+            watcher.run()
+            try:
+                self.assertTrue(started.wait(5))
+                next_question=self.room.post(self.uids[1],'小周','time-after','周四队练几点？')
+                with self.room.connection() as db:
+                    db.execute('UPDATE messages SET sent_at=? WHERE id=?',(now_ms+1000,next_question))
+                self.assertEqual(self.room.feed(question)['messages'][0]['id'],next_question)
+            finally:
+                release.set()
+                watcher.worker.join(5)
+        self.assertEqual(len(requests),1)
+        url,payload=requests[0]
+        self.assertEqual(url,'https://api.deepseek.com/chat/completions')
+        self.assertEqual((payload['model'],payload['reasoning_effort']),('deepseek-flash','low'))
+        self.assertEqual(payload['response_format'],{'type':'json_object'})
+        context=json.loads(payload['messages'][-1]['content'])
+        self.assertIn('东区训练场',context['关键值']);self.assertIn('2 比 1',context['关键值'])
+        self.assertEqual(context['最近的公开群消息'],[{'id':question,'body':'车头该往哪边拐，还是骑去西区吗？'}])
+        self.assertNotIn('未发布草稿',str(context))
+        post=self.room.feed(next_question)['messages'][0]
+        self.assertEqual((post['kind'],post['body'],post['quote'],post['sticker']),('notice',generated,question,'score'))
+        self.assertEqual({f['type'] for f in post['facts'].values()},{'session','game'})
+        # An incoming question keeps its place even if the announcement is published later.
+        resumed=ClubNotices(self.room,self.club.db,lambda:True)
+        resumed.observe(self.when+dt.timedelta(seconds=1))
+        resumed.observe(self.when+dt.timedelta(seconds=2))
+        notices=[m for m in self.room.feed(post['id'])['messages'] if m['kind']=='notice']
+        self.assertEqual([m['quote'] for m in notices],[next_question])
+
+    def test_official_notice_survives_a_model_error_or_an_incorrect_venue(self):
+        seed_week(self.club,self.room,self.when,self.uids)
+        watcher=ClubNotices(self.room,self.club.db,lambda:True)
+        watcher.observe(self.when)
+        for place,output in [('东区训练场',TimeoutError()),('北区训练场',{'content':'{"text":"都去西区吧"}'})]:
+            with self.subTest(place=place):
+                with self.club.db() as db:
+                    db.execute('UPDATE training_sessions SET location=?',(place,))
+                with patch.object(watcher,'provider') as provider:
+                    if isinstance(output,Exception):
+                        provider.side_effect=output
+                    else:
+                        provider.return_value=output
+                    watcher.observe(self.when)
+                    watcher.observe(self.when)
+                    provider.assert_called_once()
+                post=self.room.feed(0)['messages'][-1]
+                self.assertIn('改到'+place,post['body'])
+                self.assertIn(place,post['facts']['session/1']['text'])
+                self.assertIsNone(post['sticker'])
 
     def test_old_room_keeps_history_and_accepts_more_than_one_quote(self):
         data=self.root/'old';data.mkdir()

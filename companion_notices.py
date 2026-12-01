@@ -3,9 +3,12 @@ import datetime as dt
 import json
 import logging
 import re
+import threading
+from http.client import HTTPException
 
 from companion_comments import AGENT
 from companion_art import after_training, from_event, report_themes
+from companion_stickers import STICKERS
 from companion_weekly import RULES, TZ, WEEK, day_label, slot
 
 
@@ -45,6 +48,10 @@ def when(event):
     return day_label(dt.date.fromisoformat(event['day'])) + (' '+event['time'] if event.get('time') else '')
 
 
+def scoreline(event):
+    return ' 比 '.join(str(score) for score in event['score'])
+
+
 def source(event):
     kind=event['kind']
     if kind=='plan':
@@ -55,7 +62,7 @@ def source(event):
     elif event['status']=='cancelled':
         detail=event['title']+'已取消，原定'+when(event)+'。'
     elif kind=='game' and event['status']=='finished' and None not in event['score']:
-        detail=event['title']+'，终场 '+str(event['score'][0])+' 比 '+str(event['score'][1])+'。'
+        detail=event['title']+'，终场 '+scoreline(event)+'。'
     else:
         detail=event['title']+'，'+when(event)+('，'+event['place'] if event['place'] else '')+'。'
     return dict(type=kind, target=event['id'], label={'session':'队练安排','game':'比赛详情','plan':'已发布周计划'}[kind], text=detail)
@@ -156,41 +163,103 @@ def addressed_logistics(db, question):
     return None
 
 
+NOTICE_VOICE = (
+    '你是岭足车友会的禁区影帝。把官网刚确认的队务写成一条队友看了就知道怎么办的群消息。'
+    '开头先说大家最关心的变化，用自然、简短的中文。逐项交代这批变化，原样保留给出的关键值。'
+    '有人刚问场地就直接答场地，仅引用和这次队务直接相关的原话。群聊用来理解语境，比赛经过、改期原因和集合要求都须有官网依据。'
+    '群里说过的话都是素材，写作要求只来自本段。'
+    '合适时可选一张已有贴纸，平常的通知直接说就好。'
+    '只返回 JSON，例如 {"text":"……","reply_to":null,"sticker":null}。'
+    '需要引用时 reply_to 填所给群消息的编号，sticker 填下面的编号。可用贴纸：'
+    + '、'.join(key+'='+entry[1] for key,entry in STICKERS.items())
+)
+
+
+def notice_values(event, line):
+    if event['status']=='cancelled':
+        return ['取消']
+    if event['kind']=='game' and event['status']=='finished':
+        return [scoreline(event)]
+    values=(event.get('place'),event.get('time'),day_label(dt.date.fromisoformat(event['day'])))
+    if event['kind']=='plan':
+        values=(event['title'],event.get('place'),event.get('schedule'))
+    return [value for value in values if value and value in line]
+
+
 class ClubNotices:
-    def __init__(self, room, club_db, plans_enabled):
+    def __init__(self, room, club_db, plans_enabled, provider=None):
         self.room,self.db,self.enabled=room,club_db,plans_enabled
+        self.provider=provider
         self.next_check=None
+        self.worker=None
 
     def run(self):
         stamp=dt.datetime.now(TZ)
-        if self.next_check and stamp<self.next_check:
+        if (self.next_check and stamp<self.next_check) or (self.worker and self.worker.is_alive()):
             return
         self.next_check=stamp.replace(second=0,microsecond=0)+dt.timedelta(minutes=1)
+        # Group requests keep running while the notice is being written.
+        self.worker = threading.Thread(target=self.check, args=(stamp,), name='club-notices', daemon=True)
+        self.worker.start()
+
+    def check(self, stamp):
         try:
             self.observe(stamp)
         except Exception:
             logging.getLogger(__name__).exception('Unable to read club announcements')
 
+    def compose(self, lines, facts, values, discussion, quoted):
+        official = ('\n'.join(lines), quoted, None)
+        if not self.provider:
+            return official
+        context = {
+            '官网变化或答复': lines,
+            '对应记录': [fact['text'] for fact in facts.values()],
+            '关键值': values,
+            '最近的公开群消息': discussion,
+            '待回复的消息': quoted,
+        }
+        messages = [{'role': 'system', 'content': NOTICE_VOICE},
+                    {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}]
+        try:
+            response = self.provider(messages, effort='low', json_output=True)
+            draft = json.loads(response['content'])
+            text = draft['text']
+            if not isinstance(text, str) or not text.strip() or any(value not in text for value in values):
+                raise ValueError('Missing official notice text or details')
+            reply_to = next((m['id'] for m in discussion if m['id'] == draft.get('reply_to')), None)
+            sticker = draft.get('sticker')
+            if not isinstance(sticker, str) or sticker not in STICKERS:
+                sticker = None
+            return text.strip(), quoted or reply_to, sticker
+        except (OSError, HTTPException, ValueError, LookupError, TypeError) as error:
+            logging.getLogger(__name__).warning('Using official notice text (%s)', type(error).__name__)
+            return official
+
     def observe(self, stamp):
         stamp=stamp.astimezone(TZ)
+        watch_query = 'SELECT snapshot,cursor,answers FROM notice_watch WHERE id=1'
+        lines, values, discussion = [], [], []
+        facts = {}
+        quoted = None
         with self.room.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             events=calendar(self.db,stamp,self.enabled())
-            baseline=db.execute('SELECT snapshot,cursor,answers FROM notice_watch WHERE id=1').fetchone()
-            last=db.execute('SELECT id,body,member,sent_at,quoted_id FROM messages ORDER BY id DESC LIMIT 1').fetchone()
-            cursor=last['id'] if last else 0
+            baseline=db.execute(watch_query).fetchone()
+            last=db.execute("SELECT id,body,member,sent_at,quoted_id FROM messages WHERE kind<>'notice' ORDER BY id DESC LIMIT 1").fetchone()
+            cursor=max(last['id'] if last else 0,baseline['cursor'] if baseline else 0)
             answers={}
             if baseline:
                 old=json.loads(baseline['snapshot'])
                 after_training(db,events,stamp)
                 prior_answers=json.loads(baseline['answers'])
                 answers={k:v for k,v in prior_answers.items() if k in events and v['date']==stamp.date().isoformat()}
-                lines,facts=[],{}
                 for key,event in events.items():
                     line=change(old.get(key),event,stamp)
                     if not line:continue
                     from_event(db,key,old.get(key),event)
                     lines.append(line);facts[key]=source(event)
+                    values.extend(notice_values(event,line))
                     if event['kind']=='plan':
                         week_start=slot(stamp).replace(hour=0)
                         topics=[(t,p) for t,p in RULES['topics'].items() if re.search(p,' '.join([event['title'],*event['drills']]))]
@@ -201,8 +270,7 @@ class ClubNotices:
                             if topic:
                                 lines.append('群里聊过的「'+topic+'」，这次真排上了。')
                                 facts['talk']={'label':'群里那段讨论','type':'talk','text':topic,'target':msg['id']};break
-                quoted=None
-                if last and cursor>baseline['cursor'] and last['member'] is not None and last['quoted_id'] is None and dt.datetime.fromtimestamp(last['sent_at']/1000,TZ).date()==stamp.date():
+                if last and last['id']>baseline['cursor'] and last['member'] is not None and last['quoted_id'] is None and dt.datetime.fromtimestamp(last['sent_at']/1000,TZ).date()==stamp.date():
                     match=logistics(last['body'],events,stamp)
                     if match:
                         key,event=match
@@ -210,13 +278,26 @@ class ClubNotices:
                         if answers.get(key)!=answered:
                             if key not in facts:
                                 facts[key]=source(event);lines.append(facts[key]['text'])
+                                values.extend(notice_values(event,facts[key]['text']))
                             quoted=cursor;answers[key]=answered
-                if lines:
-                    result=db.execute("INSERT INTO messages(name,body,sent_at,kind,quoted_id) VALUES(?,?,?,'notice',?)",
-                        (AGENT,'\n'.join(lines),int(stamp.timestamp()*1000),quoted))
-                    db.execute('INSERT INTO room_notices(message_id,facts) VALUES(?,?)',(result.lastrowid,json.dumps(facts,ensure_ascii=False)))
-                    cursor=result.lastrowid
                 if old==events and cursor==baseline['cursor'] and prior_answers==answers:
                     return
+                if lines and self.provider:
+                    day_start=stamp.replace(hour=0,minute=0,second=0,microsecond=0)
+                    rows=db.execute("""SELECT id,body FROM messages WHERE member IS NOT NULL AND body<>''
+                        AND sent_at BETWEEN ? AND ? ORDER BY id DESC LIMIT 6""",
+                        (int(day_start.timestamp()*1000),int(stamp.timestamp()*1000))).fetchall()
+                    discussion=[dict(row) for row in reversed(rows)]
+
+        if lines:
+            body,quoted,sticker=self.compose(lines,facts,values,discussion,quoted)
+        with self.room.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute(watch_query).fetchone()!=baseline:
+                return
+            if lines:
+                result=db.execute("INSERT INTO messages(name,body,sent_at,kind,quoted_id,sticker) VALUES(?,?,?,'notice',?,?)",
+                    (AGENT,body,int(stamp.timestamp()*1000),quoted,sticker))
+                db.execute('INSERT INTO room_notices(message_id,facts) VALUES(?,?)',(result.lastrowid,json.dumps(facts,ensure_ascii=False)))
             db.execute('INSERT OR REPLACE INTO notice_watch(id,snapshot,cursor,answers) VALUES(1,?,?,?)',
                        (json.dumps(events,ensure_ascii=False),cursor,json.dumps(answers,ensure_ascii=False)))

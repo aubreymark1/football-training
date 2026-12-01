@@ -242,7 +242,7 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
     stopping = threading.Event()
     commenter = MomentCommenter(club.db, club.now, comment_model or moment_reply)
     weekly = WeeklyReporter(queue, club.db, club.plans_enabled, weekly_model or (club.ai_call if provider_ready() else None))
-    notices = ClubNotices(queue, club.db, club.plans_enabled)
+    notices = ClubNotices(queue, club.db, club.plans_enabled, provider)
     publisher = MomentPublisher(queue, club.db, club.now)
     def dispatch():
         while not stopping.is_set():
