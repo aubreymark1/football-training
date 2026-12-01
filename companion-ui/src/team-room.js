@@ -111,7 +111,9 @@ function actorPost(item) {
   drawingTurn=item;
   state=memberState(owner);
   try {
-    if(item.kind==='card') {
+    if(item.kind==='agent' && item.actions){
+      renderAgentTurn(item,question,mine);
+    } else if(item.kind==='card') {
       if(asksToSubmitPractice(item.body) && !mine) bot('给'+(question?.name || '队友')+'的训练登记卡已准备好，由本人确认。','','filing');
       else if(groupPatterns.workout.test(item.body) && !mine) bot((question?.name || '队友')+'可以去个人训练场查看了。','','filing');
       else handle(item.body);
@@ -130,6 +132,9 @@ function actorPost(item) {
     node.dataset.owner=owner;
     const name=question?.name;
     messageStamp(node,mascotName,item.sentAt);
+    if(item.private){
+      const scope=document.createElement('span');scope.textContent='仅你可见';node.querySelector('.message-stamp').append(scope);
+    }
     if(item.kind==='weekly' || item.kind==='notice'){
       node.classList.add(item.kind==='weekly'?'weekly-post':'notice-post');
       const mark=document.createElement('span');mark.className='weekly-date';
@@ -154,7 +159,9 @@ function actorPost(item) {
       }
     }
     const practice=mine && node.querySelector('.site-practice');
+    const quotedPhoto=group.turns.get(question?.quote)?.item;
     if(practice && question?.hasPhoto) void groupEvidence(practice,question.id);
+    else if(practice && quotedPhoto?.hasPhoto && String(quotedPhoto.member)===owner) void groupEvidence(practice,quotedPhoto.id);
     return node;
   } finally {drawingTurn=null;state=previous;}
 }
@@ -213,6 +220,7 @@ function clearGroup() {
   document.getElementById('room-member-name').textContent='队员';
   document.querySelector('.rail-account .preview-avatar').textContent='队';
   document.querySelector('.topaccount').textContent='队员';
+  pendingAgentNavigation.clear();workoutDestinations.clear();
   quoteMessage(null);
 }
 async function syncGroup(refreshIdentity=false) {
@@ -275,7 +283,13 @@ async function sendToGroup(text,photo,fromCard=false) {
   group.retry={text,photo,quote,token};
   group.sending=true;syncComposer();composerNotice();
   try {
-    await group.transport.post(text,photo,token,quote);
+    const sent=await group.transport.post(text,photo,token,quote);
+    if(window.clubChat && sent?.id){
+      pendingAgentNavigation.clear();
+      pendingAgentNavigation.add(sent.id);
+      const reply=[...group.turns.values()].find(turn=>turn.item.replyTo===sent.id);
+      if(reply)void navigateAgentWorkout(reply.item);
+    }
     group.retry=null;
     if(!fromCard) {
       if(group.quote===quote) quoteMessage(null);

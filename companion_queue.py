@@ -45,7 +45,8 @@ def uses_card(question):
 
 
 class ChatQueue:
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, agent=None):
+        self.agent = agent
         # A new store gives the shared room a clean history, including on upgrade.
         self.path = directory / "companion-team.sqlite3"
         self.wake = threading.Event()
@@ -60,6 +61,9 @@ class ChatQueue:
                 CREATE TABLE IF NOT EXISTS calls (
                     source INTEGER PRIMARY KEY REFERENCES messages(id), member INTEGER NOT NULL,
                     status TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS member_submissions (
+                    source INTEGER NOT NULL REFERENCES messages(id), slot INTEGER NOT NULL, PRIMARY KEY(source,slot)
                 );
                 CREATE INDEX IF NOT EXISTS call_queue ON calls(status,source);
                 CREATE TABLE IF NOT EXISTS weekly_posts (
@@ -87,6 +91,8 @@ class ChatQueue:
             columns = {row['name'] for row in db.execute('PRAGMA table_info(messages)')}
             if 'quoted_id' not in columns:
                 db.execute('ALTER TABLE messages ADD COLUMN quoted_id INTEGER REFERENCES messages(id)')
+            if 'agent_data' not in columns:
+                db.execute('ALTER TABLE messages ADD COLUMN agent_data TEXT')
             if 'sticker' not in columns:
                 db.execute('ALTER TABLE messages ADD COLUMN sticker TEXT')
             if 'sticker_caption' not in columns:
@@ -104,9 +110,10 @@ class ChatQueue:
             db.close()
 
     @staticmethod
-    def append_reply(db, source, body, kind="text", sticker=None, caption=None):
-        db.execute("""INSERT INTO messages(member,name,body,sent_at,kind,reply_to,sticker,sticker_caption)
-                      VALUES(NULL,?,?,?,?,?,?,?)""", (AGENT, body, int(time.time()*1000), kind, source, sticker, caption))
+    def append_reply(db, source, body, kind="text", sticker=None, caption=None, agent_data=None):
+        db.execute("""INSERT INTO messages(member,name,body,sent_at,kind,reply_to,sticker,sticker_caption,agent_data)
+                      VALUES(NULL,?,?,?,?,?,?,?,?)""", (AGENT, body, int(time.time()*1000), kind, source, sticker, caption,
+                      json.dumps(agent_data,ensure_ascii=False) if agent_data else None))
 
     def post(self, member, name, token, body, photo=None, preview=None, model_ready=True, quote=None):
         question = addressed_question(body)
@@ -130,26 +137,28 @@ class ChatQueue:
                 quoted_text = target['sticker_caption'] or target['body']
                 if target['member'] is None and body and question is None:
                     question = body
-                if source_kind in ('weekly','notice') and question and not re.search(WEEKLY_RULES['create'],question) and not PATTERNS['workout'].search(question):
+                if not self.agent and source_kind in ('weekly','notice') and question and not re.search(WEEKLY_RULES['create'],question) and not PATTERNS['workout'].search(question):
                     facts = json.loads(target['facts'])
                     if source_kind=='notice':
                         facts = latest_notice_facts(db, facts)
                     direct = weekly_answer(facts, question)
-            elif question is not None:
+            elif not self.agent and question is not None:
                 direct = addressed_logistics(db, question)
             sent_at=int(time.time()*1000)
-            diary=companion_art.diary_intent(question)
-            art_request=diary=='publish' or companion_art.wants_moment(question)
-            if diary:
-                day=dt.datetime.fromtimestamp(sent_at/1000,TZ).date().isoformat()
-                entry=companion_art.daily_diary(db,day,question)
-                if diary=='ask':
-                    direct=entry['caption']
-            elif art_request and companion_art.MEMBER_DIARY.search(question):
-                art_request=False
-                direct='你的训练可以在打卡时发到动态，我把署名留给你。'
-            show_card = question is not None and uses_card(question) and (source_kind not in ('weekly','notice') or bool(re.search(WEEKLY_RULES['create'],question)) or PATTERNS['workout'].search(question))
-            sticker_reply = authored_reply(question, quoted_sticker, quoted_text, db) if direct is None and not art_request else None
+            art_request, show_card, sticker_reply = False, False, None
+            if self.agent is None or not model_ready:
+                diary=companion_art.diary_intent(question)
+                art_request=diary=='publish' or companion_art.wants_moment(question)
+                if diary:
+                    day=dt.datetime.fromtimestamp(sent_at/1000,TZ).date().isoformat()
+                    entry=companion_art.daily_diary(db,day,question)
+                    if diary=='ask':
+                        direct=entry['caption']
+                elif art_request and companion_art.MEMBER_DIARY.search(question):
+                    art_request=False
+                    direct='你的训练可以在打卡时发到动态，我把署名留给你。'
+                show_card = question is not None and uses_card(question) and (source_kind not in ('weekly','notice') or bool(re.search(WEEKLY_RULES['create'],question)) or PATTERNS['workout'].search(question))
+                sticker_reply = authored_reply(question, quoted_sticker, quoted_text, db) if direct is None and not art_request else None
             use_model = question is not None and not art_request and direct is None and not sticker_reply and not show_card and model_ready
             if use_model and db.execute("SELECT 1 FROM calls WHERE status='queued' AND member=?",
                                         (member,)).fetchone():
@@ -209,11 +218,12 @@ class ChatQueue:
             db.execute("BEGIN")
             rows = db.execute("""SELECT m.id,m.member,m.name,m.body,m.sent_at AS sentAt,m.kind,m.sticker,m.sticker_caption AS stickerCaption,
                             m.photo IS NOT NULL AS hasPhoto,m.reply_to AS replyTo,m.quoted_id AS quote,q.member AS requester,
-                            w.week,w.facts,a.post_id AS momentId
+                            w.week,w.facts,a.post_id AS momentId,
+                            CASE WHEN q.member=? OR json_extract(m.agent_data,'$.private')=0 THEN m.agent_data END AS payload
                          FROM messages m LEFT JOIN messages q ON q.id=m.reply_to
                          LEFT JOIN room_post_sources w ON w.message_id=m.id
                          LEFT JOIN moment_requests a ON a.source=m.reply_to AND m.kind='moment'
-                         WHERE m.id>? ORDER BY m.id LIMIT 101""", (after,)).fetchall()
+                         WHERE m.id>? ORDER BY m.id LIMIT 101""", (member,after)).fetchall()
             working = db.execute("SELECT 1 FROM calls WHERE status IN ('queued','running') LIMIT 1").fetchone()
             changes = db.execute('SELECT message_id,revision FROM reaction_updates WHERE revision>? ORDER BY revision LIMIT 101',
                                  (reactions_after,)).fetchall()
@@ -221,6 +231,9 @@ class ChatQueue:
         messages = []
         for row in rows[:100]:
             item = dict(row)
+            payload = item.pop('payload')
+            if payload:
+                item.update(json.loads(payload))
             facts = item.pop('facts')
             if facts:
                 item['facts'] = json.loads(facts)
@@ -239,14 +252,35 @@ class ChatQueue:
 
     def training_source(self, reply, member):
         with self.connection() as db:
-            row = db.execute("""SELECT q.token,r.body FROM messages r JOIN messages q ON q.id=r.reply_to
-                                WHERE r.id=? AND r.kind='card' AND q.member=?""", (reply,member)).fetchone()
-        return row["token"] if row and re.search("提交|补交|上传|登记|打卡|填",row["body"]) else None
+            row = db.execute("""SELECT q.token,r.kind,r.body,r.agent_data FROM messages r JOIN messages q ON q.id=r.reply_to
+                                WHERE r.id=? AND q.member=?""", (reply,member)).fetchone()
+        if row:
+            if row['kind']=='card' and re.search("提交|补交|上传|登记|打卡|填",row["body"]):
+                return row['token']
+            if row['agent_data'] and any(a['kind']=='training' for a in json.loads(row['agent_data'])['actions']):
+                return row['token']
+
+    def member_actions(self, reply, member):
+        if not 0 < reply < 2**63:
+            return None
+        with self.connection() as db:
+            row = db.execute("""SELECT m.agent_data,q.token,q.id AS origin,q.quoted_id
+                FROM messages m JOIN messages q ON q.id=m.reply_to
+                WHERE m.id=? AND q.member=? AND m.agent_data IS NOT NULL""",(reply,member)).fetchone()
+        if row:
+            return dict(source=row['token'],origin=row['origin'],quote=row['quoted_id'],actions=json.loads(row['agent_data'])['actions'])
+
+    def last_member_reply(self, member, before):
+        with self.connection() as db:
+            row = db.execute("""SELECT q.token,m.agent_data FROM messages m JOIN messages q ON q.id=m.reply_to
+                WHERE q.member=? AND m.id<? AND m.agent_data IS NOT NULL
+                ORDER BY m.id DESC LIMIT 1""",(member,before)).fetchone()
+        return (row[0],json.loads(row[1])) if row else None
 
     def claim(self):
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            job = db.execute("""SELECT m.id,m.name,m.body,m.quoted_id FROM calls c JOIN messages m ON m.id=c.source
+            job = db.execute("""SELECT m.id,m.member,m.token,m.name,m.body,m.quoted_id,m.sent_at,m.photo IS NOT NULL AS picture FROM calls c JOIN messages m ON m.id=c.source
                                 WHERE c.status='queued' ORDER BY c.source LIMIT 1""").fetchone()
             if job:
                 db.execute("UPDATE calls SET status='running' WHERE source=?", (job["id"],))
@@ -277,17 +311,53 @@ class ChatQueue:
             history.append({'role':'assistant' if quote['member'] is None else 'user','content':content})
         try:
             question = addressed_question(job["body"]) or job['body']
-            answer = model(history, job["name"]+"："+question)
+            reply = self.agent.reply(self,job,history,question) if self.agent else None
+            if reply and reply.publication:
+                topic, day = reply.publication
+                with self.connection() as db:
+                    db.execute('BEGIN IMMEDIATE')
+                    companion_art.enqueue(db,f"room/{job['member']}/{job['token']}",topic,job['id'],day)
+                    db.execute("DELETE FROM calls WHERE source=?", (job['id'],))
+                return
+            answer = reply.text if reply else model(history, job["name"]+"："+question)
             answer, sticker, caption = read_model_reply(answer, question)
-            if not answer and not sticker:
-                raise ValueError("empty reply")
-            kind = "sticker" if sticker else "text"
+            payload = None
+            if reply and (reply.actions or reply.private):
+                kind = 'agent'
+                payload = dict(private=reply.private,actions=reply.actions,body=answer)
+                if reply.private:
+                    answer,sticker,caption = '我把结果放在你的消息下了，仅你可见。',None,None
+            else:
+                if not answer and not sticker:
+                    raise ValueError("empty reply")
+                kind = "sticker" if sticker else "text"
         except Exception as exc:
             logging.getLogger(__name__).warning("Group reply %s failed (%s)", job["id"], type(exc).__name__)
-            answer, kind, sticker, caption = "这次回复中断了。可以再 @影帝 提问。", "error", None, None
+            answer, kind, sticker, caption, payload = "这次回复中断了。可以再 @影帝 提问。", "error", None, None, None
         with self.connection() as db:
-            self.append_reply(db, job["id"], answer, kind, sticker, caption)
+            self.append_reply(db, job["id"], answer, kind, sticker, caption, payload)
+            for slot, action in enumerate((payload or {}).get('actions',())):
+                save_plan = action['kind']=='workout' and (action['mode']=='append' or
+                            (action['mode']=='replace' and not action['has_plan']))
+                if save_plan or action.get('direct'):
+                    db.execute("INSERT INTO member_submissions VALUES(?,?)",(job['id'],slot))
             db.execute("DELETE FROM calls WHERE source=?", (job["id"],))
+
+    def submit_prepared_action(self):
+        if self.agent is None:
+            return False
+        with self.connection() as db:
+            row = db.execute("""SELECT w.source,w.slot,q.member,q.token,q.quoted_id,m.agent_data
+                FROM member_submissions w JOIN messages q ON q.id=w.source
+                JOIN messages m ON m.reply_to=q.id ORDER BY w.source,w.slot LIMIT 1""").fetchone()
+        if not row:
+            return False
+        # A restart between the two commits retries the same club-side receipt.
+        self.agent.submit_member_action(self,row['member'],row['token'],row['slot'],
+            json.loads(row['agent_data'])['actions'][row['slot']],row['source'],row['quoted_id'])
+        with self.connection() as db:
+            db.execute('DELETE FROM member_submissions WHERE source=? AND slot=?',(row['source'],row['slot']))
+        return True
 
     def serve(self, model, stop, commenter=None, weekly=None, notices=None, publisher=None):
         with self.path.with_suffix(".lock").open("a") as lock:
@@ -317,6 +387,8 @@ class ChatQueue:
                     notices.run()
                 if publisher is not None:
                     publisher.one()
+                if self.submit_prepared_action():
+                    continue
                 job = self.claim()
                 if job:
                     self.respond(job, model)

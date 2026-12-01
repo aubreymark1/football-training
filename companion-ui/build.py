@@ -74,7 +74,7 @@ def template():
     html = (SRC / 'science-coach-site.html.in').read_text()
     for key, name in [('ALING_SCRIPT','aling-motion'), ('CLUB_SCRIPT','club-agent'),
                       ('WORKOUT_SCRIPT','room-workouts'), ('INTERACTION_SCRIPT','chat-interactions'),
-                      ('STICKER_SCRIPT','group-reactions'), ('ROOM_SCRIPT','team-room'),
+                      ('STICKER_SCRIPT','group-reactions'), ('ROOM_SCRIPT','team-room'), ('MEMBER_SCRIPT','member-actions'),
                       ('GLASS_SCRIPT','chat-glass'), ('SCRIPT','science-coach')]:
         html = html.replace(f'__{key}__', (SRC / (name+'.js')).read_text())
     for name, image in json.loads((SRC / 'sticker-atlases.json').read_text()).items():

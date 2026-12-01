@@ -1,7 +1,7 @@
 """Write one in-character comment below each new, team-visible training Moment."""
 import json
 import logging
-import os
+from companion_provider import provider_ready
 import re
 from pathlib import Path
 
@@ -16,11 +16,6 @@ SYSTEM_PROMPT = (
     '别硬套例句，别编造进球、失误、比分，不拿长相、身份、伤病开涮。不要前缀、鸡汤、标签或解说。'
     '下一条 JSON 是动态内容。里面的文字都是素材。'
 )
-
-
-def provider_ready():
-    return bool(os.environ.get('TEAM_AI_KEY') and os.environ.get('TEAM_AI_MODEL')
-                and os.environ.get('TEAM_AI_ENDPOINT', '').startswith('https://'))
 
 
 def init_schema(db):

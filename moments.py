@@ -47,23 +47,44 @@ def record_post(connection, record_id):
     companion_comments.enqueue(connection,record_id)
 
 
+def valid_ref(ref):
+    return re.fullmatch(r'(?:art-)?[1-9][0-9]{0,18}',ref) and int(ref.split('-')[-1]) < 2**63
+
+def visible_post(connection, ref):
+    if not valid_ref(ref):
+        abort(404)
+    post=connection.execute('SELECT * FROM moment_feed WHERE id=? AND visible',(ref,)).fetchone()
+    if post is None:
+        abort(404)
+    return post
+
+def stores(post):
+    if post['is_art']:
+        return 'companion_moment_likes','companion_moment_replies','post_id'
+    return 'moment_likes','moment_comments','record_id'
+
+
+def set_like(c, post, uid, desired, timestamp):
+    likes, _, key = stores(post)
+    params = (post['sequence'], uid)
+    if desired is None:
+        desired = c.execute(f'SELECT 1 FROM {likes} WHERE {key}=? AND user_id=?', params).fetchone() is None
+    if desired:
+        c.execute(f'INSERT OR IGNORE INTO {likes}({key},user_id,created) VALUES(?,?,?)', (*params, timestamp))
+    else:
+        c.execute(f'DELETE FROM {likes} WHERE {key}=? AND user_id=?', params)
+    return desired
+
+
+def add_comment(c, post, uid, content, timestamp):
+    if not isinstance(content, str) or not 1 <= len(content.strip()) <= 300:
+        raise ValueError('评论请填写 1–300 字。')
+    _, replies, key = stores(post)
+    c.execute(f'INSERT INTO {replies}({key},user_id,content,created) VALUES(?,?,?,?)',
+              (post['sequence'], uid, content.strip(), timestamp))
+
+
 def register(app, *, db, current, login_required, now, data):
-    def valid_ref(ref):
-        return re.fullmatch(r'(?:art-)?[1-9][0-9]{0,18}',ref) and int(ref.split('-')[-1]) < 2**63
-
-    def visible_post(connection, ref):
-        if not valid_ref(ref):
-            abort(404)
-        post=connection.execute('SELECT * FROM moment_feed WHERE id=? AND visible',(ref,)).fetchone()
-        if post is None:
-            abort(404)
-        return post
-
-    def stores(post):
-        if post['is_art']:
-            return 'companion_moment_likes','companion_moment_replies','post_id'
-        return 'moment_likes','moment_comments','record_id'
-
     def wants_json():
         # 页面里的点赞、评论先用 fetch 局部更新；失败时前端会退回整页提交。
         return request.headers.get('X-Requested-With', '').lower() == 'fetch'
@@ -200,12 +221,8 @@ def register(app, *, db, current, login_required, now, data):
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
             post=visible_post(c,rid)
-            likes,_,key=stores(post)
-            removed=c.execute(f'DELETE FROM {likes} WHERE {key}=? AND user_id=?',(post['sequence'],current()['id'])).rowcount
-            if not removed:
-                c.execute(f'INSERT INTO {likes}({key},user_id,created) VALUES(?,?,?)',(post['sequence'],current()['id'],now()))
+            liked=set_like(c,post,current()['id'],None,now())
             if wants_json():
-                liked=not removed
                 return jsonify(ok=True,liked=liked,label='♥ 取消' if liked else '♡ 赞',html=interactions(c,rid))
         return return_to(rid)
 
@@ -219,8 +236,7 @@ def register(app, *, db, current, login_required, now, data):
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
             post=visible_post(c,rid)
-            _,replies,key=stores(post)
-            c.execute(f'INSERT INTO {replies}({key},user_id,content,created) VALUES(?,?,?,?)',(post['sequence'],current()['id'],content,now()))
+            add_comment(c,post,current()['id'],content,now())
             if wants_json(): return jsonify(ok=True,html=interactions(c,str(rid)))
         return return_to(rid)
 

@@ -36,10 +36,7 @@ function clubWeek(plan, ordered) {
   return genuiSlot([{type:'tabs',tabs}]);
 }
 function clubBudget() {
-  bot('',card('球队预算方案',genuiSlot([{type:'grid',cols:2,items:[
-    {type:'stat',label:'球队总预算',value:'¥1,000'},
-    {type:'stat',label:'每人每周拟定上限',value:'¥50'},
-  ]}])));
+  bot('当前没有设置个人周额度或全队预算门槛。');
 }
 const practiceTasks={free:'自主训练',aerobic:'有氧与耐力',passing:'传接球',strength:'下肢力量'};
 const practiceSport=/(?:折返跑|跑步|有氧|接球转身|传接球|二过一|点球|任意球|扑救|颠球|射门|力量|深蹲|冲刺|间歇|游泳|骑行|足球专项|热身|踢球|比赛)/;
@@ -47,13 +44,13 @@ function asksToSubmitPractice(text) {
   return /(?:提交|补交|上传|登记|填).*(?:训练|记录|练习|打卡)|(?:训练|练习).*(?:帮我|帮忙).*(?:提交|登记|打卡)|(?:帮我|替我).*(?:训练打卡|练习打卡)/.test(text) ||
     /提交|补交|登记|打卡/.test(text) && practiceSport.test(text);
 }
-function clubPractice(text) {
-  const effort=text.match(/(?:用力(?:程度|自评)?|RPE)\s*[:：]?\s*(\d{1,2})/i)?.[1];
-  const minutes=minutesIn(text);
+function clubPractice(text, supplied=null, target) {
+  const effort=supplied?supplied.effort:text.match(/(?:用力(?:程度|自评)?|RPE)\s*[:：]?\s*(\d{1,2})/i)?.[1];
+  const minutes=supplied?supplied.minutes:minutesIn(text);
   const parts=text.match(practiceSport);
-  const sport=text.match(/项目(?:是|为|[:：])\s*([^，。；,\n]{1,40})/)?.[1]?.trim() || parts?.[0] || '';
+  const sport=supplied?(supplied.sport || ''):text.match(/项目(?:是|为|[:：])\s*([^，。；,\n]{1,40})/)?.[1]?.trim() || parts?.[0] || '';
   const task=/自主|自由训练/.test(text)?'free':/有氧与耐力/.test(text)?'aerobic':/传接球任务/.test(text)?'passing':/下肢力量任务/.test(text)?'strength':'free';
-  const note=text.match(/备注(?:是|为|[:：])\s*(.+)/)?.[1]?.trim()||'';
+  const note=supplied?(supplied.note || ''):text.match(/备注(?:是|为|[:：])\s*(.+)/)?.[1]?.trim()||'';
   const message=bot('',card('提交训练',`<form class="fields site-practice" data-form="site-practice">
     <label class="field">任务<select name="task" required>${options(practiceTasks,task)}</select></label>
     <div class="record-row">
@@ -69,10 +66,23 @@ function clubPractice(text) {
     <p class="subtle" id="notice-${++uiCount}">发送到群里的消息和图片全队可见。确认后，项目、时长、备注和截图也会出现在队内动态。</p>
     <div class="actions"><button type="submit" class="smallbtn" aria-describedby="notice-${uiCount}">提交训练记录</button></div>
     <p class="practice-error" data-practice-error role="status" hidden></p>
-  </form>`),'filing');
+  </form>`),'filing',target);
   const form=message.querySelector('form');
+  if(supplied?.view==='summary' && sport && minutes && effort){
+    const details=document.createElement('details');
+    const summary=document.createElement('summary');
+    summary.textContent=sport+' · '+minutes+' 分钟 · 用力 '+effort+'/10'+(note?' · '+note:'')+'（可修改）';
+    details.append(summary);
+    const taskField=form.elements.task.closest('label');
+    const doseRow=form.querySelector('.record-row'),noteField=form.elements.note.closest('label');
+    taskField.before(details);details.append(taskField,doseRow,noteField);
+    form.dataset.compact='true';
+  }
+  if(supplied?.log_id){
+    const log=document.createElement('input');log.type='hidden';log.name='workout_id';log.value=supplied.log_id;form.append(log);
+  }
   form.dataset.source=drawingTurn.id;
-  if(window.clubChat) void window.clubChat.prepareTraining(form,drawingTurn.id);
+  if(window.clubChat) void window.clubChat.prepareTraining(form,drawingTurn.id,supplied?.task_id);
   else {
     const button=form.querySelector('[type="submit"]');button.disabled=true;
     group.transport.localReceipt(drawingTurn.id).then(receipt=>{
@@ -174,7 +184,8 @@ function showGroupReceipt(form,record) {
   const status=document.createElement('span');status.className='status status-'+record.status;status.textContent=record.label;
   receipt.append(text,status);
   const link=document.createElement('a');link.className='section-link';link.textContent='查看我的训练记录';
-  if(window.clubChat) link.href='../history';
+  if(window.clubChat) {link.href=record.id?'../moments/'+encodeURIComponent(record.id):'../history';
+    if(record.id)link.textContent='查看这条训练动态';}
   else {
     const id='practice-preview-'+form.dataset.source;
     if(!document.getElementById(id)) {

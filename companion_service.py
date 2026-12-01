@@ -1,5 +1,6 @@
 """Authenticated HTTP entry for the team's shared room."""
 import io
+import json
 import secrets
 import sqlite3
 import threading
@@ -10,6 +11,11 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from werkzeug.exceptions import NotFound
 
 import app as club
+from companion_agent import RoomAgent
+from companion_members import apply_action
+from companion_provider import completion
+import avatars
+import workouts
 from companion_queue import ChatQueue, MemberQueueFull, QuoteNotFound, RequestConflict
 from companion_comments import MomentCommenter, provider_ready
 from companion_weekly import WeeklyReporter
@@ -74,9 +80,10 @@ def group_photo(upload):
     return data, preview.getvalue()
 
 
-def create_app(model=None, comment_model=None, weekly_model=None):
+def create_app(model=None, comment_model=None, weekly_model=None, agent_provider=None):
     site = club.app
-    queue = ChatQueue(club.DATA)
+    provider = agent_provider or (completion if model is None and provider_ready() else None)
+    queue = ChatQueue(club.DATA, RoomAgent(club,provider) if provider else None)
     ui = club.ROOT / "companion-ui"
     api = Blueprint("club_companion", __name__, url_prefix="/club-agent")
 
@@ -150,7 +157,7 @@ def create_app(model=None, comment_model=None, weekly_model=None):
         if quote is not None and (not quote.isascii() or not quote.isdigit() or len(quote)>18 or int(quote)<1):
             return jsonify(error="引用的群消息无效。"), 400
         photo, preview = group_photo(request.files.get("image"))
-        ready = bool(model or provider_ready())
+        ready = bool(queue.agent or model or provider_ready())
         try:
             message_id = queue.post(user["id"], user["name"], token, body, photo, preview, ready, int(quote) if quote else None)
         except QuoteNotFound:
@@ -178,13 +185,59 @@ def create_app(model=None, comment_model=None, weekly_model=None):
         if source is None:
             abort(404)
         with club.db() as db:
-            record = db.execute("""SELECT r.sport,r.minutes,r.status FROM records r
+            record = db.execute("""SELECT r.id,r.sport,r.minutes,r.status FROM records r
                                    JOIN group_training_receipts g ON g.record_id=r.id
                                    WHERE g.user_id=? AND g.source=?""", (uid,source)).fetchone()
         receipt = dict(record) if record else None
         if receipt:
             receipt["label"] = club.status_label(receipt["status"])
         return jsonify(ticket=club.group_training_signer().dumps([uid,source]),record=receipt)
+
+    @api.get('/group/messages/<int:reply>/workout/<int:slot>')
+    def prepared_workout(reply,slot):
+        proposal = queue.member_actions(reply,member()['id'])
+        if not proposal or slot>=len(proposal['actions']):
+            abort(404)
+        action = proposal['actions'][slot]
+        if action['kind']!='workout':
+            abort(404)
+        return jsonify(action['plan'])
+
+    @api.get('/group/messages/<int:reply>/actions')
+    def receipts(reply):
+        uid = member()['id']
+        proposal = queue.member_actions(reply,uid)
+        if not proposal:
+            abort(404)
+        with club.db() as db:
+            rows = db.execute('SELECT slot,result FROM companion_member_receipts WHERE user_id=? AND source=?',
+                              (uid,proposal['source'])).fetchall()
+        return jsonify({row['slot']:json.loads(row['result']) for row in rows})
+
+    @api.post('/group/messages/<int:reply>/actions/<int:slot>')
+    def commit_action(reply,slot):
+        uid = member()['id']
+        proposal = queue.member_actions(reply,uid)
+        if not proposal or slot>=len(proposal['actions']):
+            abort(404)
+        action = proposal['actions'][slot]
+        raw = None
+        if action['kind']=='profile' and action['field']=='avatar':
+            upload = request.files.get('avatar')
+            if upload and upload.filename:
+                raw = upload.stream.read(avatars.MAX_BYTES+1)
+            else:
+                raw = queue.photo(proposal['origin'],uid)
+                if not raw and proposal['quote']:
+                    raw = queue.photo(proposal['quote'],uid)
+        try:
+            return jsonify(apply_action(club,uid,proposal['source'],slot,action,raw))
+        except workouts.PlanConflict as exc:
+            return jsonify(error=str(exc)),409
+        except ValueError as exc:
+            return jsonify(error=str(exc)),400
+        except NotFound:
+            return jsonify(error='这条动态已不可见。'),404
 
     site.register_blueprint(api)
     stopping = threading.Event()

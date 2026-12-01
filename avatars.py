@@ -1,6 +1,7 @@
 """Small team-visible avatars; uploaded images live in the backed-up database."""
 import hashlib
 import io
+import sqlite3
 
 from flask import abort, flash, redirect, request, send_file, url_for
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -43,6 +44,24 @@ def prepare_avatar(raw):
         raise ValueError('图片无法读取，请选择 JPG、PNG、WebP 或 GIF 图片。') from exc
 
 
+def save_avatar(c, uid, image, timestamp):
+    c.execute('''INSERT INTO user_avatars(user_id,image,updated_at) VALUES(?,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET image=excluded.image,updated_at=excluded.updated_at''',
+        (uid, image, timestamp))
+
+
+def save_name(c, uid, field, value):
+    if field not in ('name', 'real_name'):
+        raise ValueError('请选择昵称或真实姓名。')
+    limit = 40 if field == 'name' else 20
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= limit:
+        raise ValueError(f'姓名需填写 1–{limit} 个字。')
+    try:
+        c.execute(f'UPDATE users SET {field}=? WHERE id=?', (value.strip(), uid))
+    except sqlite3.IntegrityError as exc:
+        raise ValueError('这个昵称已被使用，请换一个。') from exc
+
+
 def register(app, *, db, current, login_required, now):
     @app.get('/avatar/<int:uid>')
     @login_required
@@ -70,9 +89,7 @@ def register(app, *, db, current, login_required, now):
         except ValueError as exc:
             flash(str(exc),'error');return redirect(url_for('account'))
         with db() as c:
-            c.execute('''INSERT INTO user_avatars(user_id,image,updated_at) VALUES(?,?,?)
-                ON CONFLICT(user_id) DO UPDATE SET image=excluded.image,updated_at=excluded.updated_at''',
-                (current()['id'],image,now()))
+            save_avatar(c,current()['id'],image,now())
         flash('头像已更新。');return redirect(url_for('account'))
 
     @app.post('/account/avatar/reset')

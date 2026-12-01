@@ -166,6 +166,19 @@ def plan_for(c, uid):
     return dict(json.loads(row['plan']), revision=row['revision'])
 
 
+class PlanConflict(ValueError):
+    pass
+
+
+def save_plan(c, uid, plan, revision):
+    if plan_for(c, uid)['revision'] != revision:
+        raise PlanConflict('另一处已更新计划，请重新读取后再编辑。')
+    c.execute('''INSERT INTO workout_plans(user_id,revision,plan) VALUES(?,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET plan=excluded.plan, revision=excluded.revision''',
+        (uid, revision+1, json.dumps(plan, ensure_ascii=False)))
+    return revision+1
+
+
 def own_log(c, log_id, uid):
     row = c.execute('SELECT * FROM workout_logs WHERE id=? AND user_id=?', (log_id, uid)).fetchone()
     if row is None:
@@ -205,12 +218,10 @@ def register(app, *, db, current, login_required, now, week):
             except (TypeError, ValueError) as exc:
                 return jsonify(error=str(exc) or '计划格式有误'), 400
             c.execute('BEGIN IMMEDIATE')
-            stored = plan_for(c, uid)
-            if stored['revision'] != revision:
-                return jsonify(error='另一处已更新计划，请重新读取后再编辑。', current=stored), 409
-            c.execute('''INSERT INTO workout_plans(user_id,revision,plan) VALUES(?,?,?)
-                ON CONFLICT(user_id) DO UPDATE SET plan=excluded.plan, revision=excluded.revision''',
-                (uid, revision+1, json.dumps(incoming, ensure_ascii=False)))
+            try:
+                save_plan(c, uid, incoming, revision)
+            except PlanConflict:
+                return jsonify(error='另一处已更新计划，请重新读取后再编辑。', current=plan_for(c, uid)), 409
         return jsonify(revision=revision+1)
 
     @app.post('/workouts/plan/preview')

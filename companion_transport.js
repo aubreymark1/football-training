@@ -28,7 +28,7 @@
     return api('group/messages/'+id+'/reactions',{method:'POST',
       body:new URLSearchParams({csrf,key,active:active?'1':'0'})});
   }
-  async function prepareTraining(form,id) {
+  async function prepareTraining(form,id,taskId) {
     const initial=form.elements.task.selectedOptions[0].textContent;
     const button=form.querySelector('[type="submit"]');
     button.disabled=true;
@@ -39,9 +39,14 @@
       const select=form.elements.task;
       select.replaceChildren(new Option('自主训练','free'));
       for(const task of tasks) select.add(new Option(task.title,String(task.id)));
-      const requested=[...select.options].find(option=>option.text===initial);
+      const requested=[...select.options].find(option=>taskId?option.value===String(taskId):option.text===initial);
       if(requested) select.value=requested.value;
       else {select.add(new Option('选择本周任务',''),0);select.value='';}
+      if(form.dataset.compact){
+        const details=form.querySelector('details');
+        if(!select.value)details.open=true;
+        else details.querySelector('summary').prepend(select.selectedOptions[0].text+' · ');
+      }
       for(const [name,value] of [['csrf',csrf],['moments_notice','1'],['group_ticket',draft.ticket]]) {
         const input=document.createElement('input');input.type='hidden';input.name=name;input.value=value;form.append(input);
       }
@@ -65,12 +70,20 @@
     const blob=await response.blob(),type=blob.type.split('/')[1] || 'png';
     return new File([blob],'训练截图.'+type,{type:blob.type});
   }
+  const actionPath=id=>'group/messages/'+id+'/actions';
+  async function applyAction(id,slot,file) {
+    const {csrf}=await sessionInfo();
+    const data=new FormData();
+    data.append('csrf',csrf);
+    if(file)data.append('avatar',file);
+    return api(actionPath(id)+'/'+slot,{method:'POST',body:data});
+  }
   let catalog;
   async function workoutPlan(){
     if(!catalog)catalog=api('../workouts/catalog').then(data=>new Map(data.exercises.map(ex=>[ex.id,ex]))).catch(error=>{catalog=null;throw error;});
     const [plan,moves]=await Promise.all([api('../workouts/plan'),catalog]);
     return {plan,moves};
   }
-  window.clubChat={sessionInfo,post,react,feed:(after,changes)=>api('group/messages?after='+after+'&reactions_after='+changes),imageUrl,evidence,prepareTraining,submitTraining,
+  window.clubChat={sessionInfo,post,react,receipts:id=>api(actionPath(id)),applyAction,feed:(after,changes)=>api('group/messages?after='+after+'&reactions_after='+changes),imageUrl,evidence,prepareTraining,submitTraining,
     workoutPlan,workoutLogs:(thisWeek=false)=>api('../workouts/logs'+(thisWeek?'?period=this-week':''))};
 })();

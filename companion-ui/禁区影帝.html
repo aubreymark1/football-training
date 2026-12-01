@@ -3379,10 +3379,7 @@ function clubWeek(plan, ordered) {
   return genuiSlot([{type:'tabs',tabs}]);
 }
 function clubBudget() {
-  bot('',card('球队预算方案',genuiSlot([{type:'grid',cols:2,items:[
-    {type:'stat',label:'球队总预算',value:'¥1,000'},
-    {type:'stat',label:'每人每周拟定上限',value:'¥50'},
-  ]}])));
+  bot('当前没有设置个人周额度或全队预算门槛。');
 }
 const practiceTasks={free:'自主训练',aerobic:'有氧与耐力',passing:'传接球',strength:'下肢力量'};
 const practiceSport=/(?:折返跑|跑步|有氧|接球转身|传接球|二过一|点球|任意球|扑救|颠球|射门|力量|深蹲|冲刺|间歇|游泳|骑行|足球专项|热身|踢球|比赛)/;
@@ -3390,13 +3387,13 @@ function asksToSubmitPractice(text) {
   return /(?:提交|补交|上传|登记|填).*(?:训练|记录|练习|打卡)|(?:训练|练习).*(?:帮我|帮忙).*(?:提交|登记|打卡)|(?:帮我|替我).*(?:训练打卡|练习打卡)/.test(text) ||
     /提交|补交|登记|打卡/.test(text) && practiceSport.test(text);
 }
-function clubPractice(text) {
-  const effort=text.match(/(?:用力(?:程度|自评)?|RPE)\s*[:：]?\s*(\d{1,2})/i)?.[1];
-  const minutes=minutesIn(text);
+function clubPractice(text, supplied=null, target) {
+  const effort=supplied?supplied.effort:text.match(/(?:用力(?:程度|自评)?|RPE)\s*[:：]?\s*(\d{1,2})/i)?.[1];
+  const minutes=supplied?supplied.minutes:minutesIn(text);
   const parts=text.match(practiceSport);
-  const sport=text.match(/项目(?:是|为|[:：])\s*([^，。；,\n]{1,40})/)?.[1]?.trim() || parts?.[0] || '';
+  const sport=supplied?(supplied.sport || ''):text.match(/项目(?:是|为|[:：])\s*([^，。；,\n]{1,40})/)?.[1]?.trim() || parts?.[0] || '';
   const task=/自主|自由训练/.test(text)?'free':/有氧与耐力/.test(text)?'aerobic':/传接球任务/.test(text)?'passing':/下肢力量任务/.test(text)?'strength':'free';
-  const note=text.match(/备注(?:是|为|[:：])\s*(.+)/)?.[1]?.trim()||'';
+  const note=supplied?(supplied.note || ''):text.match(/备注(?:是|为|[:：])\s*(.+)/)?.[1]?.trim()||'';
   const message=bot('',card('提交训练',`<form class="fields site-practice" data-form="site-practice">
     <label class="field">任务<select name="task" required>${options(practiceTasks,task)}</select></label>
     <div class="record-row">
@@ -3412,10 +3409,23 @@ function clubPractice(text) {
     <p class="subtle" id="notice-${++uiCount}">发送到群里的消息和图片全队可见。确认后，项目、时长、备注和截图也会出现在队内动态。</p>
     <div class="actions"><button type="submit" class="smallbtn" aria-describedby="notice-${uiCount}">提交训练记录</button></div>
     <p class="practice-error" data-practice-error role="status" hidden></p>
-  </form>`),'filing');
+  </form>`),'filing',target);
   const form=message.querySelector('form');
+  if(supplied?.view==='summary' && sport && minutes && effort){
+    const details=document.createElement('details');
+    const summary=document.createElement('summary');
+    summary.textContent=sport+' · '+minutes+' 分钟 · 用力 '+effort+'/10'+(note?' · '+note:'')+'（可修改）';
+    details.append(summary);
+    const taskField=form.elements.task.closest('label');
+    const doseRow=form.querySelector('.record-row'),noteField=form.elements.note.closest('label');
+    taskField.before(details);details.append(taskField,doseRow,noteField);
+    form.dataset.compact='true';
+  }
+  if(supplied?.log_id){
+    const log=document.createElement('input');log.type='hidden';log.name='workout_id';log.value=supplied.log_id;form.append(log);
+  }
   form.dataset.source=drawingTurn.id;
-  if(window.clubChat) void window.clubChat.prepareTraining(form,drawingTurn.id);
+  if(window.clubChat) void window.clubChat.prepareTraining(form,drawingTurn.id,supplied?.task_id);
   else {
     const button=form.querySelector('[type="submit"]');button.disabled=true;
     group.transport.localReceipt(drawingTurn.id).then(receipt=>{
@@ -3517,7 +3527,8 @@ function showGroupReceipt(form,record) {
   const status=document.createElement('span');status.className='status status-'+record.status;status.textContent=record.label;
   receipt.append(text,status);
   const link=document.createElement('a');link.className='section-link';link.textContent='查看我的训练记录';
-  if(window.clubChat) link.href='../history';
+  if(window.clubChat) {link.href=record.id?'../moments/'+encodeURIComponent(record.id):'../history';
+    if(record.id)link.textContent='查看这条训练动态';}
   else {
     const id='practice-preview-'+form.dataset.source;
     if(!document.getElementById(id)) {
@@ -4248,6 +4259,146 @@ window.addEventListener('hashchange',()=>closeReactionPicker());
 window.addEventListener('resize',placeReactionPicker);
 window.visualViewport?.addEventListener('resize',placeReactionPicker);
 
+// Navigation is opt-in for this submission and this tab. Replaying group history never takes over the page.
+const pendingAgentNavigation=new Set();
+const workoutDestinations=new Map();
+
+function navigateAgentWorkout(item){
+  const destination=workoutDestinations.get(item.id);
+  if(destination && pendingAgentNavigation.has(item.replyTo) && !document.hidden && !assistantView.hidden){
+    pendingAgentNavigation.delete(item.replyTo);
+    location.assign(destination);
+  }
+}
+
+function memberElement(tag,content,style){
+  const node=document.createElement(tag);
+  if(content)node.textContent=content;
+  if(style)node.className=style;
+  return node;
+}
+
+function memberLink(label,path){
+  const link=memberElement('a',label,'section-link');
+  link.href=path;return link;
+}
+
+function memberActionCard(host,item,action,slot,question,receipts){
+  const section=memberElement('section',null,'card member-action');
+  const title=memberElement('h2');
+  const status=memberElement('p',null,'subtle');
+  status.setAttribute('role','status');
+  const controls=memberElement('div',null,'actions');
+  const submit=memberElement('button',null,'smallbtn');
+  submit.type='button';submit.disabled=true;
+  section.append(title);host.append(section);
+  let file=null,auto=Boolean(action.direct);
+  if(action.kind==='workout'){
+    title.textContent=action.plan.title;
+    const list=memberElement('ol');
+    for(const row of action.rows)list.append(memberElement('li',row));
+    section.append(list);
+    const standalone=action.mode==='session' || (action.has_plan && action.mode!=='append');
+    if(standalone){
+      const href='../workouts#lesson='+item.id+'-'+slot;
+      controls.append(memberLink('单独练这节课',href));
+      if(action.open_now && action.mode!=='preview'){
+        workoutDestinations.set(item.id,href);navigateAgentWorkout(item);
+      }
+    }
+    if(action.mode==='append')submit.textContent='追加到今日计划并开练';
+    else if(action.has_plan)submit.textContent='替换今日计划并开练';
+    else submit.textContent='保存并开练';
+    if(action.has_plan && action.mode!=='append')section.append(memberElement('p','单独开练会保留已有的今日计划。','subtle'));
+    auto=action.mode==='append' || (action.mode==='replace' && !action.has_plan);
+  }else if(action.kind==='profile'){
+    const field=action.field;
+    title.textContent={avatar:'更换我的头像',real_name:'修改我的真实姓名',nickname:'修改我的昵称'}[field];
+    if(field==='avatar'){
+      const quoted=group.turns.get(question?.quote)?.item;
+      const source=question?.hasPhoto?question:quoted?.hasPhoto && String(quoted.member)===String(group.me.id)?quoted:null;
+      const preview=memberElement('img');preview.width=64;preview.height=64;preview.alt='所选头像';preview.hidden=!source;
+      if(source)preview.src=group.transport.imageUrl(source.id);
+      const input=memberElement('input');input.type='file';input.accept='image/*';
+      const picker=memberElement('label',source?'另选头像':'选择头像','field');
+      picker.append(input);section.append(preview,picker);
+      let objectUrl=null;
+      input.onchange=()=>{
+        file=input.files[0] || null;
+        if(objectUrl)URL.revokeObjectURL(objectUrl);
+        objectUrl=file?URL.createObjectURL(file):null;
+        preview.hidden=!file&&!source;
+        if(file || source)preview.src=objectUrl || group.transport.imageUrl(source.id);
+      };
+      submit.textContent='使用这张头像';
+    }else{
+      section.append(memberElement('p',action.value));
+      if(field==='nickname')section.append(memberElement('p','用昵称登录时，请使用新名字。','subtle'));
+      submit.textContent='保存'+(field==='nickname'?'昵称':'真实姓名');
+    }
+  }else if(action.kind==='moment'){
+    title.textContent=action.author+'的动态';
+    section.append(memberLink(action.excerpt || '查看原动态','../moments/'+encodeURIComponent(action.post)));
+    if(action.comment)section.append(memberElement('blockquote',action.comment));
+    const labels=[];
+    if('like' in action)labels.push(action.like?'点赞':'取消赞');
+    if(action.comment)labels.push('发表评论');
+    submit.textContent=labels.join('并');
+  }
+  controls.append(submit);section.append(controls,status);
+  function showReceipt(result){
+    const link=memberLink(result.label,result.href);
+    controls.replaceChildren(link);status.textContent=result.text;
+    for(const picker of section.querySelectorAll('label'))picker.hidden=true;
+    if(action.kind==='workout' && action.open_now && auto){
+      workoutDestinations.set(item.id,result.href);navigateAgentWorkout(item);
+    }
+  }
+  async function apply(go){
+    submit.disabled=true;status.textContent='正在保存…';
+    try{
+      const result=await group.transport.applyAction(item.id,slot,file);
+      showReceipt(result);
+      if(action.kind==='profile')void syncGroup(true);
+      if(go && action.kind==='workout')location.assign(result.href);
+    }catch(error){
+      status.textContent=error.message;submit.disabled=false;
+      if(action.kind==='workout' && error.status===409){
+        controls.replaceChildren(memberLink('查看最新计划','../workouts'));
+      }
+    }
+  }
+  submit.onclick=()=>apply(true);
+  receipts.then(results=>{
+    if(results[slot]){
+      showReceipt(results[slot]);
+      if(action.kind==='profile' && pendingAgentNavigation.has(item.replyTo))void syncGroup(true);
+    }
+    else if(auto && pendingAgentNavigation.has(item.replyTo))void apply(false);
+    else submit.disabled=false;
+  }).catch(error=>{status.textContent=error.message;submit.disabled=false;});
+}
+
+function renderAgentTurn(item,question,mine){
+  const host=bot(item.body,'','filing');
+  let receipts=null;
+  for(const [slot,action] of item.actions.entries()){
+    if(action.kind==='link')host.append(memberLink(action.label,action.href));
+    else if(action.kind==='component'){
+      const prior=cardDetail;cardDetail=host;
+      try{
+        const draw={pitch:clubPitch,week:()=>beginPlan('排一周计划'),nutrition:()=>askFood(''),review:()=>askRecords([])};
+        draw[action.component]?.();
+      }finally{cardDetail=prior;}
+    }else if(mine && action.kind==='training'){
+      clubPractice('',action,host);
+    }else if(mine && ['workout','moment','profile'].includes(action.kind)){
+      receipts??=group.transport.receipts(item.id);
+      memberActionCard(host,item,action,slot,question,receipts);
+    }
+  }
+}
+
 const mascotName='禁区影帝';
 const groupPatterns=Object.fromEntries(Object.entries({
   "mention": "[@＠](?:禁区影帝|影帝)(?![a-zA-Z0-9_])",
@@ -4367,7 +4518,9 @@ function actorPost(item) {
   drawingTurn=item;
   state=memberState(owner);
   try {
-    if(item.kind==='card') {
+    if(item.kind==='agent' && item.actions){
+      renderAgentTurn(item,question,mine);
+    } else if(item.kind==='card') {
       if(asksToSubmitPractice(item.body) && !mine) bot('给'+(question?.name || '队友')+'的训练登记卡已准备好，由本人确认。','','filing');
       else if(groupPatterns.workout.test(item.body) && !mine) bot((question?.name || '队友')+'可以去个人训练场查看了。','','filing');
       else handle(item.body);
@@ -4386,6 +4539,9 @@ function actorPost(item) {
     node.dataset.owner=owner;
     const name=question?.name;
     messageStamp(node,mascotName,item.sentAt);
+    if(item.private){
+      const scope=document.createElement('span');scope.textContent='仅你可见';node.querySelector('.message-stamp').append(scope);
+    }
     if(item.kind==='weekly' || item.kind==='notice'){
       node.classList.add(item.kind==='weekly'?'weekly-post':'notice-post');
       const mark=document.createElement('span');mark.className='weekly-date';
@@ -4410,7 +4566,9 @@ function actorPost(item) {
       }
     }
     const practice=mine && node.querySelector('.site-practice');
+    const quotedPhoto=group.turns.get(question?.quote)?.item;
     if(practice && question?.hasPhoto) void groupEvidence(practice,question.id);
+    else if(practice && quotedPhoto?.hasPhoto && String(quotedPhoto.member)===owner) void groupEvidence(practice,quotedPhoto.id);
     return node;
   } finally {drawingTurn=null;state=previous;}
 }
@@ -4469,6 +4627,7 @@ function clearGroup() {
   document.getElementById('room-member-name').textContent='队员';
   document.querySelector('.rail-account .preview-avatar').textContent='队';
   document.querySelector('.topaccount').textContent='队员';
+  pendingAgentNavigation.clear();workoutDestinations.clear();
   quoteMessage(null);
 }
 async function syncGroup(refreshIdentity=false) {
@@ -4531,7 +4690,13 @@ async function sendToGroup(text,photo,fromCard=false) {
   group.retry={text,photo,quote,token};
   group.sending=true;syncComposer();composerNotice();
   try {
-    await group.transport.post(text,photo,token,quote);
+    const sent=await group.transport.post(text,photo,token,quote);
+    if(window.clubChat && sent?.id){
+      pendingAgentNavigation.clear();
+      pendingAgentNavigation.add(sent.id);
+      const reply=[...group.turns.values()].find(turn=>turn.item.replyTo===sent.id);
+      if(reply)void navigateAgentWorkout(reply.item);
+    }
     group.retry=null;
     if(!fromCard) {
       if(group.quote===quote) quoteMessage(null);
