@@ -71,11 +71,18 @@ class MomentCommenter:
     def recover(self):
         with self.db() as db:
             # A call interrupted after reaching the provider must not be charged twice.
-            db.execute(f'''UPDATE moment_companion AS q SET
-                state=CASE WHEN {VISIBLE} THEN 'published' ELSE 'removed' END,
-                content=CASE WHEN {VISIBLE} THEN REPLACE(q.seed,'{{分钟}}',r.minutes) END, created=?
-                FROM moment_posts p JOIN records r ON r.id=p.record_id JOIN users u ON u.id=r.user_id
-                WHERE q.record_id=p.record_id AND q.state='working' ''', (self.now(),))
+            db.execute(f'''WITH recovered AS (
+                SELECT q.record_id,
+                       CASE WHEN {VISIBLE} THEN 'published' ELSE 'removed' END AS state,
+                       CASE WHEN {VISIBLE} THEN REPLACE(q.seed,'{{分钟}}',r.minutes) END AS content
+                FROM moment_companion q JOIN moment_posts p ON p.record_id=q.record_id
+                JOIN records r ON r.id=p.record_id JOIN users u ON u.id=r.user_id
+                WHERE q.state='working'
+            )
+            UPDATE moment_companion SET (state,content,created) = (
+                SELECT state,content,? FROM recovered WHERE record_id=moment_companion.record_id
+            )
+            WHERE record_id IN (SELECT record_id FROM recovered)''', (self.now(),))
 
     def one(self):
         with self.db() as db:
