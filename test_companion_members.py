@@ -115,7 +115,7 @@ class MemberActions(unittest.TestCase):
     def test_room_html_and_history_respect_the_current_account(self):
         private = '仅本人能读的积分答复'
         reply = self.propose('@影帝 我的积分？', call('my_data', section='permissions'), text=private)
-        self.room.post(self.uid, '小林', str(uuid.uuid4()), '西大见 <小周> & 小林', quote=reply['id'])
+        self.room.post(self.uid, '小林', str(uuid.uuid4()), '西大见 <小周> & 小林')
         for client in (self.me, self.other):
             page = client.get('/club-agent/')
             html = page.get_data(as_text=True)

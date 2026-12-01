@@ -58,5 +58,7 @@ jobs:
           for module in test_*.py; do
             python -m unittest -q "${module%.py}"
           done
-      - run: python -m playwright install --with-deps chromium webkit
-      - run: python tests/club_room_mobile.py
+      - if: ${{ !cancelled() }}
+        run: python -m playwright install --with-deps chromium webkit
+      - if: ${{ !cancelled() }}
+        run: python tests/club_room_mobile.py

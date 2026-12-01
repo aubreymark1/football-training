@@ -11,9 +11,21 @@
     return data;
   }
   let credentials=null;
+  function historyPage(key,id) {
+    return api('group/history?'+key+'='+encodeURIComponent(id));
+  }
   async function openRoom() {
-    const opening=await api('session?include=messages');
+    const entry=document.getElementById('room-entry-data');
+    const opening=entry?JSON.parse(entry.textContent):await api('session?include=messages');
     credentials=opening.session;
+    const linked=Number(new URLSearchParams(location.search).get('at'));
+    if(Number.isSafeInteger(linked) && linked>0) opening.anchor={id:linked,offset:6};
+    else try{opening.anchor=JSON.parse(sessionStorage.getItem('club-room-reading/'+location.pathname+'/'+credentials.me.id));}catch{}
+    if(opening.anchor?.id>0 && opening.anchor.id<opening.feed.older) {
+      opening.latest=opening.feed.messages.at(-1).id;
+      opening.feed=await historyPage('around',opening.anchor.id);
+    }
+    entry?.remove();
     return opening;
   }
   async function sessionInfo(refresh=false) {
@@ -96,7 +108,8 @@
     const [plan,moves]=await Promise.all([api('../workouts/plan'),catalog]);
     return {plan,moves};
   }
-  window.clubChat={openRoom,sessionInfo,post,react,receipts:id=>api(actionPath(id)),applyAction,feed:(after,changes)=>api('group/messages?after='+after+'&reactions_after='+changes),imageUrl,evidence,prepareTraining,submitTraining,
+  window.clubChat={openRoom,sessionInfo,post,react,receipts:id=>api(actionPath(id)),applyAction,
+    historyBefore:id=>historyPage('before',id),feed:(after,changes)=>api('group/messages?after='+after+'&reactions_after='+changes),imageUrl,evidence,prepareTraining,submitTraining,
     workoutPlan,workoutLogs:(thisWeek=false)=>api('../workouts/logs'+(thisWeek?'?period=this-week':''))};
 })();
 
@@ -1379,6 +1392,8 @@ const group={transport:null,me:null,members:new Map(),scope:'球队成员可见'
 let drawingTurn=null;
 let cardDetail=null;
 let readingPosition=null;
+let historyContainer=null, olderBefore=null, olderRequest=null, resumeUntil=0;
+const olderButton=document.getElementById('room-older');
 
 // Remember only an anchor in this tab. Fetch the transcript with the current account on each visit.
 function readingKey(){return 'club-room-reading/'+location.pathname+'/'+group.me.id;}
@@ -1442,13 +1457,13 @@ function bindQuote(node,item) {
     const footer=document.createElement('div');footer.className='message-footer';
     clock.replaceWith(footer);footer.append(button,clock);
   }
-  const original=group.turns.get(item.quote);
-  if(original) {
+  const source=group.turns.get(item.quote)?.item || item.quoteContext;
+  if(source) {
     const ref=document.createElement('button');ref.type='button';ref.className='quoted-source';
     const arrow=document.createElement('span');arrow.setAttribute('aria-hidden','true');arrow.textContent='↩';
-    const excerpt=document.createElement('span');excerpt.textContent=original.item.name+' · '+quoteText(original.item);
+    const excerpt=document.createElement('span');excerpt.textContent=source.name+' · '+quoteText(source);
     ref.append(arrow,excerpt);
-    ref.title='查看被引用的消息';ref.onclick=()=>jumpToMessage(original.node);
+    ref.title='查看被引用的消息';ref.onclick=()=>jumpToRoomId(source.id);
     messageContext(node).append(ref);
   }
 }
@@ -1461,7 +1476,7 @@ function weeklySources(item) {
     const key=fact.type || idKey;
     const link=document.createElement(key==='talk'?'button':'a');
     if(key==='talk'){
-      link.type='button';link.onclick=()=>jumpToMessage(group.turns.get(fact.target)?.node);
+      link.type='button';link.onclick=()=>jumpToRoomId(fact.target);
     } else {
       const id=encodeURIComponent(fact.target ?? '');
       const urls={game:'../matches/'+id,result:'../matches/'+id,session:'../training-sessions/'+id,
@@ -1493,8 +1508,9 @@ function updateSenderAvatar(avatar,person) {
   avatar.replaceChildren(image);
 }
 function roomSenderGroup(item) {
+  const container=historyContainer || messages;
   const sender=item.member===null?'actor':String(item.member);
-  const previous=messages.lastElementChild;
+  const previous=container.lastElementChild;
   if(previous?.dataset.sender===sender) return previous;
   const section=document.createElement('div');section.className='sender-group';section.dataset.sender=sender;
   if(sender!==String(group.me.id)) {
@@ -1504,10 +1520,69 @@ function roomSenderGroup(item) {
       group.members.get(sender) || {name:item.name});
     track.append(avatar);section.append(track);section.classList.add('incoming');
   }
-  messages.append(section);
+  container.append(section);
   return section;
 }
-function lastRoomMessage() {return messages.lastElementChild?.lastElementChild;}
+function lastRoomMessage() {return (historyContainer || messages).lastElementChild?.lastElementChild;}
+function setOlderBefore(id) {
+  olderBefore=id || null;
+  if(olderButton) olderButton.hidden=!olderBefore;
+}
+function jumpToRoomId(id) {
+  const target=group.turns.get(Number(id));
+  if(target) return jumpToMessage(target.node);
+  if(window.clubChat && Number(id)>0) {
+    const url=new URL(location.href);
+    url.searchParams.set('at',id);
+    location.assign(url);
+  }
+}
+function prependHistory(chunk) {
+  const first=messages.firstElementChild;
+  const anchor=first?.querySelector('[data-group-id]');
+  const top=anchor?.getBoundingClientRect().top;
+  const latest=group.cursor, fragment=document.createDocumentFragment();
+  historyContainer=fragment;group.cursor=0;
+  try {for(const item of chunk.messages) renderGroupTurn(item);}
+  finally {historyContainer=null;group.cursor=latest;}
+  const older=fragment.lastElementChild;
+  if(older && first && older.dataset.sender===first.dataset.sender) {
+    const last=older.lastElementChild;
+    const a=group.turns.get(Number(last.dataset.groupId)).item;
+    const b=group.turns.get(Number(anchor.dataset.groupId)).item;
+    if(Math.floor(a.sentAt/60000)===Math.floor(b.sentAt/60000)) last.classList.add('shared-minute');
+    anchor.querySelector('.sender-name')?.remove();
+    older.append(...first.querySelectorAll(':scope > .message'));
+    first.remove();
+  }
+  messages.prepend(fragment);
+  for(const change of chunk.reactions) acceptMessageReactions(change);
+  setOlderBefore(chunk.older);
+  if(anchor)chatScroller().scrollTop+=anchor.getBoundingClientRect().top-top;
+}
+async function loadOlderPage() {
+  if(!olderBefore || olderRequest || !group.hydrated) return;
+  const before=olderBefore, owner=group.me.id;
+  olderButton.disabled=true;
+  try {
+    olderRequest=group.transport.historyBefore(before);
+    const chunk=await olderRequest;
+    if(group.me?.id===owner && before===olderBefore) prependHistory(chunk);
+  } catch(error) {
+    composerNotice(error.message);
+  } finally {olderRequest=null;olderButton.disabled=false;}
+}
+if(olderButton) {
+  olderButton.onclick=loadOlderPage;
+  let lastScroll=0;
+  document.addEventListener('scroll',event=>{
+    const scroller=chatScroller();
+    if(event.target!==document && event.target!==scroller)return;
+    const top=scroller.scrollTop;
+    if(top<lastScroll && top<160)void loadOlderPage();
+    lastScroll=top;
+  },{capture:true,passive:true});
+}
 function messageContext(node) {
   const surface=node.querySelector(':scope > .room-bubble, :scope > .card') || node;
   let line=surface.querySelector(':scope > .message-context');
@@ -1550,7 +1625,7 @@ function useCard(target,action) {
 }
 function actorPost(item) {
   const post=group.turns.get(item.replyTo);
-  const question=post?.item;
+  const question=post?.item || item.replyContext;
   const owner=String(item.requester);
   const mine=owner===String(group.me.id);
   const previous=state;
@@ -1573,7 +1648,7 @@ function actorPost(item) {
     if(item.sticker && stickerIndex.has(item.sticker)) {
       const sticker=makePostedSticker(item.sticker,item.stickerCaption,!item.body);
       node.append(sticker);node.classList.add('has-sticker');
-      if(group.hydrated && sticker.firstElementChild?.matches('.aling-sprite')) playAling(sticker.firstElementChild);
+      if(group.hydrated && !historyContainer && sticker.firstElementChild?.matches('.aling-sprite')) playAling(sticker.firstElementChild);
     }
     node.dataset.owner=owner;
     const name=question?.name;
@@ -1587,10 +1662,10 @@ function actorPost(item) {
       messageContext(node).append(mark);
       const sources=weeklySources(item);if(sources)node.append(sources);
     }
-    if(post && name) {
+    if(question && name) {
       const anchor=document.createElement('button');
       anchor.type='button';anchor.className='reply-source';anchor.textContent='回复 '+name;
-      anchor.onclick=()=>jumpToMessage(post.node);
+      anchor.onclick=()=>jumpToRoomId(item.replyTo);
       messageContext(node).append(anchor);
     }
     for(const form of node.querySelectorAll('form')) {
@@ -1604,7 +1679,7 @@ function actorPost(item) {
       }
     }
     const practice=mine && node.querySelector('.site-practice');
-    const quotedPhoto=group.turns.get(question?.quote)?.item;
+    const quotedPhoto=group.turns.get(question?.quote)?.item || question?.quoteContext;
     if(practice && !practice.dataset.photoId){
       if(question?.hasPhoto)void groupEvidence(practice,question.id);
       else if(quotedPhoto?.hasPhoto && String(quotedPhoto.member)===owner)void groupEvidence(practice,quotedPhoto.id);
@@ -1643,7 +1718,7 @@ function renderGroupTurn(item) {
       const text=document.createElement('p');text.className='chat-caption';text.textContent=item.body;bubble.append(text);
     }
     node.append(bubble);roomSenderGroup(item).append(node);
-    if(mine && item.hasPhoto && !item.body) {
+    if(!historyContainer && mine && item.hasPhoto && !item.body) {
       const forms=[...messages.querySelectorAll('.site-practice:not([data-completed])')].filter(f=>!f.dataset.photoId && !f.elements.image.files.length);
       if(forms.length===1) void groupEvidence(forms[0],item.id);
     }
@@ -1690,6 +1765,8 @@ function applyGroupIdentity(info) {
   }
 }
 function clearGroup() {
+  setOlderBefore(null);resumeUntil=0;
+  document.getElementById('room-opening')?.remove();
   closeReactionPicker();readingPosition=null;group.reactionCursor=0;group.reactions.clear();
   visibleCards.disconnect();artifactQueue.clear();
   messages.replaceChildren();sentPhotos.clear();group.turns.clear();group.states.clear();group.members.clear();group.cursor=0;group.hydrated=false;
@@ -1709,11 +1786,14 @@ async function syncGroup(refreshIdentity=false) {
       if(!group.me && group.transport.openRoom){
         const opening=await group.transport.openRoom();
         applyGroupIdentity(opening.session);
-        try{readingPosition=JSON.parse(sessionStorage.getItem(readingKey()));}catch{}
+        readingPosition=opening.anchor;
+        resumeUntil=opening.latest || 0;
         chunk=opening.feed;
+        setOlderBefore(chunk.older);
       }else if(!group.me || refreshIdentity){
         applyGroupIdentity(await group.transport.sessionInfo(refreshIdentity));
       }
+      if(!chunk && resumeUntil && !group.sending && !atEndOfChat()) return;
       let newReply=false, firstNew=null, follow=false, scrollBeforeInsert;
       do {
         chunk??=await group.transport.feed(group.cursor,group.reactionCursor);
@@ -1729,10 +1809,18 @@ async function syncGroup(refreshIdentity=false) {
         }
         for(const change of chunk.reactions) acceptMessageReactions(change);
         group.reactionCursor=chunk.reactionCursor;
-        if(!chunk.more)break;
+        if(group.cursor>=resumeUntil) resumeUntil=0;
+        if(!chunk.more || (resumeUntil && !group.sending))break;
         chunk=null;
       } while(true);
-      // A saved message near a page boundary needs the following page for its offset to fit.
+      if(!group.hydrated){
+        messages.hidden=false;
+        document.getElementById('room-opening')?.remove();
+        if(new URLSearchParams(location.search).has('at')){
+          const url=new URL(location.href);url.searchParams.delete('at');history.replaceState(null,'',url);
+        }
+        scrollBeforeInsert=undefined;
+      }
       const anchor=group.turns.get(readingPosition?.id)?.node;
       if(scrollBeforeInsert===undefined || Math.abs(chatScroller().scrollTop-scrollBeforeInsert)<1) {
         if(anchor) chatScroller().scrollTop+=anchor.getBoundingClientRect().top-chatReadingTop()-readingPosition.offset;
@@ -1940,9 +2028,11 @@ function bot(text, block = '', expression = 'reply', target = cardDetail || mess
   (shared?roomSenderGroup(drawingTurn):target).append(message);
   const nextForm=message.querySelector('form');
   if(nextForm && !nextForm.matches('.site-practice')) {
-    for(const form of messages.querySelectorAll('form[data-form="'+nextForm.dataset.form+'"]')) {
+    const selector='form[data-form="'+nextForm.dataset.form+'"]';
+    for(const form of (historyContainer || messages).querySelectorAll(selector)) {
       if(form!==nextForm) retire(form);
     }
+    if(historyContainer && messages.querySelector(selector)) retire(nextForm);
   }
   mountClubContent(message);
   if(!shared && !drawingTurn) {
