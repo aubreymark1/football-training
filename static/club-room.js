@@ -1394,6 +1394,8 @@ let cardDetail=null;
 let readingPosition=null;
 let historyContainer=null, olderBefore=null, olderRequest=null, resumeUntil=0;
 const olderButton=document.getElementById('room-older');
+const newerButton=document.getElementById('room-newer');
+let forwardRequested=false;
 
 // Remember only an anchor in this tab. Fetch the transcript with the current account on each visit.
 function readingKey(){return 'club-room-reading/'+location.pathname+'/'+group.me.id;}
@@ -1572,14 +1574,29 @@ async function loadOlderPage() {
     composerNotice(error.message);
   } finally {olderRequest=null;olderButton.disabled=false;}
 }
+function loadNewerPage() {
+  if(!resumeUntil || group.syncing) return;
+  forwardRequested=true;
+  void syncGroup();
+}
 if(olderButton) {
   olderButton.onclick=loadOlderPage;
-  let lastScroll=0;
+  newerButton.onclick=loadNewerPage;
+  let lastScroll=0, readerMoved=false;
+  const nearEnd=scroller=>scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<140;
+  document.addEventListener('wheel',event=>{
+    readerMoved=true;
+    if(event.deltaY>0 && resumeUntil && nearEnd(chatScroller()))loadNewerPage();
+  },{passive:true});
+  for(const type of ['touchstart','pointerdown','keydown']){
+    document.addEventListener(type,()=>{readerMoved=true;},{passive:true});
+  }
   document.addEventListener('scroll',event=>{
     const scroller=chatScroller();
     if(event.target!==document && event.target!==scroller)return;
     const top=scroller.scrollTop;
     if(top<lastScroll && top<160)void loadOlderPage();
+    if(readerMoved && top>lastScroll && resumeUntil && nearEnd(scroller))loadNewerPage();
     lastScroll=top;
   },{capture:true,passive:true});
 }
@@ -1765,7 +1782,8 @@ function applyGroupIdentity(info) {
   }
 }
 function clearGroup() {
-  setOlderBefore(null);resumeUntil=0;
+  setOlderBefore(null);resumeUntil=0;forwardRequested=false;
+  if(newerButton)newerButton.hidden=true;
   document.getElementById('room-opening')?.remove();
   closeReactionPicker();readingPosition=null;group.reactionCursor=0;group.reactions.clear();
   visibleCards.disconnect();artifactQueue.clear();
@@ -1793,7 +1811,8 @@ async function syncGroup(refreshIdentity=false) {
       }else if(!group.me || refreshIdentity){
         applyGroupIdentity(await group.transport.sessionInfo(refreshIdentity));
       }
-      if(!chunk && resumeUntil && !group.sending && !atEndOfChat()) return;
+      if(!chunk && resumeUntil && !group.sending && !forwardRequested) return;
+      forwardRequested=false;
       let newReply=false, firstNew=null, follow=false, scrollBeforeInsert;
       do {
         chunk??=await group.transport.feed(group.cursor,group.reactionCursor);
@@ -1813,6 +1832,7 @@ async function syncGroup(refreshIdentity=false) {
         if(!chunk.more || (resumeUntil && !group.sending))break;
         chunk=null;
       } while(true);
+      if(newerButton) newerButton.hidden=!resumeUntil;
       if(!group.hydrated){
         messages.hidden=false;
         document.getElementById('room-opening')?.remove();
