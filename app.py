@@ -457,6 +457,12 @@ def home():
     exempt_all=bool(required) and all(t['exempt'] for t in required)
     update_notice = site_updates.CURRENT if u['update_seen'] < site_updates.CURRENT['version'] else None
     return render_template('home.html',tasks=tasks,required=required,modules=modules,has_bonus=any(items for _,_,items in modules),records=records,report=report,standing=mine,strip=strip,required_done=sum(1 for t in required if t['done'] or t['exempt']),exempt_all=exempt_all,fixtures=fixtures,update_notice=update_notice)
+@app.get('/matches/video-review')
+@login_required
+def matches_video_review():
+    return render_template('matches_video_review.html')
+
+
 def group_training_signer():
     return URLSafeSerializer(app.secret_key, salt='lingnan-group-training')
 
