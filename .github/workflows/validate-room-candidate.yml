@@ -1,0 +1,18 @@
+name: Exercise club room on mobile browser engines
+on:
+  push:
+    branches: [fix/room-first-content]
+    paths: ['.github/workflows/validate-room-candidate.yml', 'tests/club_room_mobile.py']
+permissions:
+  contents: read
+jobs:
+  mobile:
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/playwright/python:v1.56.1-noble
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m venv /tmp/room-browser && /tmp/room-browser/bin/pip install -q -r requirements.txt playwright==1.56.1
+      - run: /tmp/room-browser/bin/python tests/club_room_mobile.py
