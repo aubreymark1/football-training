@@ -92,6 +92,25 @@ class MemberActions(unittest.TestCase):
             self.assertEqual('本人的权限说明' in message['body'],client is self.me)
         self.assertEqual(club.app.test_client().get('/club-agent/session?include=messages').status_code,401)
 
+    def test_room_portrait_follows_the_account_photo_and_reset(self):
+        def portrait():
+            members = self.other.get('/club-agent/session').json['members']
+            return next(person['avatar'] for person in members if person['id'] == self.uid)
+
+        default = portrait()
+        thumbnail = self.other.get(default)
+        with thumbnail, Image.open(io.BytesIO(thumbnail.data)) as image:
+            self.assertEqual(image.size, (96, 96))
+        versions = []
+        for _ in range(2):
+            self.me.post('/account/avatar', data={'csrf': 'test', 'avatar': (io.BytesIO(picture()), '队员.png')})
+            versions.append(portrait())
+        self.assertNotEqual(versions[0], versions[1])
+        self.assertEqual(self.other.get(versions[-1]).mimetype, 'image/jpeg')
+        self.assertEqual(club.app.test_client().get(versions[-1]).status_code, 302)
+        self.me.post('/account/avatar/reset', data={'csrf': 'test'})
+        self.assertEqual(portrait(), default)
+
     def test_prepare_open_and_retry_workout_without_replaying_session(self):
         rows=[dict(id='squat',sets=3,rest=60,target=8,kg=25,per_set={'3':{'kg':30}})]
         plan=self.propose('@影帝 帮我定今天的训练，带我去训练场开练',

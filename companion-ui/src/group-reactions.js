@@ -147,7 +147,7 @@ function bindMessageReactions(node,text,id) {
   trigger.setAttribute('aria-haspopup','dialog');trigger.setAttribute('aria-controls',picker.id);trigger.setAttribute('aria-expanded','false');
   trigger.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8.5 8.5 0 1 1-8-8.5M17.5 5h5m-2.5-2.5v5M8.5 14c1.6 2 4.3 2.4 6.5.1"/><path d="M8.8 9.5h.1m4.8 0h.1" stroke-width="2.6"/></svg>';
   trigger.onclick=()=>openReactionPicker(id,text,trigger);
-  node.querySelector('.message-stamp').append(trigger);
+  node.append(trigger);
   let hold=0,origin=null,consumed=false;
   const cancel=()=>{clearTimeout(hold);origin=null;};
   text.addEventListener('pointerdown',event=>{

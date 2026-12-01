@@ -6,11 +6,12 @@ import sqlite3
 import threading
 from uuid import UUID
 
-from flask import Blueprint, Response, abort, jsonify, request, send_from_directory, session
+from flask import Blueprint, Response, abort, jsonify, request, send_from_directory, session, url_for
 from PIL import Image, ImageOps, UnidentifiedImageError
 from werkzeug.exceptions import NotFound
 
 import app as club
+import avatars
 from companion_agent import MANAGER_VOICE, RoomAgent
 from companion_members import apply_action, training_result
 from companion_provider import completion
@@ -120,9 +121,17 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         with club.db() as db:
             tasks = db.execute("SELECT id,title FROM tasks WHERE week=? AND deleted=0 ORDER BY id",
                                (club.week(),)).fetchall()
-            roster = db.execute("SELECT id,name FROM users WHERE active=1 AND deleted=0 ORDER BY name").fetchall()
+            roster = db.execute("""SELECT u.id,u.name,a.updated_at FROM users u
+                LEFT JOIN user_avatars a ON a.user_id=u.id
+                WHERE u.active=1 AND u.deleted=0 ORDER BY u.name""").fetchall()
+        members = []
+        for row in roster:
+            uid = row["id"]
+            avatar = (url_for("avatar_image", uid=uid, v=row["updated_at"]) if row["updated_at"]
+                      else url_for("static", filename=f"avatars/chat-{avatars.default_number(uid)}.webp"))
+            members.append({"id": uid, "name": row["name"], "avatar": avatar})
         identity = dict(csrf=session["csrf"], me={"id":user["id"],"name":user["name"]},
-                        members=[dict(row) for row in roster], tasks=[dict(row) for row in tasks])
+                        members=members, tasks=[dict(row) for row in tasks])
         if request.args.get("include") == "messages":
             return jsonify(session=identity, feed=queue.feed(0, 0, user["id"]))
         return jsonify(identity)

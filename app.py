@@ -1274,7 +1274,7 @@ team_plans.register(app, db=db, current=current, login_required=login_required,
                     search_web=lambda *a, **kw: search_web(*a, **kw), restricted_request=restricted_ai_request,
                     restricted_output=restricted_ai_output)
 moments.register(app, db=db, current=current, login_required=login_required, now=now, data=lambda: DATA)
-avatars.register(app, db=db, current=current, login_required=login_required, now=now)
+avatars.register(app, db=db, current=current, login_required=login_required)
 import lottery
 lottery.register(app, db=db, current=current, login_required=login_required, now=now, settle=settle_required_penalties)
 match_center.register(app, db=db, current=current, login_required=login_required, now=now)

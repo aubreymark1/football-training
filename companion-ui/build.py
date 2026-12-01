@@ -1,11 +1,12 @@
 """Build the authenticated page and both local previews from the same club UI."""
 from base64 import b64encode
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 
 UI = Path(__file__).resolve().parent
@@ -47,6 +48,22 @@ def action_strips():
     return result
 
 
+def default_chat_avatars():
+    portraits = []
+    for source in sorted((STATIC / 'avatars').glob('default-*.jpg')):
+        number = source.stem.split('-')[-1]
+        output = source.with_name(f'chat-{number}.webp')
+        with Image.open(source) as picture:
+            thumb = ImageOps.fit(ImageOps.exif_transpose(picture), (96, 96), Image.Resampling.LANCZOS)
+            buffer = io.BytesIO()
+            thumb.save(buffer, 'WEBP', quality=84, method=6)
+        content = buffer.getvalue()
+        if not output.exists() or output.read_bytes() != content:
+            output.write_bytes(content)
+        portraits.append(data_url(output, 'image/webp'))
+    return portraits
+
+
 def local_transport():
     pack = json.loads((ROOT / 'companion_art.json').read_text())
     pictures = STATIC / 'companion-moments'
@@ -54,6 +71,7 @@ def local_transport():
         art['src'] = data_url(pictures / (key+'.webp'), 'image/webp')
     pack['avatar'] = data_url(pictures / 'actor.webp', 'image/webp')
     result = (SRC / 'group-preview.js').read_text()
+    result = result.replace('__PREVIEW_AVATARS__', json.dumps(default_chat_avatars()))
     result = result.replace('__MOMENT_BANTER__', (ROOT / 'companion_banter.json').read_text())
     result = result.replace('__WEEKLY_RULES__', (ROOT / 'companion_weekly_rules.json').read_text())
     return result.replace('__MOMENT_ART_PACK__', json.dumps(pack, ensure_ascii=False, separators=(',',':')))
@@ -74,6 +92,7 @@ def template(room, hosted, strips, transport):
         'GROUP_PATTERNS': (ROOT / 'companion_intents.json').read_text(),
         'STICKER_PACK': (ROOT / 'companion_stickers.json').read_text(),
         'ACTOR_STRIPS': json.dumps(strips, separators=(',',':')),
+        'CHAT_ACTOR_AVATAR': static_url('companion-moments/actor.webp') if hosted else data_url(STATIC / 'companion-moments/actor.webp', 'image/webp'),
     }.items():
         js = js.replace(f'__{key}__', value)
     html = html.replace('__GLASS_STYLES__', (SRC / 'chat-glass.css').read_text())

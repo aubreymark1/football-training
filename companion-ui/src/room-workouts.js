@@ -46,7 +46,7 @@ function showPersonalWorkout(text){
     if(!details.open)return;
     const owner=String(drawingTurn?.requester ?? node.dataset.owner);
     if(owner!==String(group.me?.id))return;
-    const pinned=()=>node===messages.lastElementChild && atEndOfChat();
+    const pinned=()=>node===lastRoomMessage() && atEndOfChat();
     const followLoading=pinned();
     content.textContent='读取中…';
     if(followLoading)chatScroller().scrollTop=chatScroller().scrollHeight;

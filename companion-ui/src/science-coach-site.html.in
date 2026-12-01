@@ -29,8 +29,9 @@ body.has-shell main#assistant-view{
 .agent-workspace{min-height:0;display:flex;flex-direction:column;align-items:center;overflow-y:auto;overscroll-behavior-y:contain;scrollbar-width:thin}
 .agent-heading{position:absolute;z-index:3;top:calc(6px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);padding:0;pointer-events:none}
 .agent-heading h1{margin:0;line-height:1;letter-spacing:0}
-.identity-button{position:relative;display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:3px 13px 3px 5px;border:0;border-radius:24px;background:var(--identity-chip);box-shadow:var(--identity-shadow);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);color:inherit;font:inherit;pointer-events:auto}
-.identity-name{font-size:15px;line-height:20px;font-weight:550;letter-spacing:0}
+.identity-button{position:relative;display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0;border:0;background:transparent;color:inherit;font:inherit;pointer-events:auto}
+.identity-name{padding:4px 13px;border-radius:18px;font-size:16px;line-height:22px;font-weight:600;letter-spacing:0}
+.identity-name>span{position:relative;z-index:2}
 .identity-button:focus-visible{outline:none}
 .identity-button:focus-visible .identity-name{outline:2px solid var(--accent);outline-offset:2px}
 .identity-button:active .identity-name{filter:brightness(.9)}
@@ -45,12 +46,10 @@ body.has-shell main#assistant-view{
 .composer .send-message:disabled{background:var(--bg-raised);color:var(--text-3);cursor:default}
 .messages{flex:none;display:flex;flex-direction:column;gap:8px;width:var(--chat-width);margin-block:auto 0;padding:calc(58px + env(safe-area-inset-top)) 0 2px}
 .messages:empty{padding:0}
-.message{min-width:0;overflow-wrap:anywhere}
-.message.user,.bot>p{width:fit-content;margin:0;padding:9px 14px;border-radius:18px;color:var(--text-1);font-size:15px;line-height:1.55;white-space:pre-wrap}
-.message.user{align-self:flex-end;max-width:min(82%,34rem);background:color-mix(in srgb,var(--accent) 26%,var(--bg-raised))}
+.message{position:relative;min-width:0;overflow-wrap:anywhere}
+.message.user{align-self:flex-end;width:fit-content;max-width:min(82%,34rem);margin:0;padding:9px 14px;border-radius:18px;background:color-mix(in srgb,var(--accent) 26%,var(--bg-raised));color:var(--text-1);font-size:15px;line-height:1.55;white-space:pre-wrap}
 .message.bot{align-self:flex-start;display:flex;flex-direction:column;align-items:flex-start;gap:6px;max-width:min(86%,36rem)}
 .message.bot:has(>.card){width:min(96%,36rem);max-width:none}
-.bot>p{max-width:100%;background:var(--bg-raised)}
 .lu-assistant .card{width:100%;padding:16px 18px;border-radius:15px}
 .lu-assistant .card h2{font-size:clamp(18px,2.25vw,23px);font-weight:560;line-height:1.35}
 .lu-assistant .card h3{font-size:14px;font-weight:550}
@@ -101,7 +100,7 @@ body.has-shell main#assistant-view{
 .preview-avatar{display:grid;place-items:center;width:24px;height:24px;border:1px solid var(--line-strong);border-radius:50%;background:var(--bg-raised);font-size:11px;color:var(--text-2)}
 .aling-sprite{--sprite-size:46px;display:block;position:relative;flex:none;overflow:hidden;width:var(--sprite-size);aspect-ratio:1;contain:paint;pointer-events:none}
 .aling-sprite img{position:absolute;inset:0 auto auto 0;width:400%;height:100%;max-width:none;object-fit:fill;user-select:none;transform:translateX(calc(-25% * var(--sprite-col)))}
-.aling-avatar{--avatar-size:38px;position:relative;display:grid;place-items:center;width:var(--avatar-size);height:var(--avatar-size);padding:0;appearance:none;background:transparent;border:0;border-radius:0;box-shadow:none;cursor:pointer}
+.aling-avatar{--avatar-size:46px;position:relative;display:grid;place-items:center;width:var(--avatar-size);height:var(--avatar-size);padding:0;appearance:none;background:transparent;border:0;border-radius:0;box-shadow:none;cursor:pointer}
 .aling-avatar .aling-sprite{--sprite-size:var(--avatar-size)}
 .club-genui{margin:12px 0 8px;color:var(--text-1);color-scheme:inherit;
   --dsh-genui-surface:var(--bg-card);--dsh-genui-surface-flat:var(--bg-raised);--dsh-genui-surface-table:var(--bg-raised);
@@ -116,21 +115,22 @@ body.has-shell main#assistant-view{
 .practice-receipt{margin:7px 0;font-size:14px}
 .practice-receipt p{margin:0 0 4px}
 @media (max-width:959px){
-  body.agent-active{--room-avatar:clamp(46px,6.8dvh,58px);--room-heading-top:calc(env(safe-area-inset-top) + 8px);--room-heading:calc(var(--room-heading-top) + var(--room-avatar) + 31px);--room-nav:calc(var(--nav-h) + 1px + env(safe-area-inset-bottom));overflow:visible;min-height:var(--agent-viewport,100dvh)}
+  body.agent-active{--room-avatar:clamp(60px,8.6dvh,76px);--room-heading-top:calc(env(safe-area-inset-top) + 6px);--room-heading:calc(var(--room-heading-top) + var(--room-avatar) + 34px);--room-nav:calc(var(--nav-h) + 1px + env(safe-area-inset-bottom));overflow:visible;min-height:var(--agent-viewport,100dvh)}
   body.agent-active .app-rail .top{display:none}
   body.has-shell main#assistant-view{--chat-gutter:max(12px,env(safe-area-inset-left),env(safe-area-inset-right));display:flex;flex-direction:column;height:auto;min-height:var(--agent-viewport,100dvh);padding-bottom:calc(var(--room-nav) + var(--chat-bottom-inset,56px) + var(--keyboard-inset,0px))}
   body.agent-active #assistant-view::before{content:"";position:fixed;inset:0 0 auto;z-index:2;height:calc(var(--room-heading) + 24px);pointer-events:none;background:linear-gradient(to bottom,color-mix(in srgb,var(--bg-page) 75%,transparent),color-mix(in srgb,var(--bg-page) 48%,transparent) 44%,transparent)}
   .agent-heading{position:fixed;top:var(--room-heading-top)}
-  .agent-heading .identity-button{display:flex;flex-direction:column;gap:1px;padding:0;border-radius:0;background:transparent;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+  .agent-heading .identity-button{flex-direction:column;gap:1px;pointer-events:none}
+  .agent-heading :is(.aling-avatar,.identity-name){pointer-events:auto}
   .agent-heading .aling-avatar{--avatar-size:var(--room-avatar)}
-  .agent-heading .identity-name{padding:4px 12px;border-radius:18px;background:var(--identity-chip);box-shadow:var(--identity-shadow);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);font-size:15px;font-weight:500;line-height:21px}
+  .agent-heading .identity-name{padding:4px 14px;border-radius:18px;font-size:17px;font-weight:600;line-height:24px}
   .messages{padding-top:calc(var(--room-heading) + 3px)}
   .agent-workspace{flex:1 0 auto;overflow:visible}
   .messages .message.bot,.messages .group-human{max-width:min(92%,36rem)}
   .messages .message.bot:has(>.card){max-width:100%}
   .composer-zone{position:fixed;inset:auto 0 calc(var(--room-nav) + var(--keyboard-inset,0px));width:100%;padding:4px var(--chat-gutter) 6px;background:transparent;pointer-events:none}
   .composer-zone .composer{max-width:720px;min-height:44px;margin:auto;padding-block:3px}
-  body.agent-active.chat-keyboard{--room-nav:0px;--room-avatar:36px}
+  body.agent-active.chat-keyboard{--room-nav:0px;--room-avatar:44px}
   body.agent-active.chat-keyboard .app-rail .bottom{display:none}
 }
 @media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
@@ -255,7 +255,7 @@ __INTERACTION_STYLES__
   <main id="preview-moments" hidden><div class="moments-page"><header class="moments-header"><h1>动态</h1></header><div class="moments-feed" aria-label="本机球队动态"></div></div></main>
   <main id="assistant-view" class="lu-assistant" aria-labelledby="agent-title"__AGENT_INITIAL__>
     <header class="agent-heading">
-        <h1><button type="button" class="identity-button" id="identity" aria-haspopup="dialog" aria-controls="companion-panel" aria-expanded="false" aria-label="查看群成员和影帝的状态"><span class="aling-avatar" data-aling-header aria-hidden="true"></span><span class="identity-name" id="agent-title">岭足车友会</span></button></h1>
+        <h1><button type="button" class="identity-button" id="identity" aria-haspopup="dialog" aria-controls="companion-panel" aria-expanded="false" aria-label="查看群成员和影帝的状态"><span class="aling-avatar" data-aling-header aria-hidden="true"></span><span class="identity-name liquid-glass"><span id="agent-title">岭足车友会</span></span></button></h1>
     </header>
     <div class="agent-workspace" id="assistant-scroll">
       <section id="messages" class="messages" role="log" aria-label="球队群消息" aria-live="polite"></section>

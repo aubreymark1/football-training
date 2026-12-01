@@ -364,7 +364,7 @@ def apply_action(club, uid, source, slot, action, raw_photo=None):
         if kind == 'profile':
             field = action['field']
             if field=='avatar':
-                avatars.save_avatar(c,uid,image,club.now())
+                avatars.save_avatar(c,uid,image)
                 message = '你的头像已更新。'
             else:
                 avatars.save_name(c,uid,'name' if field=='nickname' else 'real_name',action['value'])

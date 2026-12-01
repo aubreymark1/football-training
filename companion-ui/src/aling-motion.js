@@ -85,7 +85,7 @@ function restingAling() {
   if(messages.querySelector('[data-remote-state="running"]')) return 'think';
   if(messages.querySelector('.site-practice:not([data-completed])')) return 'filing';
   if(messages.querySelector('.fields button[type="submit"]:enabled')) return 'think';
-  if(messages.lastElementChild?.dataset.pose==='focus') return 'focus';
+  if(lastRoomMessage()?.dataset.pose==='focus') return 'focus';
   return 'idle';
 }
 function alingDraft() {

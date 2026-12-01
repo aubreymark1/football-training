@@ -97,10 +97,14 @@ function bot(text, block = '', expression = 'reply', target = cardDetail || mess
   message.dataset.pose=expression;
   if(text) {
     const paragraph=document.createElement('p');
-    appendAssistantEmphasis(paragraph,text);message.append(paragraph);
+    appendAssistantEmphasis(paragraph,text);
+    if(shared) {
+      const bubble=document.createElement('div');bubble.className='room-bubble';
+      paragraph.className='chat-caption';bubble.append(paragraph);message.append(bubble);
+    } else message.append(paragraph);
   }
   if(block) message.insertAdjacentHTML('beforeend',block);
-  target.append(message);
+  (shared?roomSenderGroup(drawingTurn):target).append(message);
   const nextForm=message.querySelector('form');
   if(nextForm && !nextForm.matches('.site-practice')) {
     for(const form of messages.querySelectorAll('form[data-form="'+nextForm.dataset.form+'"]')) {
@@ -573,8 +577,13 @@ chat.addEventListener('compositionstart',()=>{composing=true;});
 chat.addEventListener('compositionend',()=>{composing=false;});
 chat.addEventListener('focus',syncViewport);
 chat.addEventListener('blur',()=>{composing=false;syncViewport();});
-sendButton.addEventListener('mousedown',event=>{
-  if(event.button===0&&document.activeElement===chat) event.preventDefault();
+assistantView.addEventListener('mousedown',event=>{
+  if(event.button!==0 || document.activeElement!==chat) return;
+  const control=event.target.closest('button,a,summary,.quotable');
+  // Blurring on a touch-generated mousedown can move the control before WebKit dispatches its click.
+  if(control && (control===sendButton || (touchInput.matches && (composer.contains(control) || messages.contains(control))))) {
+    event.preventDefault();
+  }
 });
 composer.addEventListener('click',event=>{
   if(event.target!==chat&&!event.target.closest('button,input')) chat.focus({preventScroll:true});

@@ -11,6 +11,11 @@ function diaryIntent(text){
 }
 function createGroupPreview() {
   const key='lingnan-team-preview-v1';
+  const portraits=__PREVIEW_AVATARS__;
+  function withPortrait(person) {
+    const index=parseInt(String(person.id).replaceAll('-','').slice(-8),16) || 0;
+    return {...person,avatar:portraits[index%portraits.length]};
+  }
   const me={id:crypto.randomUUID(),name:'本机队员'};
   try {
     const saved=JSON.parse(sessionStorage.getItem(key+'-member') || 'null');
@@ -89,10 +94,10 @@ function createGroupPreview() {
   }
   async function sessionInfo() {
     await ready;
-    if(!db) return {me,members:[me],scope:'单窗口预览'};
+    if(!db) return {me,members:[withPortrait(me)],scope:'单窗口预览'};
     const tx=db.transaction('members','readwrite'),store=tx.objectStore('members');
     store.put(me);
-    return {me,members:await read(store.getAll()),scope:'本机群聊预览'};
+    return {me,members:(await read(store.getAll())).map(withPortrait),scope:'本机群聊预览'};
   }
   async function rename(name) {
     me.name=name;
