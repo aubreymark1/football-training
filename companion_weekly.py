@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from companion_comments import AGENT
 
 TZ = ZoneInfo('Asia/Shanghai')
-RULES = json.loads(Path(__file__).with_name('companion_weekly_rules.json').read_text())
+RULES = json.loads(Path(__file__).with_name('companion_weekly_rules.json').read_text(encoding='utf-8'))
 WEEK = dt.timedelta(days=7)
 
 

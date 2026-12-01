@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 
-PACK = json.loads(Path(__file__).with_name('companion_stickers.json').read_text())
+PACK = json.loads(Path(__file__).with_name('companion_stickers.json').read_text(encoding='utf-8'))
 STICKERS = {row[0]: row for row in PACK['actor'] + PACK['terrace']}
 REACTIONS = STICKERS.keys() | PACK['emoji'].keys()
 MARK = re.compile(r'\[\[sticker:([^\]\n]*)\]\]', re.I)

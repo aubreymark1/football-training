@@ -17,7 +17,7 @@ from companion_stickers import REACTIONS, authored_reply, for_context, read_mode
 
 
 PATTERNS = {key: re.compile(value, re.I) for key, value in
-            json.loads(Path(__file__).with_name("companion_intents.json").read_text()).items()}
+            json.loads(Path(__file__).with_name("companion_intents.json").read_text(encoding="utf-8")).items()}
 AGENT = "禁区影帝"
 
 

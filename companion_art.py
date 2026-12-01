@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 
-PACK = json.loads(Path(__file__).with_name('companion_art.json').read_text())
+PACK = json.loads(Path(__file__).with_name('companion_art.json').read_text(encoding='utf-8'))
 ART = PACK['art']
 REQUEST = re.compile(PACK['request'], re.I)
 HOLD = re.compile(PACK['hold'], re.I)

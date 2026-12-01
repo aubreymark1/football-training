@@ -5,7 +5,7 @@ from companion_provider import provider_ready
 import re
 from pathlib import Path
 
-VOICE = json.loads(Path(__file__).with_name('companion_banter.json').read_text())
+VOICE = json.loads(Path(__file__).with_name('companion_banter.json').read_text(encoding='utf-8'))
 AGENT = '禁区影帝'
 VISIBLE = 'p.hidden=0 AND u.active=1 AND u.deleted=0'
 SYSTEM_PROMPT = (
