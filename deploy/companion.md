@@ -67,6 +67,27 @@
 4. 将 `deploy/nginx-example.conf` 的两个 `/football/club-agent` 匹配段合入现有站点。通过 `nginx -t` 后重载 Nginx。
 5. 用两个测试账号进入「岭足车友会」。分别核对本人计划、群中生成的课和正式手记。由教练修改一场近期队练的场地，在两端查看影帝通知与来源。针对群聊、正式训练场、主动通知和动态，可分别运行 `python -m unittest test_companion_queue`、`python -m unittest test_workouts`、`python -m unittest test_companion_weekly` 和 `python -m unittest test_moments`。测试使用临时数据库。
 
+### 首次填入或更换 DeepSeek Key
+
+官网和影帝群聊都由 systemd 从 `/etc/football-training.env` 读取配置。两个服务已安装后，维护同学登录服务器，运行下面这一行。编辑器保存退出后，两项服务会重新载入配置。
+
+```sh
+sudoedit /etc/football-training.env && sudo systemctl restart football-training.service football-companion.service
+```
+
+在编辑器里找到 `TEAM_AI_KEY=`，将球队的 Key 粘贴在等号后面。若这一行被注释，去掉行首的 `#`。没有这一行就新增。文件中的 `TEAM_SECRET` 是网站登录会话密钥，应保留原值。
+
+首次接入或从其他供应商切回来时，核对下面两项。已有配置就在原行修改。影帝在这两项留空时使用相同的默认值。之后轮换 DeepSeek Key 只需要换 `TEAM_AI_KEY`。
+
+```ini
+TEAM_AI_ENDPOINT=https://api.deepseek.com/chat/completions
+TEAM_AI_MODEL=deepseek-flash
+```
+
+配置所用的 Key 可以通过密码管理器生成限次、短时有效的分享链接，由维护同学在一对一聊天中接收。终端命令本身不含 Key，真实值只粘贴到服务器的配置文件里。[Bitwarden Send 操作说明](https://bitwarden.com/help/create-send/)
+
+保存后登录「岭足车友会」，发「@影帝 我这个账号能改比分吗？」。影帝应按当前登录账号的权限回答。这一步同时验证真实 Key、模型和官网工具调用。[DeepSeek 官方接入示例](https://api-docs.deepseek.com/zh-cn/)
+
 ## 本地验收记录
 
 用两个独立账号在 WebKit 桌面和手机视口验证了互发群消息、点名回复、战术板、本人确认打卡，以及两人在同一条训练动态下面看到和接续影帝短评。另验证点气泡引用、取消引用保留草稿、打开周报的七项来源、跨账号追问，以及深浅主题下的纯色背景。WebKit 的离线文件在两个标签页走过周一 09:00 的时间边界，验证了同一周只发一条、根据上周真实输入汇总和跳回来源。
