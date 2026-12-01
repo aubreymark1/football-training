@@ -1655,7 +1655,16 @@ function renderGroupTurn(item) {
   if(group.reactions.has(item.id)) paintMessageReactions(item.id);
   group.cursor=item.id;
 }
+function updateAccountInNav(name,avatar) {
+  for(const label of document.querySelectorAll('[data-account-name]')) label.textContent=name;
+  const picture=document.querySelector('[data-account-avatar]');
+  picture.hidden=!avatar;
+  if(!avatar) picture.removeAttribute('src');
+  else if(picture.getAttribute('src')!==avatar) picture.src=avatar;
+}
 function applyGroupIdentity(info) {
+  const logoutToken=document.querySelector('.logout-form input[name="csrf"]')?.value;
+  if(logoutToken && logoutToken!==info.csrf) location.reload();
   if(group.me && String(group.me.id)!==String(info.me.id)) {
     clearGroup();chat.value='';resetDraftPhoto();
   }
@@ -1674,9 +1683,7 @@ function applyGroupIdentity(info) {
     }
   }
   group.me=info.me;group.members=members;group.scope=info.scope || '球队成员可见';
-  document.getElementById('room-member-name').textContent=info.me.name;
-  document.querySelector('.rail-account .preview-avatar').textContent=Array.from(info.me.name)[0];
-  document.querySelector('.topaccount').textContent=info.me.name;
+  updateAccountInNav(info.me.name,members.get(String(info.me.id))?.avatar);
   if(changedSenders.size && companionPanel.open && companionPanel.dataset.mode==='profile' && !panelContent.querySelector('.preview-nick:focus-within')) {
     const expanded=panelContent.querySelector('.group-roster')?.open;renderProfile();
     if(expanded) panelContent.querySelector('.group-roster').open=true;
@@ -1686,9 +1693,7 @@ function clearGroup() {
   closeReactionPicker();readingPosition=null;group.reactionCursor=0;group.reactions.clear();
   visibleCards.disconnect();artifactQueue.clear();
   messages.replaceChildren();sentPhotos.clear();group.turns.clear();group.states.clear();group.members.clear();group.cursor=0;group.hydrated=false;
-  document.getElementById('room-member-name').textContent='队员';
-  document.querySelector('.rail-account .preview-avatar').textContent='队';
-  document.querySelector('.topaccount').textContent='队员';
+  updateAccountInNav('队员',null);
   pendingAgentNavigation.clear();workoutDestinations.clear();
   quoteMessage(null);
 }
@@ -2282,8 +2287,8 @@ function handle(text,photo=null) {
 const composer=document.getElementById('composer');
 const sendButton=composer.querySelector('.send-message');
 const agentNav=document.getElementById('agent-nav');
-const trainingNav=document.getElementById('training-nav');
-const momentsNav=document.getElementById('moments-nav');
+const trainingNav=document.getElementById('guide-nav-home');
+const momentsNav=document.getElementById('guide-nav-moments');
 const agentTitle=document.getElementById('agent-title');
 const touchInput=matchMedia('(pointer:coarse)');
 const mobileRoom=matchMedia('(max-width:959px)');

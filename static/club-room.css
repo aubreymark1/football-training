@@ -79,7 +79,6 @@ body.has-shell main#assistant-view{
 .lu-assistant .plan-table{width:100%;text-align:left;border-collapse:collapse;font-size:12px;margin-top:4px}
 .lu-assistant .plan-table th,.lu-assistant .plan-table td{padding:6px 1px;border-bottom:1px solid var(--line);font-weight:400}
 .lu-assistant .plan-table th{font-weight:550}
-.preview-avatar{display:grid;place-items:center;width:24px;height:24px;border:1px solid var(--line-strong);border-radius:50%;background:var(--bg-raised);font-size:11px;color:var(--text-2)}
 .aling-sprite{--sprite-size:46px;display:block;position:relative;flex:none;overflow:hidden;width:var(--sprite-size);aspect-ratio:1;contain:paint;pointer-events:none}
 .aling-sprite img{position:absolute;inset:0 auto auto 0;width:400%;height:100%;max-width:none;object-fit:fill;user-select:none;transform:translateX(calc(-25% * var(--sprite-col)))}
 .aling-avatar{--avatar-size:46px;position:relative;display:grid;place-items:center;width:var(--avatar-size);height:var(--avatar-size);padding:0;appearance:none;background:transparent;border:0;border-radius:0;box-shadow:none;cursor:pointer}

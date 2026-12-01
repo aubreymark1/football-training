@@ -6,7 +6,7 @@ import sqlite3
 import threading
 from uuid import UUID
 
-from flask import Blueprint, Response, abort, jsonify, request, send_from_directory, session, url_for
+from flask import Blueprint, Response, abort, jsonify, render_template, request, send_from_directory, session, url_for
 from PIL import Image, ImageOps, UnidentifiedImageError
 from werkzeug.exceptions import NotFound
 
@@ -81,7 +81,7 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
     provider = agent_provider or (completion if model is None and provider_ready() else None)
     queue = ChatQueue(club.DATA, RoomAgent(club,provider) if provider else None)
     ui = club.ROOT / "companion-ui"
-    api = Blueprint("club_companion", __name__, url_prefix="/club-agent")
+    api = Blueprint("club_companion", __name__, url_prefix="/club-agent", template_folder=str(ui))
 
     def member():
         user = club.current()
@@ -99,7 +99,7 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
     @api.get("/")
     @club.login_required
     def page():
-        return send_from_directory(ui, "agent.html")
+        return render_template("agent.html")
 
     @api.get("/pet-assets/<name>")
     def sprite(name):
