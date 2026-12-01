@@ -119,18 +119,7 @@ def compose(facts, chooser=None):
     lines = [facts[k]['text'] for k in headline]
     if connected and 'talk' in headline and 'plan' in headline:
         lines = ['上周群里聊的「'+topic+'」，这周真排进训练计划了。'] + [facts[k]['text'] for k in headline if k not in ('talk','plan')]
-        finish = '到时候谁来跑第一趟？我演被过的那个。'
-    elif 'activity' in headline and 'game' in headline:
-        finish = '谁想把上周练的那招带上场？先给我留个回放机位。'
-    elif 'talk' in headline and ('session' in headline or 'plan' in headline):
-        finish = '群里聊的那一招，队练时谁来示范？我演防守。'
-    elif 'session' in headline or 'plan' in headline:
-        finish = '这周想搭谁练？我先声明，标志桶不算队友。'
-    elif 'game' in headline or 'result' in headline:
-        finish = '这场最想试哪一招？我的滑跪已经热完身了。'
-    else:
-        finish = '这周还想加练什么？捡球的位置先别给我。'
-    return ''.join(lines)+'\n'+finish
+    return '\n'.join(lines)
 
 
 def weekly_answer(facts, question):
@@ -140,7 +129,7 @@ def weekly_answer(facts, question):
     if not keys and re.search('几点|什么时间|在哪里|在哪儿|在哪|哪天',question):
         keys = ['session','game']
     if not keys and re.search('哪些记录|看了什么|依据|来源',question):
-        return '我看的是'+ '、'.join(f['label'] for f in facts.values())+'，点「看球队记录」能回到原处。' if facts else '这条周报还没有可引用的球队记录。想先约什么项目？'
+        return '我看的是'+ '、'.join(f['label'] for f in facts.values())+'，点「看球队记录」能回到原处。' if facts else '这条周报还没有可引用的球队记录。'
     if keys:
         return '\n'.join(f['text'] for k,f in facts.items() if f.get('type',k) in keys) or '这条消息里没有这项球队记录。'
     return None

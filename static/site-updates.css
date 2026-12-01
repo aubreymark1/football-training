@@ -5,4 +5,7 @@
 .update-card h2{margin:0;font-size:24px}
 .update-card ul{margin:20px 0 24px;padding-left:20px}
 .update-card li{padding-left:3px;margin:10px 0;line-height:1.6}
+.update-download{margin:0 0 10px}
+.update-download a{color:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.update-credit{margin:0 0 18px;color:#47755c;font-size:13px}
 .update-card form button{width:100%;min-height:46px}

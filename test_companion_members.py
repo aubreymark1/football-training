@@ -81,6 +81,17 @@ class MemberActions(unittest.TestCase):
         return (client or self.me).post(f"/club-agent/group/messages/{reply['id']}/actions/{slot}",
                                        data={'csrf':'test',**fields})
 
+    def test_open_room_sends_the_same_member_scoped_first_page(self):
+        reply=self.propose('@影帝 我有啥权限？',call('my_data',section='permissions'),text='本人的权限说明')
+        for client in (self.me,self.other):
+            opening=client.get('/club-agent/session?include=messages')
+            self.assertIn('no-store',opening.headers['Cache-Control'])
+            self.assertEqual(opening.json['session'],client.get('/club-agent/session').json)
+            self.assertEqual(opening.json['feed'],client.get('/club-agent/group/messages').json)
+            message=next(item for item in opening.json['feed']['messages'] if item['id']==reply['id'])
+            self.assertEqual('本人的权限说明' in message['body'],client is self.me)
+        self.assertEqual(club.app.test_client().get('/club-agent/session?include=messages').status_code,401)
+
     def test_prepare_open_and_retry_workout_without_replaying_session(self):
         rows=[dict(id='squat',sets=3,rest=60,target=8,kg=25,per_set={'3':{'kg':30}})]
         plan=self.propose('@影帝 帮我定今天的训练，带我去训练场开练',

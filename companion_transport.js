@@ -11,6 +11,11 @@
     return data;
   }
   let credentials=null;
+  async function openRoom() {
+    const opening=await api('session?include=messages');
+    credentials=opening.session;
+    return opening;
+  }
   async function sessionInfo(refresh=false) {
     if(refresh || !credentials) credentials=await api('session');
     return credentials;
@@ -91,6 +96,6 @@
     const [plan,moves]=await Promise.all([api('../workouts/plan'),catalog]);
     return {plan,moves};
   }
-  window.clubChat={sessionInfo,post,react,receipts:id=>api(actionPath(id)),applyAction,feed:(after,changes)=>api('group/messages?after='+after+'&reactions_after='+changes),imageUrl,evidence,prepareTraining,submitTraining,
+  window.clubChat={openRoom,sessionInfo,post,react,receipts:id=>api(actionPath(id)),applyAction,feed:(after,changes)=>api('group/messages?after='+after+'&reactions_after='+changes),imageUrl,evidence,prepareTraining,submitTraining,
     workoutPlan,workoutLogs:(thisWeek=false)=>api('../workouts/logs'+(thisWeek?'?period=this-week':''))};
 })();

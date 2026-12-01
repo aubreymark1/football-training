@@ -16,12 +16,12 @@ function stickerArt(key) {
   } else {art.className='sticker-art art-emoji';art.textContent=key;}
   return art;
 }
-function makePostedSticker(key,caption) {
+function makePostedSticker(key,caption,standalone) {
   const sticker=document.createElement('div');
   sticker.className='posted-sticker';sticker.dataset.sticker=key;
   sticker.setAttribute('aria-label','表情包「'+stickerName(key)+'」');sticker.setAttribute('role','img');
   if(stickerIndex.get(key).section==='actor') {
-    sticker.innerHTML=alingSprite(key);
+    sticker.innerHTML=alingSprite(key,standalone);
     sticker.onpointerenter=()=>playAling(sticker.firstElementChild);
   } else sticker.append(stickerArt(key));
   if(caption) {
@@ -187,6 +187,7 @@ picker.addEventListener('keydown',e=>{
   if(delta){e.preventDefault();buttons[(i+delta+buttons.length)%buttons.length].focus();}
 });
 document.getElementById('assistant-scroll').addEventListener('scroll',()=>closeReactionPicker(),{passive:true});
+window.addEventListener('scroll',()=>closeReactionPicker(),{passive:true});
 window.addEventListener('hashchange',()=>closeReactionPicker());
 window.addEventListener('resize',placeReactionPicker);
 window.visualViewport?.addEventListener('resize',placeReactionPicker);

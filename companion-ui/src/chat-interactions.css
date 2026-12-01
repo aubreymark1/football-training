@@ -29,6 +29,8 @@
 .panel-content{overflow:auto;overscroll-behavior:contain;padding:4px 16px 15px;min-height:0}
 .panel-content h3{margin:15px 6px 4px;font-size:12px;font-weight:500;color:var(--text-2)}
 .panel-grip{display:none}
+.panel-theme{display:none}
+@media (max-width:959px){.panel-theme{display:block;background:none;border:0;font:inherit;color:var(--text-2);padding:10px 6px;min-height:44px;cursor:pointer}}
 .profile-line{display:flex;align-items:center;gap:13px;padding:0 4px 5px}
 .profile-pet{display:grid;place-items:center;flex:none;padding:0;min-width:86px;min-height:86px;border:0;border-radius:0;background:none}
 .profile-pet .aling-sprite{--sprite-size:86px}
@@ -63,7 +65,7 @@
   .companion-panel:not([data-mode="image"]) .panel-head{min-height:63px;padding-top:21px;touch-action:none;user-select:none}
   .companion-panel:not([data-mode="image"]) .panel-grip{display:block;position:absolute;top:8px;left:calc(50% - 16px);width:32px;height:4px;border-radius:4px;background:var(--line-strong)}
   .panel-close{width:40px;height:40px}
-  .identity-button{gap:1px}
+  .identity-button{gap:6px}
 }
 @media (prefers-reduced-motion:no-preference){
   .companion-panel[open]{animation:panel-in .17s ease-out}

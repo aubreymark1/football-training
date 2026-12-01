@@ -4,13 +4,34 @@ const group={transport:null,me:null,members:[],scope:'球队成员可见',cursor
   working:false,sending:false,syncing:null,refreshAgain:false,timer:null,retry:null,quote:null,started:false,hydrated:false};
 let drawingTurn=null;
 let cardDetail=null;
+let readingPosition=null;
+
+// Remember only an anchor in this tab. Fetch the transcript with the current account on each visit.
+function readingKey(){return 'club-room-reading/'+location.pathname+'/'+group.me.id;}
+window.addEventListener('pagehide',()=>{
+  if(!window.clubChat || !group.me || !group.hydrated || assistantView.hidden)return;
+  try{
+    const key=readingKey();
+    if(atEndOfChat()){sessionStorage.removeItem(key);return;}
+    const notes=messages.children,top=chatReadingTop();
+    let start=0,end=notes.length;
+    while(start<end){
+      const index=Math.floor((start+end)/2);
+      if(notes[index].getBoundingClientRect().bottom<=top)start=index+1;
+      else end=index;
+    }
+    const note=notes[start];
+    if(note)sessionStorage.setItem(key,JSON.stringify({id:Number(note.dataset.groupId),offset:note.getBoundingClientRect().top-top}));
+  }catch{}
+});
 function groupQuestion(text) {
   if(!groupPatterns.mention.test(text)) return null;
   return text.replace(groupPatterns.mention,'').replace(/^[\s，,、]+|[\s，,、]+$/g,'') || '在吗？';
 }
 function quoteText(item) {
-  const card=group.turns.get(item.id)?.node.querySelector('.card h2');
-  return card?.textContent || item.body || (item.sticker?'[表情] '+(item.stickerCaption || stickerName(item.sticker)):'图片');
+  const node=group.turns.get(item.id)?.node;
+  const text=item.member===null && (node?.querySelector('.card h2') || node?.querySelector(':scope > p'));
+  return text?.textContent || item.body || (item.sticker?'[表情] '+(item.stickerCaption || stickerName(item.sticker)):'图片');
 }
 function quoteMessage(item) {
   group.quote=item?.id ?? null;
@@ -125,7 +146,7 @@ function actorPost(item) {
       node.append(link);
     }
     if(item.sticker && stickerIndex.has(item.sticker)) {
-      const sticker=makePostedSticker(item.sticker,item.stickerCaption);
+      const sticker=makePostedSticker(item.sticker,item.stickerCaption,!item.body);
       node.append(sticker);node.classList.add('has-sticker');
       if(group.hydrated && sticker.firstElementChild?.matches('.aling-sprite')) playAling(sticker.firstElementChild);
     }
@@ -224,7 +245,8 @@ function applyGroupIdentity(info) {
   }
 }
 function clearGroup() {
-  closeReactionPicker();group.reactionCursor=0;group.reactions.clear();
+  closeReactionPicker();readingPosition=null;group.reactionCursor=0;group.reactions.clear();
+  visibleCards.disconnect();artifactQueue.clear();
   messages.replaceChildren();sentPhotos.clear();group.turns.clear();group.states.clear();group.members=[];group.cursor=0;group.hydrated=false;
   document.getElementById('room-member-name').textContent='队员';
   document.querySelector('.rail-account .preview-avatar').textContent='队';
@@ -240,20 +262,38 @@ async function syncGroup(refreshIdentity=false) {
   clearTimeout(group.timer);
   group.syncing=(async()=>{
     try {
-      if(!group.me || refreshIdentity) applyGroupIdentity(await group.transport.sessionInfo(refreshIdentity));
-      let newReply=false,chunk;
+      let chunk;
+      if(!group.me && group.transport.openRoom){
+        const opening=await group.transport.openRoom();
+        applyGroupIdentity(opening.session);
+        try{readingPosition=JSON.parse(sessionStorage.getItem(readingKey()));}catch{}
+        chunk=opening.feed;
+      }else if(!group.me || refreshIdentity){
+        applyGroupIdentity(await group.transport.sessionInfo(refreshIdentity));
+      }
+      let newReply=false;
       do {
-        chunk=await group.transport.feed(group.cursor,group.reactionCursor);
-        const follow=atEndOfChat() || !group.hydrated, old=assistantScroll.scrollTop;
+        chunk??=await group.transport.feed(group.cursor,group.reactionCursor);
+        const follow=atEndOfChat() || !group.cursor;
         for(const item of chunk.messages) {
           renderGroupTurn(item);
           if(item.member===null) newReply=true;
         }
         for(const change of chunk.reactions) acceptMessageReactions(change);
         group.reactionCursor=chunk.reactionCursor;
-        if(follow) assistantScroll.scrollTop=assistantScroll.scrollHeight;
-        else assistantScroll.scrollTop=old;
-      } while(chunk.more);
+        const anchor=group.turns.get(readingPosition?.id)?.node;
+        if(anchor){
+          chatScroller().scrollTop+=anchor.getBoundingClientRect().top-chatReadingTop()-readingPosition.offset;
+          readingPosition=null;
+        }else if(follow && chunk.messages.length) {
+          const first=group.turns.get(chunk.messages[0].id).node;
+          if(!group.hydrated && chunk.more)chatScroller().scrollTop=chatScroller().scrollHeight;
+          else readFromMessage(group.hydrated ? first : messages.lastElementChild);
+        }
+        if(!chunk.more)break;
+        chunk=null;
+      } while(true);
+      readingPosition=null;
       const wasWorking=group.working;group.working=chunk.working;
       if(group.working && !wasWorking) headerAling('think',{play:true});
       else if(newReply && group.hydrated) headerAling(messages.lastElementChild?.dataset.pose || 'reply',{play:true,settle:true});
@@ -269,7 +309,7 @@ async function syncGroup(refreshIdentity=false) {
       }
       composerNotice(error.message || '群消息暂时无法同步。');
     } finally {
-      syncComposer();group.syncing=null;
+      syncInputTools();group.syncing=null;
     }
   })();
   await group.syncing;
@@ -308,7 +348,8 @@ async function sendToGroup(text,photo,fromCard=false) {
     }
     updateMention();
     await syncGroup();
-    assistantScroll.scrollTop=assistantScroll.scrollHeight;
+    const own=group.turns.get(sent?.id);
+    if(own)readFromMessage(own.node);
     return true;
   } catch(error) {
     composerNotice(error.message || '群消息未确认送达，可以再次发送。');

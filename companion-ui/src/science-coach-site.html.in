@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#141415" id="meta-theme-color">
 <title>__PAGE_TITLE__ · LINGNAN UNITED</title>
 <script>
@@ -14,33 +14,27 @@ try {
 } catch {}
 </script>
 <style>
-__SITE_STYLES__
-__HOME_STYLES__
-__MOMENTS_STYLES__
+__BASE_STYLES__
 
 /* The room composer must receive the first tap as soon as the page appears. */
 @view-transition{navigation:none}
 [hidden]{display:none!important}
-body.agent-active{overflow:hidden}
+html:has(body.agent-active){overscroll-behavior-y:none}
+body.agent-active{overflow:hidden;overscroll-behavior-y:none}
 body.has-shell main#assistant-view{
   --chat-gutter:clamp(16px,3.6vw,40px);
   --chat-width:min(720px,calc(100% - 2 * var(--chat-gutter)));
-  position:relative;isolation:isolate;display:grid;grid-template-rows:auto minmax(0,1fr);background:var(--bg-page);min-width:0;max-width:none;height:var(--agent-viewport,100dvh);margin:0;padding:0
+  position:relative;isolation:isolate;display:grid;grid-template-rows:minmax(0,1fr) auto;background:var(--bg-page);min-width:0;max-width:none;height:var(--agent-viewport,100dvh);margin:0;padding:0
 }
-.agent-workspace{--chat-edge:16px;position:relative;min-height:0;display:flex;flex-direction:column;align-items:center;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scroll-padding-block:var(--chat-edge) var(--chat-bottom-inset,80px)}
-.agent-workspace[data-scrolled]{-webkit-mask-image:linear-gradient(transparent,#000 var(--chat-edge));mask-image:linear-gradient(transparent,#000 var(--chat-edge))}
-@media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
-  .agent-workspace[data-scrolled]{-webkit-mask-image:none;mask-image:none}
-}
-.agent-workspace::after{content:"";flex:none;width:1px;height:var(--chat-bottom-inset,80px);pointer-events:none}
-.agent-heading{display:grid;justify-items:center;align-content:start;width:100%;padding:calc(12px + env(safe-area-inset-top)) 0 8px}
+.agent-workspace{min-height:0;display:flex;flex-direction:column;align-items:center;overflow-y:auto;overscroll-behavior-y:contain;scrollbar-width:thin}
+.agent-heading{position:absolute;z-index:3;top:calc(6px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);padding:0;pointer-events:none}
 .agent-heading h1{margin:0;line-height:1;letter-spacing:0}
-.identity-button{position:relative;display:grid;justify-items:center;gap:2px;padding:0;border:0;background:none;color:inherit;font:inherit}
-.identity-name{position:relative;padding:3px 11px 4px;border-radius:999px;background:var(--identity-chip);box-shadow:var(--identity-shadow);font-size:14px;line-height:20px;font-weight:500;letter-spacing:0}
+.identity-button{position:relative;display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:3px 13px 3px 5px;border:0;border-radius:24px;background:var(--identity-chip);box-shadow:var(--identity-shadow);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);color:inherit;font:inherit;pointer-events:auto}
+.identity-name{font-size:15px;line-height:20px;font-weight:550;letter-spacing:0}
 .identity-button:focus-visible{outline:none}
 .identity-button:focus-visible .identity-name{outline:2px solid var(--accent);outline-offset:2px}
 .identity-button:active .identity-name{filter:brightness(.9)}
-.composer-zone{position:absolute;inset:auto 0 0;z-index:2;width:var(--chat-width);margin-inline:auto;padding:10px 0 max(20px,env(safe-area-inset-bottom));pointer-events:none}
+.composer-zone{position:relative;z-index:2;width:var(--chat-width);margin-inline:auto;padding:6px 0 max(12px,env(safe-area-inset-bottom));background:var(--bg-page)}
 .composer{display:flex;flex-wrap:wrap;align-items:flex-end;gap:0 4px;min-height:50px;padding:6px 7px;border:0;border-radius:25px;cursor:text;pointer-events:auto}
 .composer textarea{flex:1;min-width:0;min-height:38px;max-height:min(9em,30dvh);padding:8px 0;border:0;border-radius:0;background:none;resize:none;overflow-y:auto;font-size:16px;line-height:22px}
 .composer textarea:focus-visible{outline:none}
@@ -49,7 +43,7 @@ body.has-shell main#assistant-view{
 .composer .send-message::after{content:"";position:absolute;inset:-3px;border-radius:50%}
 .composer .send-message svg{width:19px;height:19px;stroke-width:2}
 .composer .send-message:disabled{background:var(--bg-raised);color:var(--text-3);cursor:default}
-.messages{flex:none;display:flex;flex-direction:column;gap:8px;width:var(--chat-width);margin-block:auto 0;padding:10px 0 2px}
+.messages{flex:none;display:flex;flex-direction:column;gap:8px;width:var(--chat-width);margin-block:auto 0;padding:calc(58px + env(safe-area-inset-top)) 0 2px}
 .messages:empty{padding:0}
 .message{min-width:0;overflow-wrap:anywhere}
 .message.user,.bot>p{width:fit-content;margin:0;padding:9px 14px;border-radius:18px;color:var(--text-1);font-size:15px;line-height:1.55;white-space:pre-wrap}
@@ -107,7 +101,7 @@ body.has-shell main#assistant-view{
 .preview-avatar{display:grid;place-items:center;width:24px;height:24px;border:1px solid var(--line-strong);border-radius:50%;background:var(--bg-raised);font-size:11px;color:var(--text-2)}
 .aling-sprite{--sprite-size:46px;display:block;position:relative;flex:none;overflow:hidden;width:var(--sprite-size);aspect-ratio:1;contain:paint;pointer-events:none}
 .aling-sprite img{position:absolute;inset:0 auto auto 0;width:400%;height:100%;max-width:none;object-fit:fill;user-select:none;transform:translateX(calc(-25% * var(--sprite-col)))}
-.aling-avatar{--avatar-size:68px;position:relative;display:grid;place-items:center;width:var(--avatar-size);height:var(--avatar-size);padding:0;appearance:none;background:transparent;border:0;border-radius:0;box-shadow:none;cursor:pointer}
+.aling-avatar{--avatar-size:38px;position:relative;display:grid;place-items:center;width:var(--avatar-size);height:var(--avatar-size);padding:0;appearance:none;background:transparent;border:0;border-radius:0;box-shadow:none;cursor:pointer}
 .aling-avatar .aling-sprite{--sprite-size:var(--avatar-size)}
 .club-genui{margin:12px 0 8px;color:var(--text-1);color-scheme:inherit;
   --dsh-genui-surface:var(--bg-card);--dsh-genui-surface-flat:var(--bg-raised);--dsh-genui-surface-table:var(--bg-raised);
@@ -122,17 +116,25 @@ body.has-shell main#assistant-view{
 .practice-receipt{margin:7px 0;font-size:14px}
 .practice-receipt p{margin:0 0 4px}
 @media (max-width:959px){
-  body.agent-active{display:grid;grid-template-rows:minmax(0,1fr) auto;height:var(--agent-viewport,100dvh);min-height:0}
-  body.agent-active .top{grid-area:1/1;align-self:start;height:calc(58px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 12px 0;pointer-events:none;background:none;border:0}
-  body.agent-active .app-rail :is(.brand,.topaccount){display:none}
-  body.agent-active .topright{pointer-events:auto;margin-left:auto}
-  body.agent-active .theme-toggle{width:44px;height:44px;border:0;border-radius:50%;background:var(--identity-chip);box-shadow:var(--identity-shadow);color:var(--text-1)}
-  body.agent-active .app-rail .bottom{grid-area:2/1;position:static}
-  body.has-shell main#assistant-view{grid-area:1/1;min-height:0;height:100%}
-  .agent-heading{padding:calc(9px + env(safe-area-inset-top)) 0 8px}
-  .aling-avatar{--avatar-size:64px}
-  .composer-zone{padding:8px 0 10px}
+  body.agent-active{--room-avatar:clamp(46px,6.8dvh,58px);--room-heading-top:calc(env(safe-area-inset-top) + 8px);--room-heading:calc(var(--room-heading-top) + var(--room-avatar) + 31px);--room-nav:calc(var(--nav-h) + 1px + env(safe-area-inset-bottom));overflow:visible;min-height:var(--agent-viewport,100dvh)}
+  body.agent-active .app-rail .top{display:none}
+  body.has-shell main#assistant-view{--chat-gutter:max(12px,env(safe-area-inset-left),env(safe-area-inset-right));display:flex;flex-direction:column;height:auto;min-height:var(--agent-viewport,100dvh);padding-bottom:calc(var(--room-nav) + var(--chat-bottom-inset,56px) + var(--keyboard-inset,0px))}
+  body.agent-active #assistant-view::before{content:"";position:fixed;inset:0 0 auto;z-index:2;height:calc(var(--room-heading) + 24px);pointer-events:none;background:linear-gradient(to bottom,color-mix(in srgb,var(--bg-page) 75%,transparent),color-mix(in srgb,var(--bg-page) 48%,transparent) 44%,transparent)}
+  .agent-heading{position:fixed;top:var(--room-heading-top)}
+  .agent-heading .identity-button{display:flex;flex-direction:column;gap:1px;padding:0;border-radius:0;background:transparent;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
+  .agent-heading .aling-avatar{--avatar-size:var(--room-avatar)}
+  .agent-heading .identity-name{padding:4px 12px;border-radius:18px;background:var(--identity-chip);box-shadow:var(--identity-shadow);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);font-size:15px;font-weight:500;line-height:21px}
+  .messages{padding-top:calc(var(--room-heading) + 3px)}
+  .agent-workspace{flex:1 0 auto;overflow:visible}
+  .messages .message.bot,.messages .group-human{max-width:min(92%,36rem)}
+  .messages .message.bot:has(>.card){max-width:100%}
+  .composer-zone{position:fixed;inset:auto 0 calc(var(--room-nav) + var(--keyboard-inset,0px));width:100%;padding:4px var(--chat-gutter) 6px;background:transparent;pointer-events:none}
+  .composer-zone .composer{max-width:720px;min-height:44px;margin:auto;padding-block:3px}
+  body.agent-active.chat-keyboard{--room-nav:0px;--room-avatar:36px}
   body.agent-active.chat-keyboard .app-rail .bottom{display:none}
+}
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+  body.agent-active #assistant-view::before{display:none}
 }
 @media (max-width:599px){
   .lu-assistant .card{padding:13px 14px}
@@ -150,7 +152,7 @@ __INTERACTION_STYLES__
   <div class="app-rail">
     <header class="top">
       <a class="brand" href="https://lingnanunited.site/football/" target="_blank" rel="noopener">
-        <span class="brandmark" aria-hidden="true"><img class="brandlogo" src="data:image/png;base64,__CREST__" alt="" width="28" height="28"></span>
+        <span class="brandmark" aria-hidden="true"><img class="brandlogo" src="__CREST__" alt="" width="28" height="28"></span>
         <span class="brand-name">LINGNAN UNITED</span>
       </a>
       <div class="topright">
@@ -261,7 +263,6 @@ __INTERACTION_STYLES__
     <div class="composer-zone">
         <button type="button" id="mention-pick" class="mention-pick" hidden>@__MASCOT_NAME__</button>
         <form class="composer liquid-glass" id="composer">
-          <canvas class="glass-optics" aria-hidden="true"></canvas>
           <div class="reply-draft" id="reply-draft" hidden>
             <div><strong id="quote-author"></strong><span id="quote-excerpt"></span></div>
             <button type="button" class="bare-icon" id="cancel-quote" aria-label="取消引用">×</button>
@@ -285,22 +286,6 @@ __INTERACTION_STYLES__
     </div>
     <div class="panel-content" id="panel-content"></div>
   </dialog>
-<script>
-__GENUI_RUNTIME__
-</script>
-<script>
-__ROOM_TRANSPORT__
-</script>
-<script>
-__ALING_SCRIPT__
-__CLUB_SCRIPT__
-__WORKOUT_SCRIPT__
-__INTERACTION_SCRIPT__
-__STICKER_SCRIPT__
-__MEMBER_SCRIPT__
-__ROOM_SCRIPT__
-__SCRIPT__
-__GLASS_SCRIPT__
-</script>
+__ROOM_SCRIPTS__
 </body>
 </html>

@@ -105,7 +105,7 @@ function createGroupPreview() {
     let keys=Object.keys(weekly.lookup).filter(k=>new RegExp(weekly.lookup[k]).test(question));
     if(!keys.length && /几点|什么时间|在哪里|在哪儿|在哪|哪天/.test(question)) keys=['session','game'];
     if(keys.length) return keys.filter(k=>facts[k]).map(k=>facts[k].text).join('\n') || '发这条周报时，球队还没发布这项记录。';
-    if(/哪些记录|看了什么|依据|来源/.test(question))return Object.keys(facts).length?'我看的是'+Object.values(facts).map(f=>f.label).join('、')+'，点「看球队记录」能回到原处。':'这条周报还没有可引用的球队记录。想先约什么项目？';
+    if(/哪些记录|看了什么|依据|来源/.test(question))return Object.keys(facts).length?'我看的是'+Object.values(facts).map(f=>f.label).join('、')+'，点「看球队记录」能回到原处。':'这条周报还没有可引用的球队记录。';
     return null;
   }
   function addReply(question,member,source,add,target,turns,posts) {
@@ -254,7 +254,7 @@ function createGroupPreview() {
       const lines=Object.values(facts).map(f=>f.text);
       if(!lines.length){nextWeekCheck=due+7*day;return;}
       const row={member:null,name:mascotName,kind:'weekly',week,facts,request,sentAt:now,hasPhoto:false,
-        body:lines.join('')+'\n这周还想加练什么？捡球的位置先别给我。'};
+        body:lines.join('\n')};
       if(db){
         await new Promise((resolve,reject)=>{
           const tx=db.transaction('messages','readwrite'),store=tx.objectStore('messages'),lookup=store.index('request').getKey(request);

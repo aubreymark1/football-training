@@ -49,7 +49,7 @@ function showPersonalWorkout(text){
     const pinned=()=>node===messages.lastElementChild && atEndOfChat();
     const followLoading=pinned();
     content.textContent='读取中…';
-    if(followLoading)assistantScroll.scrollTop=assistantScroll.scrollHeight;
+    if(followLoading)chatScroller().scrollTop=chatScroller().scrollHeight;
     let follow;
     try{
       const result=logs?await window.clubChat.workoutLogs(thisWeek):await window.clubChat.workoutPlan();
@@ -97,7 +97,7 @@ function showPersonalWorkout(text){
       if(current!==version)return;
       follow=pinned();content.textContent=error.message;
     }
-    if(follow)assistantScroll.scrollTop=assistantScroll.scrollHeight;
+    if(follow)chatScroller().scrollTop=chatScroller().scrollHeight;
   }
   details.addEventListener('toggle',readMine);
   if(group.hydrated)details.open=true;

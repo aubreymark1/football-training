@@ -109,6 +109,10 @@
               <li>{{ item }}</li>
             {% endfor %}
           </ul>
+          {% if update_notice.apk and not is_android_app() %}
+            <p class="update-download"><a href="{{ url_for('static', filename=update_notice.apk) }}" download="lingzu.apk">下载「岭足」安卓版 APK</a></p>
+          {% endif %}
+          {% if update_notice.credit %}<p class="update-credit">{{ update_notice.credit }}</p>{% endif %}
           <form method="post" action="{{ url_for('acknowledge_update') }}">
             {{ csrf_field() }}<input type="hidden" name="version" value="{{ update_notice.version }}"><button type="submit" class="primary">知道了</button>
           </form>

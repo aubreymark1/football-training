@@ -11,12 +11,43 @@ function genuiSlot(items) {
   });
   return `<div class="club-genui" id="${id}" data-genui></div>`;
 }
-function mountClubContent(message) {
-  for (const slot of message.querySelectorAll('[data-genui]')) {
-    const artifact = artifactQueue.get(slot.id);
+let cardRuntime;
+function loadCardRuntime(){
+  if(!cardRuntime){
+    cardRuntime=new Promise((resolve,reject)=>{
+      const script=document.createElement('script');
+      script.src=document.body.dataset.cardRuntime;
+      script.onload=()=>window.__GenuiStandalone__ ? resolve(window.__GenuiStandalone__) : reject();
+      script.onerror=reject;
+      document.head.append(script);
+    }).catch(error=>{cardRuntime=null;throw error;});
+  }
+  return cardRuntime;
+}
+const visibleCards=new IntersectionObserver(entries=>{
+  for(const entry of entries){
+    if(!entry.isIntersecting)continue;
+    visibleCards.unobserve(entry.target);
+    mountCard(entry.target);
+  }
+},{rootMargin:'160px'});
+async function mountCard(slot){
+  const artifact=artifactQueue.get(slot.id);
+  try{
+    const runtime=window.__GenuiStandalone__ || await loadCardRuntime();
+    if(slot.isConnected)runtime.mount(slot,artifact);
     artifactQueue.delete(slot.id);
-    const handle = window.__GenuiStandalone__?.mount(slot,artifact);
-    if (!handle) slot.textContent='这个组件没有加载成功。';
+  }catch{
+    const retry=document.createElement('button');
+    retry.type='button';retry.textContent='重新加载卡片';
+    retry.onclick=()=>{slot.replaceChildren();mountCard(slot);};
+    slot.replaceChildren(retry);
+  }
+}
+function mountClubContent(message) {
+  for(const slot of message.querySelectorAll('[data-genui]')){
+    if(window.__GenuiStandalone__)mountCard(slot);
+    else visibleCards.observe(slot);
   }
   for (const pitch of message.querySelectorAll('[data-pitch]')) drawClubPitch(pitch);
 }

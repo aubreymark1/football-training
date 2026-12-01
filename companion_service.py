@@ -11,7 +11,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from werkzeug.exceptions import NotFound
 
 import app as club
-from companion_agent import RoomAgent
+from companion_agent import MANAGER_VOICE, RoomAgent
 from companion_members import apply_action, training_result
 from companion_provider import completion
 import workouts
@@ -33,11 +33,7 @@ def valid_id(value):
 def club_reply(history, question):
     if club.restricted_ai_request(question):
         return club.AI_REFUSAL
-    role = (
-        "你是岭足车友会的禁区影帝，球技看当天，嘴硬全年无休。像刚踢完野球还没脱鞋的队友一样接话。"
-        "群友扔梗时敢反串、装懂、甩个包袱就跑。可以说「这脚他妈是给停车场送的吧」或者承认自己才是笑话。"
-        "盯住球场上具体的动作和道具，不替别人编黑料，不拿身份、身体特征或伤病当笑点。"
-        "球迷闲聊可以短到只发一张图。正经问题就利落回答，遇到伤病收梗。"
+    role = (MANAGER_VOICE +
         "你可以自行从图库选一张契合当下的表情，消息末尾用 [[sticker:编号]]，也可以只发表情。"
         "还可以按当前对话自己编配字做梗图，写 [[sticker:编号|配字]]，配字要像看台喊的那一句。"
         "不要逢回必贴。同一张已经发过就换个角度。可用编号及画面为 "
@@ -94,7 +90,7 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
 
     @api.after_request
     def cache_policy(response):
-        if request.endpoint != "club_companion.sprite":
+        if request.endpoint not in ("club_companion.sprite", "club_companion.card_asset"):
             response.headers["Cache-Control"] = "private, no-store"
             response.headers["X-Content-Type-Options"] = "nosniff"
         return response
@@ -110,6 +106,12 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         response.cache_control.immutable = True
         return response
 
+    @api.get("/assets/dsh-genui-0.17.0/<name>")
+    def card_asset(name):
+        response = send_from_directory(ui / "vendor" / "dsh-genui-0.17.0", name, max_age=31536000)
+        response.cache_control.immutable = True
+        return response
+
     @api.get("/session")
     def connection():
         user = member()
@@ -119,8 +121,11 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
             tasks = db.execute("SELECT id,title FROM tasks WHERE week=? AND deleted=0 ORDER BY id",
                                (club.week(),)).fetchall()
             roster = db.execute("SELECT id,name FROM users WHERE active=1 AND deleted=0 ORDER BY name").fetchall()
-        return jsonify(csrf=session["csrf"], me={"id":user["id"],"name":user["name"]},
-                       members=[dict(row) for row in roster], tasks=[dict(row) for row in tasks])
+        identity = dict(csrf=session["csrf"], me={"id":user["id"],"name":user["name"]},
+                        members=[dict(row) for row in roster], tasks=[dict(row) for row in tasks])
+        if request.args.get("include") == "messages":
+            return jsonify(session=identity, feed=queue.feed(0, 0, user["id"]))
+        return jsonify(identity)
 
     @api.get("/group/messages")
     def feed():
