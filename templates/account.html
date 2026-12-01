@@ -32,6 +32,13 @@
     </div>
   </div>
   <script src="{{ url_for('static',filename='avatar-upload.js') }}" defer></script>
+  <div class="section-head"><h2>昵称</h2></div>
+  <form method="post" action="{{ url_for('account_nickname') }}" class="card stack">
+    {{ csrf_field() }}
+    <label>球队昵称<input name="name" value="{{ me.name }}" maxlength="40" required></label>
+    <p class="hint">用昵称登录时，请使用修改后的名字。</p>
+    <button class="outline">保存昵称</button>
+  </form>
   <div class="section-head">
     <h2>真实姓名</h2>
   </div>

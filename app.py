@@ -1,3 +1,4 @@
+from itsdangerous import URLSafeSerializer, BadSignature
 import os, sqlite3, secrets, json, base64, urllib.request, urllib.parse, datetime, functools, re, unicodedata, math, io
 import knowledge
 import search_policy
@@ -57,6 +58,10 @@ def init():
     CREATE TABLE IF NOT EXISTS reminder_sends(week TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), sent_at TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY(week,user_id));
     CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, title TEXT NOT NULL, detail TEXT NOT NULL, week TEXT NOT NULL, kind TEXT NOT NULL, points INTEGER NOT NULL DEFAULT 0, cap INTEGER NOT NULL DEFAULT 2);
     CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id), task_id INTEGER REFERENCES tasks(id), sport TEXT NOT NULL, minutes INTEGER NOT NULL, effort INTEGER NOT NULL, note TEXT NOT NULL, image TEXT NOT NULL, created TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', level INTEGER, ai_text TEXT, review_note TEXT, reviewer INTEGER REFERENCES users(id));
+    CREATE TABLE IF NOT EXISTS companion_member_receipts(
+        user_id INTEGER NOT NULL REFERENCES users(id), source TEXT NOT NULL, slot INTEGER NOT NULL,
+        result TEXT NOT NULL, PRIMARY KEY(user_id,source,slot));
+    CREATE TABLE IF NOT EXISTS group_training_receipts(user_id INTEGER NOT NULL REFERENCES users(id), source TEXT NOT NULL, record_id INTEGER NOT NULL REFERENCES records(id) ON DELETE CASCADE, PRIMARY KEY(user_id,source));
     CREATE TABLE IF NOT EXISTS level_changes(id INTEGER PRIMARY KEY, record_id INTEGER REFERENCES records(id), admin_id INTEGER REFERENCES users(id), old_level INTEGER, new_level INTEGER, reason TEXT, created TEXT);
     CREATE TABLE IF NOT EXISTS rewards(id INTEGER PRIMARY KEY, name TEXT NOT NULL, cost INTEGER NOT NULL, stock INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS redemptions(id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id), reward_id INTEGER REFERENCES rewards(id), cost INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created TEXT NOT NULL);
@@ -452,15 +457,34 @@ def home():
     exempt_all=bool(required) and all(t['exempt'] for t in required)
     update_notice = site_updates.CURRENT if u['update_seen'] < site_updates.CURRENT['version'] else None
     return render_template('home.html',tasks=tasks,required=required,modules=modules,has_bonus=any(items for _,_,items in modules),records=records,report=report,standing=mine,strip=strip,required_done=sum(1 for t in required if t['done'] or t['exempt']),exempt_all=exempt_all,fixtures=fixtures,update_notice=update_notice)
+@app.get('/matches/video-review')
+@login_required
+def matches_video_review():
+    return render_template('matches_video_review.html')
+
+
+def group_training_signer():
+    return URLSafeSerializer(app.secret_key, salt='lingnan-group-training')
+
+
 def record_training(tid=None):
     """Use one approval and photo pipeline for manual and guided training."""
     uid = current()['id']
     log_id = request.form.get('workout_id')
+    source = None
+    if 'group_ticket' in request.form:
+        try:
+            signed = group_training_signer().loads(request.form['group_ticket'])
+        except BadSignature:
+            abort(403)
+        if not isinstance(signed, list) or len(signed) != 2 or signed[0] != uid:
+            abort(403)
+        source = signed[1]
     back = url_for('workout_log', log_id=log_id) if log_id else request.url
     if log_id:
         with db() as c:
             log = workouts.own_log(c, log_id, uid)
-            if log['record_id']:
+            if log['record_id'] and source is None:
                 return redirect(back)
     if request.form.get('moments_notice') != '1':
         flash('提交页面已更新，请查看 Moments 可见范围后重新填写。', 'error')
@@ -489,8 +513,13 @@ def record_training(tid=None):
     try:
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
+            if source is not None and c.execute('SELECT 1 FROM group_training_receipts WHERE user_id=? AND source=?', (uid, source)).fetchone():
+                return redirect(back if log_id else url_for('home'))
             if log_id:
-                if workouts.own_log(c, log_id, uid)['record_id']:
+                recorded = workouts.own_log(c, log_id, uid)['record_id']
+                if recorded:
+                    if source is not None:
+                        c.execute('INSERT INTO group_training_receipts VALUES(?,?,?)', (uid, source, recorded))
                     return redirect(back)
                 choice = request.form.get('workout_task')
                 if tid is None and choice:
@@ -503,6 +532,8 @@ def record_training(tid=None):
             record = c.execute('INSERT INTO records(user_id,task_id,sport,minutes,effort,note,image,created,suspect,suspect_reason) VALUES(?,?,?,?,?,?,?,?,?,?)',
                                (uid, tid, sport, minutes, effort, note, filename, now(), suspect, reason))
             moments.record_post(c, record.lastrowid)
+            if source is not None:
+                c.execute('INSERT INTO group_training_receipts VALUES(?,?,?)', (uid, source, record.lastrowid))
             if log_id:
                 c.execute('UPDATE workout_logs SET record_id=? WHERE id=?', (record.lastrowid, log_id))
     except Exception:
@@ -759,10 +790,21 @@ passkey_module.setup(app,db,current,login_required,now,start_login)
 @app.post('/account/real-name')
 @login_required
 def account_real_name():
-    real_name=textfield('real_name',20)
-    if not real_name: flash('请填写真实姓名。','error'); return redirect(url_for('account'))
-    with db() as c: c.execute('UPDATE users SET real_name=? WHERE id=?',(real_name,current()['id']))
-    flash('真实姓名已更新。'); return redirect(url_for('account'))
+    return update_account_name('real_name')
+
+@app.post('/account/nickname')
+@login_required
+def account_nickname():
+    return update_account_name('name')
+
+def update_account_name(field):
+    try:
+        with db() as c: avatars.save_name(c,current()['id'],field,request.form.get(field))
+    except ValueError as exc:
+        flash(str(exc),'error')
+    else:
+        flash('昵称已更新。' if field=='name' else '真实姓名已更新。')
+    return redirect(url_for('account'))
 @app.post('/updates/acknowledge')
 @login_required
 def acknowledge_update():
@@ -930,11 +972,8 @@ def exempt():
         refund_exempt_penalty(c,uid,t['week'])
     flash('已标记免除；该周必做全部通过或免除后，已扣积分会退回。'); return redirect(url_for('admin',section='members'))
 def ai_call(messages, *, deep_thinking=False):
-    key=os.environ.get('TEAM_AI_KEY'); endpoint=os.environ.get('TEAM_AI_ENDPOINT'); model=os.environ.get('TEAM_AI_MODEL')
-    if not all([key,endpoint,model]): raise ValueError('尚未配置 AI 服务。')
-    if not endpoint.startswith('https://'): raise ValueError('AI 接口必须使用 HTTPS。')
-    req=urllib.request.Request(endpoint,data=json.dumps({'model':model,'messages':messages,'temperature':0.2, **({'thinking':{'type':'enabled' if deep_thinking else 'disabled'}} if 'deepseek.com' in endpoint else {})},ensure_ascii=False).encode(),headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'})
-    with urllib.request.urlopen(req,timeout=60) as response: return json.load(response)['choices'][0]['message']['content']
+    from companion_provider import completion
+    return completion(messages, effort='high' if deep_thinking else None)['content']
 # AI has no shell, filesystem or server administration tools. These checks reduce
 # disclosure risk; authorization remains enforced by server-side routes.
 AI_REFUSAL='我只能协助处理球队训练和网站内的授权操作。'

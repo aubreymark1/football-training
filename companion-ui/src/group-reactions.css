@@ -1,0 +1,47 @@
+
+.sticker-art{display:block;flex:none;width:var(--art-size,28px);height:var(--art-size,28px);background-repeat:no-repeat;background-size:400% 400%;pointer-events:none}
+.art-actor{background-image:url("__ATLAS_ACTOR__")}
+.art-terrace{background-image:url("__ATLAS_TERRACE__")}
+.art-emoji{display:grid;place-items:center;font:normal calc(var(--art-size,28px)*.83)/1 "Apple Color Emoji","Segoe UI Emoji",sans-serif}
+.posted-sticker{display:grid;place-items:center;width:fit-content;max-width:100%;border-radius:12px}
+.posted-sticker .sticker-art,.posted-sticker .aling-sprite{--art-size:112px;--sprite-size:128px}
+.captioned-sticker{width:min(170px,100%);padding:3px 2px 6px;row-gap:3px}
+.captioned-sticker .sticker-art{--art-size:124px}
+.meme-caption{max-width:100%;font-family:system-ui,sans-serif;font-size:17px;font-weight:900;line-height:1.32;text-align:center;text-wrap:balance;overflow-wrap:anywhere;color:white;paint-order:stroke fill;-webkit-text-stroke:3px #191817;text-shadow:0 2px 0 #191817}
+.bot.has-sticker .quotable+.posted-sticker{margin-top:3px}
+.reaction-trigger{display:inline-grid;place-items:center;align-self:center;flex:none;width:27px;height:22px;margin:-4px 0;padding:0;background:transparent;border:0;color:var(--text-2);border-radius:8px;opacity:0;cursor:pointer}
+.reaction-trigger svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.45}
+.reaction-trigger:focus-visible,.reaction-trigger[aria-expanded="true"],.message:focus-within .reaction-trigger{opacity:1}
+.reaction-trigger:focus-visible,.reaction-pill:focus-visible,#reaction-picker button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.message-reactions{display:flex;align-items:center;flex-wrap:wrap;gap:4px;max-width:100%;padding:1px 2px}
+.group-human.is-mine .message-reactions{justify-content:flex-end}
+.reaction-pill{--art-size:22px;display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:28px;padding:1px 8px 1px 5px;border:1px solid var(--line);border-radius:999px;background:var(--bg-card);font:550 12px/1 var(--font-ui,system-ui);font-variant-numeric:tabular-nums;color:var(--text-2);cursor:pointer}
+.reaction-pill[aria-pressed=true]{color:var(--text-1);background:color-mix(in srgb,var(--accent) 11%,var(--bg-card));border-color:color-mix(in srgb,var(--accent) 48%,var(--line))}
+#reaction-picker{position:fixed;z-index:30;width:max-content;max-width:calc(100vw - 16px);border:1px solid var(--line-strong);border-radius:23px;padding:4px;color:var(--text-1);background:color-mix(in srgb,var(--bg-card) 94%,transparent);box-shadow:inset 0 1px 1px rgb(255 255 255 / .12),0 6px 24px rgb(0 0 0 / .14);-webkit-backdrop-filter:blur(18px) saturate(1.15);backdrop-filter:blur(18px) saturate(1.15)}
+.quick-reactions{display:flex;align-items:center}
+.reaction-option,.reaction-more,.sticker-tabs button{font:inherit;color:var(--text-1);padding:0;border:0;background:transparent;cursor:pointer}
+.quick-reactions button{display:grid;place-items:center;width:40px;height:39px;border-radius:50%}
+.quick-reactions .reaction-more{width:35px;height:35px;margin:0 2px;color:var(--text-2);background:var(--bg-raised);font-size:23px;font-weight:350;line-height:1}
+#reaction-picker.expanded{width:min(300px,calc(100vw - 16px));padding:6px 6px 8px;border-radius:21px}
+.sticker-tabs{display:flex;align-items:center;gap:3px;padding:2px;margin:0 3px 5px}
+.sticker-tabs button{flex:1;min-height:32px;font-size:13px;font-weight:540;border-radius:13px;color:var(--text-2)}
+.sticker-tabs button[aria-pressed=true]{background:var(--bg-raised);color:var(--text-1)}
+.sticker-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;max-height:min(290px,45dvh);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:2px}
+.sticker-grid .reaction-option{--art-size:39px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:65px;border-radius:12px}
+.sticker-label{font-size:11px;line-height:1.2;white-space:nowrap;font-weight:500;color:var(--text-2)}
+.reaction-option[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 15%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 40%,transparent)}
+@media (hover:hover){
+  .message:hover .reaction-trigger{opacity:1}
+  .reaction-option:hover,.reaction-trigger:hover,.sticker-tabs button:hover,.reaction-pill:hover{background:var(--bg-raised)}
+  .reaction-trigger:hover{color:var(--text-1)}
+}
+@media (pointer:coarse){
+  .quotable{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:pan-y pinch-zoom}
+  .quick-reactions button{height:44px;width:44px}
+  .reaction-pill{min-height:30px}
+}
+@media (prefers-reduced-motion:no-preference){
+  #reaction-picker:not([hidden]){animation:reaction-appear .13s ease-out}
+  @keyframes reaction-appear{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:scale(1)}}
+}
+@media (forced-colors:active){#reaction-picker,.reaction-pill[aria-pressed=true]{border:1px solid ButtonText}.reaction-option[aria-pressed=true]{outline:2px solid Highlight}}

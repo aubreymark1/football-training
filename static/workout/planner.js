@@ -231,21 +231,76 @@ function readWritten() {
   if(!input.value.trim())return;
   try {
     const parsed=writtenPlan(input.value);
-    if(plan.items.length+parsed.items.length>40)throw new Error('单次训练最多安排 40 个动作。');
-    imported=parsed;
+    previewImport(parsed);
   } catch(error){$('written-note').textContent=error.message;return;}
+}
+function previewImport(parsed){
+  if(!parsed.items.length || plan.items.length+parsed.items.length>40)throw new Error('每份计划需有动作，最多安排 40 个。');
+  imported=parsed;
   const list=el('ol',undefined,'recipe-list');
   for(const r of imported.items){
     const li=el('li');li.append(el('strong',spec(r).name),el('span',prescription(r)));list.append(li);
   }
-  $('written-preview').append(list);submit.disabled=false;
+  $('written-preview').replaceChildren(list);submit.disabled=false;
 }
-$('open-written').onclick=()=>{input.value='';readWritten();written.showModal();input.focus();};
+function openWritten(text=''){
+  $('written-title').textContent='批量录入';input.closest('label').hidden=false;
+  input.value=text;readWritten();written.showModal();input.focus();
+}
+$('open-written').onclick=()=>openWritten();
 input.oninput=readWritten;
 submit.onclick=()=>{
   if(!imported)return;
+  if(conflict){$('written-note').textContent='今日计划已在别处更新，先核对当前版本再加入。';return;}
   if(!plan.items.length)plan.title=imported.title;
-  plan.items.push(...imported.items);changed();written.close();showView('plan',true);
+  plan.items.push(...imported.items);imported=null;submit.disabled=true;changed();written.close();showView('plan',true);
 };
 showView('plan');
 if(dirty)save();
+
+async function acceptRoomDraft(){
+  const draft=new URLSearchParams(location.hash.slice(1)).get('room-plan');
+  if(draft===null)return;
+  history.replaceState(history.state,'',location.pathname+location.search);
+  try{
+    const proposal=JSON.parse(draft);
+    if(typeof proposal?.text==='string'){openWritten(proposal.text);return;}
+    imported=null;submit.disabled=true;input.closest('label').hidden=true;
+    $('written-title').textContent='来自影帝的训练课';$('written-preview').replaceChildren();
+    $('written-note').textContent='正在核对动作…';written.showModal();
+    const fields=typeof proposal?.logId==='string'?{log_id:proposal.logId}:{payload:JSON.stringify(proposal)};
+    const checked=await postData(root.dataset.plan+'/preview',fields);
+    if(!written.open || !input.closest('label').hidden)return;
+    $('written-title').textContent=checked.title;$('written-note').textContent='';previewImport(checked);
+  }catch(error){
+    if(!written.open){openWritten();} $('written-note').textContent=error.message||'这份训练课无法读取。';
+  }
+}
+async function openRoomLesson(lesson){
+  const match=/^(\d{1,18})-(\d{1,3})$/.exec(lesson);
+  history.replaceState(history.state,'',location.pathname+location.search);
+  if(!match){status('这节课的入口无效。');return;}
+  try{
+    const url=new URL('club-agent/group/messages/'+match[1]+'/workout/'+match[2],location.href);
+    const response=await fetch(url,{credentials:'same-origin',cache:'no-store'});
+    if(!response.ok || response.redirected)throw new Error('这节课只对发起排课的队员开放。');
+    const lessonPlan=await response.json();
+    if(!$('resume-box').hidden){
+      status('还有一场训练进行中。完成后可从群里再次打开「'+lessonPlan.title+'」。');
+    }else runner.start(lessonPlan);
+  }catch(error){status(error.message || '没有读取到这节训练课。');}
+}
+
+const entry=new URLSearchParams(location.hash.slice(1));
+const readyRevision=entry.get('ready');
+if(entry.has('lesson'))void openRoomLesson(entry.get('lesson'));
+else if(readyRevision!==null){
+  history.replaceState(history.state,'',location.pathname+location.search);
+  if(Number(readyRevision)!==revision || dirty || conflict){
+    status('计划有更新，请核对当前内容再开练。');
+  }else if(!$('resume-box').hidden){
+    status('你还有一场未结束的训练。新课已存入今日计划。');
+  }else{
+    runner.start(plan);
+  }
+}else void acceptRoomDraft();

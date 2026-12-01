@@ -471,7 +471,7 @@ class Flow(unittest.TestCase):
    self.post('/admin/task',{'title':title,'detail':'','week':m.week(),'kind':'bonus','points':'1','cap':'1','module':module})
   self.assertEqual(self.post('/admin/task',{'title':'坏模块','detail':'','week':m.week(),'kind':'bonus','points':'1','cap':'1','module':'nope'}).status_code,400)
   page=self.client.get('/').get_data(as_text=True)
-  for word in ('必做任务 ·','必做跑','体能训练','力量训练','有球训练','附加训练'): self.assertIn(word,page)
+  for word in ('<strong>必做任务</strong>','周日 24:00 截止，未完成扣 10 分','必做跑','体能训练','力量训练','有球训练','附加训练'): self.assertIn(word,page)
   self.assertEqual(page.count('<details class="module"'),3)
   self.assertEqual(page.count('<summary class="module-head"'),3)
   self.assertIn('required-block',page)

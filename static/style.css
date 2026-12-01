@@ -151,10 +151,19 @@ main{width:100%;max-width:960px;margin:0 auto;padding:24px 20px calc(var(--nav-h
 main.wide{max-width:1280px}
 
 .bottom{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;background:var(--bg-deep);border-top:1px solid var(--line);padding:0 8px env(safe-area-inset-bottom)}
-.bottom a{position:relative;flex:1;min-width:0;height:var(--nav-h);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--text-3);font-size:11px;font-weight:400}
-.bottom svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
-.bottom a[aria-current=page]{color:var(--text-1);font-weight:500}
-.nav-mark{position:absolute;top:0;left:50%;width:24px;height:2px;margin-left:-12px;background:var(--accent)}
+.bottom a{position:relative;isolation:isolate;flex:1;min-width:0;height:var(--nav-h);display:grid;grid-template:27px auto / minmax(0,1fr);align-items:center;align-content:center;justify-items:center;row-gap:1px;border-radius:10px;color:var(--text-3);font-size:11px;font-weight:400}
+.bottom svg,.bottom .group-mark{grid-area:1/1;width:18px;height:18px}
+.bottom a>span{grid-area:2/1;line-height:16px}
+.bottom svg{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.bottom .group-mark{display:block;object-fit:contain}
+.bottom .group-nav-prefix{display:none}
+.bottom a[aria-current=page]{color:var(--text-1);font-weight:570}
+.nav-selection{display:none}
+.bottom a[aria-current=page]>.nav-selection{display:block;grid-area:1/1;z-index:-1;width:min(46px,calc(100% - 4px));height:27px;border-radius:999px;background:color-mix(in srgb,var(--text-1) 10%,var(--bg-deep));pointer-events:none}
+.bottom a[aria-current=page] svg{stroke-width:1.8}
+.bottom a:focus-visible{outline:2px solid var(--text-2);outline-offset:-2px;border-radius:10px}
+@media(hover:hover){.app-rail .bottom a:hover{text-decoration:none}.bottom a:not([aria-current=page]):hover{color:var(--text-1)}}
+@media(forced-colors:active){.bottom a[aria-current=page]>.nav-selection{outline:2px solid Highlight;outline-offset:-2px}}
 
 .back{display:inline-flex;align-items:center;min-height:32px;margin:0 0 12px;font-size:13px;color:var(--text-3)}
 .back::before{content:"";width:6px;height:6px;margin-right:8px;border-left:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg)}
@@ -257,8 +266,8 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--text-2)}
 .card details form,.listrow details form{margin-top:8px}
 
 /* ---------- 5. Home & Signature Chronograph Ruled Scale ---------- */
-.required-block{border-left:2px solid var(--accent);padding-left:16px;margin-bottom:16px}
-.required-label{font-size:12px;font-weight:500;color:var(--accent);margin-bottom:8px}
+.required-block{margin-bottom:16px}
+.required-label{font-size:12px;color:var(--text-2);margin-bottom:8px}
 .task{display:flex;align-items:center;gap:16px;background:var(--bg-card);border:1px solid var(--line);border-radius:var(--r-md);padding:16px 20px}
 .grow{flex:1;min-width:0}
 .task-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
@@ -483,15 +492,17 @@ body.tour-open{overflow:hidden}
 @media (prefers-reduced-motion:no-preference){
   @view-transition{navigation:auto}
   .app-rail{view-transition-name:rail}
-  .nav-mark{view-transition-name:nav-mark}
+  .bottom a[aria-current=page]>.nav-selection{view-transition-name:current-navigation}
   ::view-transition-old(root){animation:vt-out .12s var(--ease) both}
   ::view-transition-new(root){animation:vt-in .22s var(--ease) both}
-  ::view-transition-group(nav-mark){animation-duration:.24s;animation-timing-function:var(--ease)}
+  ::view-transition-group(current-navigation){animation-duration:.2s;animation-timing-function:var(--ease)}
   @keyframes vt-out{to{opacity:0}}
   @keyframes vt-in{from{opacity:0;transform:translateY(6px)}}
 
   .primary,.smallbtn,.outline,.chip,.iconbtn,.secondary-link,.manage-card,.task,.bottom a,.subnav a,.subnav button{transition:background-color .15s var(--ease),border-color .15s var(--ease),color .15s var(--ease),opacity .15s var(--ease),transform .14s var(--ease)}
   .primary:active,.smallbtn:active,.outline:active,.chip:active{transform:scale(.98)}
+  .bottom a>:is(svg,.group-mark){transition:transform .15s var(--ease)}
+  .bottom a:active>:is(svg,.group-mark){transform:scale(.93)}
   .fold > summary::after,.module-head::after{transition:transform .18s var(--ease)}
   .is-busy::before{animation:spin .7s linear infinite}
   .bar{animation:rise .42s var(--ease) both;animation-delay:calc(var(--i) * .03s)}
@@ -534,9 +545,11 @@ body.tour-open{overflow:hidden}
   body.has-shell .app-rail .top{position:static;height:40px;padding:0 8px;margin-bottom:20px;background:none;border:0}
   body.has-shell .app-rail .top .topadmin,body.has-shell .app-rail .top .topaccount,body.has-shell .app-rail .top .logout-form{display:none}
   body.has-shell .app-rail .bottom{position:static;flex-direction:column;gap:2px;padding:0;border:0;background:none}
-  body.has-shell .app-rail .bottom a{flex:none;flex-direction:row;justify-content:flex-start;gap:10px;height:36px;padding:0 10px;border-radius:var(--r-sm);font-size:14px}
-  body.has-shell .app-rail .bottom a[aria-current=page]{background:var(--bg-raised);box-shadow:inset 0 1px 0 var(--top-sheen)}
-  body.has-shell .app-rail .nav-mark{top:8px;bottom:8px;left:0;width:2px;height:auto;margin:0;border-radius:1px}
+  .bottom .group-nav-prefix{display:inline}
+  body.has-shell .app-rail .bottom a{flex:none;grid-template:1fr / 18px minmax(0,1fr);justify-items:start;column-gap:10px;row-gap:0;height:38px;padding:0 10px;border-radius:9px;font-size:14px}
+  body.has-shell .app-rail .bottom a>span{grid-area:1/2;line-height:20px}
+  body.has-shell .app-rail .bottom a[aria-current=page]>.nav-selection{position:absolute;grid-area:auto;inset:0;width:auto;height:auto;border-radius:inherit}
+  @media(hover:hover){body.has-shell .app-rail .bottom a:not([aria-current=page]):hover{background:color-mix(in srgb,var(--text-1) 5%,transparent)}}
   body.has-shell .rail-foot{display:flex;flex-direction:column;gap:4px;margin-top:auto;padding-top:12px;border-top:1px solid var(--line)}
   .rail-link{display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border-radius:var(--r-sm);color:var(--text-2);font-size:13.5px}
   .rail-link svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}

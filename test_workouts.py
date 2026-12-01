@@ -73,6 +73,33 @@ class Workouts(unittest.TestCase):
         plan['seconds'] += 1
         self.assertEqual(self.post(self.member, '/workouts/logs', payload=json.dumps(plan)).status_code, 409)
 
+    def test_this_week_review_only_reads_this_members_current_logs(self):
+        _, old_url = self.finish()
+        _, current_url = self.finish()
+        with club.db() as c:
+            c.execute("UPDATE workout_logs SET created='2020-01-01T20:00:00+08:00' WHERE id=?", (old_url.rsplit('/',1)[1],))
+        path = '/workouts/logs?period=this-week'
+        self.assertEqual([row['id'] for row in self.member.get(path).json['logs']], [current_url.rsplit('/',1)[1]])
+        self.assertEqual(self.other.get(path).json['logs'], [])
+
+    def test_room_preview_checks_doses_and_preserves_plan_and_log_ownership(self):
+        path = '/workouts/plan/preview'
+        self.plan['items'][0]['per_set'] = {'2': {'target': 6, 'kg': 5}}
+        saved = self.post(self.member, '/workouts/plan', revision=0, payload=json.dumps(self.plan))
+        self.assertEqual(saved.json['revision'], 1)
+        before = self.member.get('/workouts/plan').json
+        proposal = {'title': '场地加练', 'items': [{'id': 'easy-run', 'sets': 1, 'target': 8, 'rest': 0}]}
+        self.assertEqual(self.post(self.member, path, payload=json.dumps(proposal)).json['items'][0]['id'], 'easy-run')
+        self.assertEqual(self.post(self.member, path, payload='{"items":[{"id":"missing"}]}').status_code, 400)
+        self.assertEqual(self.member.post(path, data={'payload':json.dumps(proposal)}).status_code, 400)
+        _, url = self.finish()
+        log_id = url.rsplit('/', 1)[-1]
+        copied = self.post(self.member, path, log_id=log_id).json
+        self.assertEqual(copied['items'][0]['per_set'], self.plan['items'][0]['per_set'])
+        self.assertNotIn('done', copied['items'][0])
+        self.assertEqual(self.post(self.other, path, log_id=log_id).status_code, 404)
+        self.assertEqual(self.member.get('/workouts/plan').json, before)
+
     def test_different_sets_survive_planning_and_logging(self):
         row = self.plan['items'][0]
         row.update(id='barbell-bench-press', sets=2, target=8, kg=40,
