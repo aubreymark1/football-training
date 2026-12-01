@@ -4416,8 +4416,9 @@ function groupQuestion(text) {
   return text.replace(groupPatterns.mention,'').replace(/^[\s，,、]+|[\s，,、]+$/g,'') || '在吗？';
 }
 function quoteText(item) {
-  const card=group.turns.get(item.id)?.node.querySelector('.card h2');
-  return card?.textContent || item.body || (item.sticker?'[表情] '+(item.stickerCaption || stickerName(item.sticker)):'图片');
+  const node=group.turns.get(item.id)?.node;
+  const text=item.member===null && (node?.querySelector('.card h2') || node?.querySelector(':scope > p'));
+  return text?.textContent || item.body || (item.sticker?'[表情] '+(item.stickerCaption || stickerName(item.sticker)):'图片');
 }
 function quoteMessage(item) {
   group.quote=item?.id ?? null;
@@ -4780,6 +4781,55 @@ function rows(items) {
     <span class="when">${when}</span><div><h3>${title}</h3><p>${description}</p></div>
   </li>`).join('')}</ol>`;
 }
+function appendAssistantEmphasis(paragraph, text) {
+  const stack=[{node:paragraph}];
+  const appendText=value=>stack.at(-1).node.append(document.createTextNode(value));
+  const close=matched=>{
+    const {node,marker}=stack.pop();
+    if(matched) stack.at(-1).node.append(node);
+    else {
+      appendText(marker);
+      stack.at(-1).node.append(...node.childNodes);
+    }
+  };
+  const tokens=/\\([\\*_\x60])|(\x60+)(?=[^\x60\r\n])[^\r\n]*?\2(?!\x60)|\*+|_+|\r?\n/g;
+  let end=0;
+  for(const token of text.matchAll(tokens)) {
+    const [marker,escaped,codeFence]=token;
+    const start=token.index;
+    appendText(text.slice(end,start));
+    end=start+marker.length;
+    if(escaped || codeFence || marker.endsWith('\n')) {
+      if(marker.endsWith('\n')) while(stack.length>1) close(false);
+      appendText(escaped || marker);
+      continue;
+    }
+    const char=marker[0];
+    const before=text[start-1] || ' ', after=text[end] || ' ';
+    const word=/[\p{L}\p{N}]/u;
+    if(marker.length>3 || (char==='_' && word.test(before) && word.test(after))) {
+      appendText(marker);
+      continue;
+    }
+    let remaining=marker.length;
+    if(!/\s/.test(before)) {
+      while(stack.at(-1).marker?.[0]===char && remaining>=stack.at(-1).marker.length) {
+        remaining-=stack.at(-1).marker.length;
+        close(true);
+      }
+    }
+    if(!remaining) continue;
+    if(/\s/.test(after)) appendText(char.repeat(remaining));
+    else {
+      for(const size of remaining===3?[1,2]:[remaining]) {
+        stack.push({marker:char.repeat(size),node:document.createElement(size===1?'em':'strong')});
+      }
+    }
+  }
+  appendText(text.slice(end));
+  while(stack.length>1) close(false);
+}
+
 function bot(text, block = '', expression = 'reply', target = cardDetail || messages) {
   const message=document.createElement('article');
   const shared=target===messages;
@@ -4791,7 +4841,7 @@ function bot(text, block = '', expression = 'reply', target = cardDetail || mess
   message.dataset.pose=expression;
   if(text) {
     const paragraph=document.createElement('p');
-    paragraph.textContent=text;message.append(paragraph);
+    appendAssistantEmphasis(paragraph,text);message.append(paragraph);
   }
   if(block) message.insertAdjacentHTML('beforeend',block);
   target.append(message);

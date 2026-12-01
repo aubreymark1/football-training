@@ -9,8 +9,9 @@ function groupQuestion(text) {
   return text.replace(groupPatterns.mention,'').replace(/^[\s，,、]+|[\s，,、]+$/g,'') || '在吗？';
 }
 function quoteText(item) {
-  const card=group.turns.get(item.id)?.node.querySelector('.card h2');
-  return card?.textContent || item.body || (item.sticker?'[表情] '+(item.stickerCaption || stickerName(item.sticker)):'图片');
+  const node=group.turns.get(item.id)?.node;
+  const text=item.member===null && (node?.querySelector('.card h2') || node?.querySelector(':scope > p'));
+  return text?.textContent || item.body || (item.sticker?'[表情] '+(item.stickerCaption || stickerName(item.sticker)):'图片');
 }
 function quoteMessage(item) {
   group.quote=item?.id ?? null;

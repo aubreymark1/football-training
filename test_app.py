@@ -368,6 +368,9 @@ class Flow(unittest.TestCase):
   member=m.app.test_client(); self.join_member(member)
   home=member.get('/').get_data(as_text=True)
   self.assertIn('id="site-update"',home); self.assertNotIn('id="tour"',home)
+  self.assertIn(m.site_updates.CURRENT['credit'],home)
+  self.assertIn('download="lingzu.apk"',home)
+  self.assertIn('/static/downloads/lingzu.apk',home)
   self.assertIn('id="site-update"',member.get('/').get_data(as_text=True))
   version=m.site_updates.CURRENT['version']
   self.assertEqual(self.post('/updates/acknowledge',{'version':str(version+1)},member).status_code,400)
