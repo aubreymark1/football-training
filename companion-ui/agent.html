@@ -13,7 +13,7 @@ try {
   }
 } catch {}
 </script>
-<link rel="stylesheet" href="../static/style.css?v=c789ebf7f9a4">
+<link rel="stylesheet" href="../static/style.css?v=dc1e9d245304">
 <link rel="stylesheet" href="../static/club-room.css?v=6814b35a700a">
 <link rel="license" href="assets/dsh-genui-0.17.0/THIRD_PARTY_NOTICES.md">
 </head>
@@ -38,6 +38,17 @@ try {
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 2v4M16 2v4M3 10h18M8 14h4"/></svg>
         <span>训练</span>
       </a>
+      <div class="rail-subnav" role="group" aria-label="训练导航">
+        <a href="../" aria-current="page">训练任务</a>
+        <a href="../workouts">个人训练场</a>
+        <a href="../workouts/history">训练手记</a>
+        <a href="../training-sessions">集体训练</a>
+      </div>
+      <a href="../matches">
+        <i class="nav-selection" aria-hidden="true"></i>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M12 5v14"/><circle cx="12" cy="12" r="3"/></svg>
+        <span>比赛</span>
+      </a>
       <a href="#agent" id="agent-nav" aria-current="page">
         <i class="nav-selection" aria-hidden="true"></i>
         <img class="group-mark" src="../static/brand/car-club.png?v=4a871075ec73" alt="" width="18" height="18">
@@ -48,20 +59,10 @@ try {
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
         <span>动态</span>
       </a>
-      <a href="../matches" target="_blank" rel="noopener">
-        <i class="nav-selection" aria-hidden="true"></i>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M12 5v14"/><circle cx="12" cy="12" r="3"/></svg>
-        <span>比赛</span>
-      </a>
-      <a href="../team" target="_blank" rel="noopener">
+      <a href="../team">
         <i class="nav-selection" aria-hidden="true"></i>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
         <span>球队</span>
-      </a>
-      <a href="../rewards" target="_blank" rel="noopener">
-        <i class="nav-selection" aria-hidden="true"></i>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>
-        <span>积分</span>
       </a>
     </nav>
     <div class="rail-foot"><div class="rail-user"><a class="rail-account" href="../account"><span class="preview-avatar" aria-hidden="true">队</span><span id="room-member-name">队员</span></a></div></div>
@@ -101,6 +102,6 @@ try {
     </div>
     <div class="panel-content" id="panel-content"></div>
   </dialog>
-<script defer src="../static/club-room.js?v=dd3a96a7762f"></script>
+<script defer src="../static/club-room.js?v=4acae6db9c71"></script>
 </body>
 </html>

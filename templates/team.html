@@ -11,8 +11,11 @@
       <h1>球队</h1>
       <p class="page-lede">按累计训练积分排序，兑换礼品不影响名次</p>
     </div>
-    <div class="home-actions"><a class="smallbtn" href="{{ url_for('team_anthem') }}">我们的队歌</a>
-    <a class="section-link" href="{{ url_for('training_sessions') }}">集体训练{% if plans_enabled %}与计划{% endif %} <span aria-hidden="true">→</span></a></div>
+    <div class="home-actions">
+      <a class="smallbtn" href="{{ url_for('team_anthem') }}">我们的队歌</a>
+      <a class="smallbtn" href="{{ url_for('rewards') }}"><svg class="nav-entry-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>积分商城</a>
+      <a class="section-link" href="{{ url_for('training_sessions') }}">集体训练{% if plans_enabled %}与计划{% endif %} <span aria-hidden="true">→</span></a>
+    </div>
   </header>
 
   <div class="rank-list mt-16">

@@ -401,7 +401,7 @@ class Flow(unittest.TestCase):
   self.post('/updates/acknowledge',{'version':str(m.site_updates.CURRENT['version'])},member)
   home=member.get('/').get_data(as_text=True)
   self.assertIn('id="tour"',home); self.assertIn('guide.js',home)
-  self.assertIn('guide-nav-rewards',home); self.assertIn('guide-nav-team',home)
+  self.assertNotIn('guide-nav-rewards',home); self.assertIn('guide-nav-team',home)
   self.assertNotIn('id="tour"',member.get('/team').get_data(as_text=True))
   self.post('/account/tour-seen',{},member)
   self.assertNotIn('id="tour"',member.get('/').get_data(as_text=True))

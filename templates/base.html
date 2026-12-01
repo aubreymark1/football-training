@@ -20,6 +20,13 @@
   <body class="{{ 'has-shell' if me else 'is-guest' }} {% block body_class %}{% endblock %}">
     {% block backdrop %}{% endblock %}
     {% set here=request.endpoint %}
+    {% set training_tasks=here in ('home','submit','history','free_training') %}
+    {% set training_studio=here=='workout_studio' %}
+    {% set training_notes=here in ('workout_log','workout_history') %}
+    {% set training_group=here in ('training_sessions','training_session_detail','training_session_edit','team_plans_list','team_plans_view','team_plans_edit') %}
+    {% set training_here=training_tasks or training_studio or training_notes or training_group %}
+    {% set rewards_here=here in ('rewards','reward_orders','lottery_page') %}
+    {% set team_here=here in ('team','team_anthem') or rewards_here %}
     {% macro mark(on) %}{% if on %}aria-current="page"{% endif %}{% endmacro %}
     <div class="app-rail">
       <header class="top">
@@ -41,10 +48,23 @@
       </header>
       {% if me %}
         <nav class="bottom" aria-label="主导航">
-          <a id="guide-nav-home" href="{{ url_for('home') }}" {{ mark(here in ('home','submit','history','free_training','workout_studio','workout_log','workout_history')) }}>
+          <a id="guide-nav-home" href="{{ url_for('home') }}" {{ mark(training_here) }}>
             <i class="nav-selection" aria-hidden="true"></i>
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 2v4M16 2v4M3 10h18M8 14h4"/></svg>
             <span>训练</span>
+          </a>
+          {% if training_here %}
+            <div class="rail-subnav" role="group" aria-label="训练导航">
+              <a href="{{ url_for('home') }}" {{ mark(training_tasks) }}>训练任务</a>
+              <a href="{{ url_for('workout_studio') }}" {{ mark(training_studio) }}>个人训练场</a>
+              <a href="{{ url_for('workout_history') }}" {{ mark(training_notes) }}>训练手记</a>
+              <a href="{{ url_for('training_sessions') }}" {{ mark(training_group) }}>集体训练</a>
+            </div>
+          {% endif %}
+          <a href="{{ url_for('matches_index') }}" {{ mark(here and (here.startswith('matches_') or here.startswith('match_'))) }}>
+            <i class="nav-selection" aria-hidden="true"></i>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M12 5v14"/><circle cx="12" cy="12" r="3"/></svg>
+            <span>比赛</span>
           </a>
           <a href="{{ request.script_root }}/club-agent/">
             <i class="nav-selection" aria-hidden="true"></i>
@@ -56,21 +76,18 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
             <span>动态</span>
           </a>
-          <a href="{{ url_for('matches_index') }}" {{ mark(here and (here.startswith('matches_') or here.startswith('match_'))) }}>
-            <i class="nav-selection" aria-hidden="true"></i>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M12 5v14"/><circle cx="12" cy="12" r="3"/></svg>
-            <span>比赛</span>
-          </a>
-          <a id="guide-nav-team" href="{{ url_for('team') }}" {{ mark(here in ('team','team_anthem','team_plans_list','team_plans_view','team_plans_edit','training_sessions','training_session_detail','training_session_edit')) }}>
+          <a id="guide-nav-team" href="{{ url_for('team') }}" {{ mark(team_here) }}>
             <i class="nav-selection" aria-hidden="true"></i>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             <span>球队</span>
           </a>
-          <a id="guide-nav-rewards" href="{{ url_for('rewards') }}" {{ mark(here in ('rewards','reward_orders','lottery_page')) }}>
-            <i class="nav-selection" aria-hidden="true"></i>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>
-            <span>积分</span>
-          </a>
+          {% if team_here %}
+            <div class="rail-subnav" role="group" aria-label="球队导航">
+              <a href="{{ url_for('team') }}" {{ mark(here=='team') }}>球队排名</a>
+              <a href="{{ url_for('team_anthem') }}" {{ mark(here=='team_anthem') }}>我们的队歌</a>
+              <a href="{{ url_for('rewards') }}" {{ mark(rewards_here) }}>积分商城</a>
+            </div>
+          {% endif %}
         </nav>
         <div class="rail-foot">
           {% if me.role=='admin' %}

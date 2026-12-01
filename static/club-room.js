@@ -2332,7 +2332,7 @@ new ResizeObserver(()=>{
   if(follow && !atEndOfChat()) chatScroller().scrollTop=chatScroller().scrollHeight;
 }).observe(composer.parentElement);
 function selectNav(link,animate){
-  const previous=link.parentElement.querySelector('[aria-current="page"]');
+  const previous=link.parentElement.querySelector(':scope > a[aria-current="page"]');
   if(previous===link)return;
   const previousMark=previous?.querySelector('.nav-selection');
   const from=previousMark?.getBoundingClientRect();
