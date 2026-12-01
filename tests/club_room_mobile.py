@@ -106,6 +106,8 @@ async def verify(browser_type, device):
     await page.locator('[data-group-id="321"]').wait_for()
     anchor_after = await page.locator('[data-group-id="321"]').evaluate('(e)=>e.getBoundingClientRect().top')
     assert abs(anchor_after - anchor_before) < 5, (anchor_before, anchor_after)
+    await page.locator('#room-newer').click()
+    await page.wait_for_function("document.querySelectorAll('#messages [data-group-id]').length > 24")
     live = await context.new_page()
     await live.goto(entry)
     await live.locator('[data-group-id="1000"]').wait_for()

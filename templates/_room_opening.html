@@ -27,6 +27,7 @@
 {% endif %}
 <button type="button" class="section-link" id="room-older" hidden>更早的消息</button>
 <section id="messages" class="messages" role="log" aria-label="球队群消息" aria-live="polite"{% if opening_groups %} hidden{% endif %}></section>
+<button type="button" class="section-link" id="room-newer" hidden>后面的消息</button>
 <script type="application/json" id="room-entry-data">{{ opening|tojson }}</script>
 {% if opening_groups %}
 <script>

@@ -6,6 +6,34 @@ on:
 permissions:
   contents: read
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -q -r requirements.txt
+      - run: python companion-ui/build.py
+      - name: Record generated Git objects for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import base64, json, os, pathlib, subprocess
+          for path in ['companion-ui/agent.html', 'companion-ui/禁区影帝.html', 'companion-ui/球队助手-设计预览.html', 'static/club-room.js']:
+              data = pathlib.Path(path).read_bytes()
+              payload = json.dumps({'encoding':'base64', 'content':base64.b64encode(data).decode()}).encode()
+              cmd = ['gh','api','-X','POST','repos/' + os.environ['GITHUB_REPOSITORY'] + '/git/blobs','--input','-','--jq','.sha']
+              sha = subprocess.check_output(cmd, input=payload).decode().strip()
+              assert sha == subprocess.check_output(['git','hash-object',path], text=True).strip()
+              print('BUILT_BLOB', sha, path)
+          PY
   mobile:
     runs-on: ubuntu-latest
     container: mcr.microsoft.com/playwright/python:v1.65.2-noble
@@ -26,4 +54,9 @@ jobs:
       - name: Verify the built site in Chromium and WebKit
         env:
           PYTHONPATH: /tmp/room-deps
-        run: python tests/club_room_mobile.py
+        run: |
+          python companion-ui/build.py
+          python tests/club_room_mobile.py
+          python -m unittest -q test_companion_members
+          python -m unittest -q test_companion_queue
+          node --check static/club-room.js
