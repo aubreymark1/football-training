@@ -102,6 +102,7 @@ def init():
         if 'tour_seen' not in cols: c.execute('ALTER TABLE users ADD COLUMN tour_seen INTEGER NOT NULL DEFAULT 0')
         if 'update_seen' not in cols: c.execute('ALTER TABLE users ADD COLUMN update_seen INTEGER NOT NULL DEFAULT 0')
         if 'real_name' not in cols: c.execute('ALTER TABLE users ADD COLUMN real_name TEXT')
+        if 'birthday_md' not in cols: c.execute('ALTER TABLE users ADD COLUMN birthday_md TEXT')
         if 'is_captain' not in cols: c.execute('ALTER TABLE users ADD COLUMN is_captain INTEGER NOT NULL DEFAULT 0')
         # 旧账号没有可靠入队日期，保留原有结算范围；新账号明确记录加入周。
         if 'joined_week' not in cols: c.execute('ALTER TABLE users ADD COLUMN joined_week TEXT')
@@ -216,7 +217,7 @@ def android_login_expiry(stamp):
 def start_login(uid, version):
     previous = session.get('android_login')
     session.clear()
-    session.update(uid=uid,version=version)
+    session.update(uid=uid,version=version,birthday_pending=True)
     if is_android_app():
         stamp = int(time.time())
         login_id = secrets.token_urlsafe(32)
@@ -229,7 +230,9 @@ def start_login(uid, version):
 
 def current():
     if not session.get('uid'): return None
-    with db() as c: user=c.execute('SELECT id,name,role,active,session_version,email,email_verified,deleted,tour_seen,update_seen,real_name,is_captain FROM users WHERE id=?',(session['uid'],)).fetchone()
+    with db() as c: user=c.execute('''SELECT id,name,role,active,session_version,email,email_verified,deleted,tour_seen,
+        update_seen,real_name,is_captain,birthday_md IS NOT NULL AS birthday_recorded FROM users WHERE id=?''',
+        (session['uid'],)).fetchone()
     if not user or not user['active'] or user['deleted'] or session.get('version') != user['session_version']:
         session.clear(); return None
     return user
@@ -279,6 +282,17 @@ def discard_cached_login():
             and request.headers.get('Sec-Fetch-Site') in ('none','same-site','cross-site')
             and 'prefetch' not in request.headers.get('Sec-Purpose','')):
         session.clear()
+
+@app.before_request
+def require_birthday():
+    if not session.get('birthday_pending') or request.endpoint in (
+        None, 'static', 'birthday_setup', 'logout', 'login', 'passkey_login_options', 'passkey_login_finish',
+    ):
+        return
+    user = current()
+    if user and not user['birthday_recorded']:
+        return redirect(url_for('birthday_setup'), code=302 if request.method in ('GET', 'HEAD') else 303)
+    session.pop('birthday_pending', None)
 
 @app.after_request
 def no_cached_account_pages(response):
@@ -340,6 +354,31 @@ def logout():
             c.execute('DELETE FROM android_logins WHERE id=? AND user_id=?', (session['android_login'], session['uid']))
     session.clear()
     return redirect(url_for('login'))
+
+@app.route('/account/birthday', methods=['GET', 'POST'])
+@login_required
+def birthday_setup():
+    user = current()
+    if user['birthday_recorded']:
+        session.pop('birthday_pending', None)
+        return redirect(url_for('home'), code=303)
+    if request.method == 'GET':
+        return render_template('birthday.html', me=None)
+
+    month = request.form.get('month', '')
+    day = request.form.get('day', '')
+    try:
+        # Use a leap year to allow February 29. The year itself is never stored.
+        birthday = datetime.date(2000, int(month), int(day))
+    except ValueError:
+        return render_template('birthday.html', me=None, month=month, day=day,
+                               error='请选择有效的月份和日期。'), 400
+    with db() as c:
+        c.execute('UPDATE users SET birthday_md=? WHERE id=? AND birthday_md IS NULL',
+                  (birthday.strftime('%m-%d'), user['id']))
+    session.pop('birthday_pending', None)
+    return redirect(url_for('home'), code=303)
+
 def normalize_email(raw):
     value=str(raw or '').strip().lower()
     if len(value)>254 or not re.fullmatch(r"[a-z0-9][a-z0-9._%+-]{0,63}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+",value) or '..' in value:

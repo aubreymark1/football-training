@@ -14,7 +14,8 @@ class Flow(unittest.TestCase):
   self.client=m.app.test_client()
   with m.db() as c:
    c.executescript('DELETE FROM lottery_settings; DELETE FROM lottery_draws; DELETE FROM passkeys; DELETE FROM passkey_challenges; DELETE FROM moment_likes; DELETE FROM moment_comments; DELETE FROM moment_posts; DELETE FROM user_avatars; DELETE FROM team_training_plans; DELETE FROM announcement_sends; DELETE FROM weekly_settlements; DELETE FROM reminder_sends; DELETE FROM reports; DELETE FROM exemptions; DELETE FROM email_codes; DELETE FROM email_dispatches; DELETE FROM chat_messages; DELETE FROM chat_threads; DELETE FROM assistant_actions; DELETE FROM login_failures; DELETE FROM ledger; DELETE FROM redemptions; DELETE FROM rewards; DELETE FROM level_changes; DELETE FROM records; DELETE FROM tasks; DELETE FROM invites; DELETE FROM users;')
-   c.execute('INSERT INTO users(name,password,role) VALUES(?,?,?)',('coach',generate_password_hash('testpassword123'),'admin'))
+   c.execute('INSERT INTO users(name,password,role,birthday_md) VALUES(?,?,?,?)',
+             ('coach',generate_password_hash('testpassword123'),'admin','06-15'))
    c.execute("INSERT INTO app_settings(key,value) VALUES('team_invite',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",('invite',))
  def csrf(self, client=None):
   with (client or self.client).session_transaction() as s:
@@ -25,12 +26,51 @@ class Flow(unittest.TestCase):
   if path.startswith('/submit/') or path=='/free': data.setdefault('moments_notice','1')
   return client.post(path,data=data)
  def login(self,name,client=None): return self.post('/login',{'name':name,'password':'testpassword123'},client)
- def join_member(self,client,name='player',invite='invite'):
+ def join_member(self,client,name='player',invite='invite',complete_birthday=True):
   email=name+'@example.org'
   with patch('mail_service.configured',return_value=True),patch('mail_service.verification') as sent:
    response=self.post('/join/send-code',{'email':email,'code':invite},client)
    self.assertEqual(response.status_code,200); code=sent.call_args.args[1]
-  return self.post('/join',{'name':name,'real_name':'实名'+name,'password':'testpassword123','code':invite,'email':email,'email_code':code},client)
+  response=self.post('/join',{'name':name,'real_name':'实名'+name,'password':'testpassword123','code':invite,'email':email,'email_code':code},client)
+  if complete_birthday and response.location=='/':
+   self.assertEqual(self.post('/account/birthday',{'month':'6','day':'15'},client).location,'/')
+  return response
+ def test_birthday_is_required_after_a_new_password_login(self):
+  with m.db() as c:
+   uid=c.execute("SELECT id FROM users WHERE name='coach'").fetchone()[0]
+   c.execute('UPDATE users SET birthday_md=NULL WHERE id=?',(uid,))
+  with self.client.session_transaction() as session:
+   session.update(uid=uid,version=0)
+  self.assertEqual(self.client.get('/account').status_code,200)
+  self.login('coach')
+  pending='/account/birthday'
+  for url in ('/','/account','/workouts/plan','/admin/members'):
+   response=self.client.get(url)
+   self.assertEqual((response.status_code,response.location),(302,pending))
+   self.assertEqual(response.headers['Cache-Control'],'private, no-store')
+  response=self.post('/updates/acknowledge',{'version':str(m.site_updates.CURRENT['version'])})
+  self.assertEqual((response.status_code,response.location),(303,pending))
+  page=self.client.get(pending).get_data(as_text=True)
+  self.assertIn('请补填生日',page)
+  self.assertNotIn('主导航',page)
+  self.assertEqual(self.client.post(pending,data={'month':'2','day':'29'}).status_code,400)
+  self.assertEqual(self.post(pending,{'month':'2','day':'30'}).status_code,400)
+  self.assertEqual(self.client.get('/account').location,pending)
+  response=self.post(pending,{'month':'2','day':'29'})
+  self.assertEqual((response.status_code,response.location),(303,'/'))
+  with m.db() as c:
+   self.assertEqual(c.execute('SELECT birthday_md FROM users WHERE id=?',(uid,)).fetchone()[0],'02-29')
+  self.assertEqual(self.client.get('/account').status_code,200)
+  self.post('/logout',{})
+  self.login('coach')
+  self.assertEqual(self.client.get('/').status_code,200)
+ def test_member_can_sign_out_of_the_required_birthday_page(self):
+  member=m.app.test_client()
+  self.join_member(member,complete_birthday=False)
+  self.assertEqual(member.get('/').location,'/account/birthday')
+  member.get('/account/birthday')
+  self.assertEqual(self.post('/logout',{},member).location,'/login')
+  self.assertEqual(member.get('/account/birthday').location,'/login')
  def test_password_recovery(self):
   member=m.app.test_client(); self.join_member(member)
   recovery=m.app.test_client()

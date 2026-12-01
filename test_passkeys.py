@@ -12,7 +12,8 @@ class PasskeyTests(unittest.TestCase):
   self.client=m.app.test_client()
   with m.db() as c:
    self.name='player-'+secrets.token_hex(5);self.email=self.name+'@example.org';self.credential_id=bytes_to_base64url(self.name.encode())
-   self.uid=c.execute('INSERT INTO users(name,real_name,password,email,email_verified) VALUES(?,?,?,?,1)',(self.name,'测试队员',generate_password_hash('examplepass123'),self.email)).lastrowid
+   self.uid=c.execute('INSERT INTO users(name,real_name,password,email,email_verified,birthday_md) VALUES(?,?,?,?,1,?)',
+                      (self.name,'测试队员',generate_password_hash('examplepass123'),self.email,'06-15')).lastrowid
  def csrf(self,client=None):
   with (client or self.client).session_transaction() as s:
    s.setdefault('csrf','csrf-test');return s['csrf']
@@ -51,6 +52,7 @@ class PasskeyTests(unittest.TestCase):
   data={'credential':__import__('json').dumps({'id':self.credential_id,'type':'public-key'})}
   for sign_count,app_client in enumerate((False,True),start=1):
    with self.subTest(app_client=app_client):
+    with m.db() as c:c.execute('UPDATE users SET birthday_md=NULL WHERE id=?',(self.uid,))
     client=m.app.test_client()
     if app_client:client.environ_base['HTTP_USER_AGENT']='Mozilla/5.0 (Android; wv) LingzuApp/1.1.0'
     self.assertEqual(self.post('/passkey/login/options',client=client).status_code,200)
@@ -59,6 +61,8 @@ class PasskeyTests(unittest.TestCase):
     self.assertEqual(response.status_code,200)
     self.assertEqual('Expires=' in response.headers['Set-Cookie'],app_client)
     self.assertEqual(response.headers['Cache-Control'],'private, no-store')
+    self.assertEqual(client.get('/account').location,'/account/birthday')
+    self.assertEqual(self.post('/account/birthday',{'month':'6','day':'15'},client).status_code,303)
     self.assertEqual(client.get('/account').status_code,200)
  def test_removal_is_limited_to_owner_and_requires_password(self):
   self.add_key();self.login()
