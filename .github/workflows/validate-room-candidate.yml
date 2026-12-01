@@ -8,11 +8,29 @@ permissions:
 jobs:
   mobile:
     runs-on: ubuntu-latest
-    container: mcr.microsoft.com/playwright/python:v1.56.1-noble
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python -m venv /tmp/room-browser && /tmp/room-browser/bin/pip install -q -r requirements.txt playwright==1.56.1
-      - run: /tmp/room-browser/bin/python tests/club_room_mobile.py
+      - name: Select a published Playwright Python image
+        id: image
+        run: |
+          python - <<'PY'
+          import json, os, re, urllib.request
+          tags = json.load(urllib.request.urlopen('https://mcr.microsoft.com/v2/playwright/python/tags/list', timeout=20))['tags']
+          releases = json.load(urllib.request.urlopen('https://pypi.org/pypi/playwright/json', timeout=20))['releases']
+          versions = [tag[1:-6] for tag in tags if re.fullmatch(r'v\d+\.\d+\.\d+-noble', tag) and tag[1:-6] in releases]
+          version = max(versions, key=lambda value: tuple(map(int,value.split('.'))))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print('version=' + version, file=out)
+          print('Using Playwright', version)
+          PY
+      - name: Verify the built site with the matching browsers
+        env:
+          PW_VERSION: ${{ steps.image.outputs.version }}
+        run: |
+          docker run --rm --ipc=host -e PW_VERSION -v "$GITHUB_WORKSPACE:/code:ro" -w /code "mcr.microsoft.com/playwright/python:v${PW_VERSION}-noble" bash -ec '
+            python -m venv /tmp/room-browser
+            /tmp/room-browser/bin/pip install -q -r requirements.txt "playwright==$PW_VERSION"
+            /tmp/room-browser/bin/python tests/club_room_mobile.py'
