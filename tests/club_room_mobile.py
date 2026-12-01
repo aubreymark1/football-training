@@ -20,12 +20,13 @@ os.environ.update(TEAM_DATA_DIR=fixture.name, TEAM_SECRET=secrets.token_hex(24),
 import app as club
 from companion_queue import ChatQueue
 from companion_service import create_app
+from site_updates import CURRENT
 
 UA = 'Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 Mobile Safari/537.36 LingzuApp/1.1.0'
 with patch('companion_service.threading.Thread.start'):
     create_app()
 with club.db() as db:
-    uid = db.execute("INSERT INTO users(name,password,tour_seen) VALUES('小林','fixture',1)").lastrowid
+    uid = db.execute("INSERT INTO users(name,password,tour_seen,update_seen) VALUES('小林','fixture',1,?)", (CURRENT['version'],)).lastrowid
     peer = db.execute("INSERT INTO users(name,password,tour_seen) VALUES('小周','fixture',1)").lastrowid
 room = ChatQueue(club.DATA)
 with room.connection() as db:
@@ -63,6 +64,7 @@ async def verify(browser_type, device):
     assert '球场集合 1000' in await page.locator('#room-opening').inner_text()
     assert 'data:image/webp;base64,' in await page.locator('[data-aling-header]').evaluate(
         '(e) => getComputedStyle(e).backgroundImage')
+    await page.wait_for_function("""() => {const box=document.querySelector('#room-opening .sender-group:last-child article:last-child').getBoundingClientRect(); return box.bottom>0 && box.top<innerHeight-75;}""")
     assert not any('/group/messages?' in url for url in requests)
     gate.set()
     await page.locator('[data-group-id="1000"]').wait_for()
@@ -87,8 +89,10 @@ async def verify(browser_type, device):
     await page.locator('[data-group-id="1000"]').wait_for()
     assert await page.locator('#messages [data-group-id]').count() == 24
     assert not any('/group/history?' in url or 'messages?after=0&' in url for url in requests)
-    await page.evaluate('chatScroller().scrollTop=0')
+    top = await page.evaluate("""() => {chatScroller().scrollTop=0; return document.querySelector('[data-group-id="977"]').getBoundingClientRect().top;}""")
     await page.locator('[data-group-id="953"]').wait_for(state='attached')
+    kept = await page.locator('[data-group-id="977"]').evaluate('(e)=>e.getBoundingClientRect().top')
+    assert abs(kept-top) < 5, (top,kept)
     ids = await page.locator('#messages [data-group-id]').evaluate_all('(nodes)=>nodes.map(n=>+n.dataset.groupId)')
     assert ids == list(range(953,1001)), ids
     await page.locator('[data-group-id="997"] .quoted-source').evaluate('(e)=>e.click()')
@@ -102,8 +106,18 @@ async def verify(browser_type, device):
     await page.locator('[data-group-id="321"]').wait_for()
     anchor_after = await page.locator('[data-group-id="321"]').evaluate('(e)=>e.getBoundingClientRect().top')
     assert abs(anchor_after - anchor_before) < 5, (anchor_before, anchor_after)
+    live = await context.new_page()
+    await live.goto(entry)
+    await live.locator('[data-group-id="1000"]').wait_for()
+    await live.evaluate("""window.keptBubble=document.querySelector('[data-group-id="1000"]')""")
+    new_id = room.post(peer, '小周', 'during-reentry', '刚从西大回来')
+    await live.locator(f'[data-group-id="{new_id}"]').wait_for(timeout=8000)
+    assert await live.evaluate("""window.keptBubble === document.querySelector('[data-group-id="1000"]')""")
+    assert await live.locator('#messages [data-group-id]').count() == 25
     assert not errors, errors
     await context.close()
+    with room.connection() as db:
+        db.execute('DELETE FROM messages WHERE id=?', (new_id,))
     await browser.close()
     print(browser_type.name, device, 'first response 8, interactive 24/1000, revisit 24, cold reopen 24, history and reading anchor passed', flush=True)
 

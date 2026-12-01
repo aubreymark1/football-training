@@ -28,3 +28,16 @@
 <button type="button" class="section-link" id="room-older" hidden>更早的消息</button>
 <section id="messages" class="messages" role="log" aria-label="球队群消息" aria-live="polite"{% if opening_groups %} hidden{% endif %}></section>
 <script type="application/json" id="room-entry-data">{{ opening|tojson }}</script>
+{% if opening_groups %}
+<script>
+requestAnimationFrame(() => {
+  const opening = document.getElementById('room-opening');
+  if (!opening) return;
+  const latest = opening.lastElementChild?.lastElementChild;
+  const scroller = matchMedia('(max-width:959px)').matches ? document.scrollingElement : document.getElementById('assistant-scroll');
+  if (latest && !scroller.scrollTop) {
+    scroller.scrollTop += latest.getBoundingClientRect().top - document.querySelector('.agent-heading').getBoundingClientRect().bottom - 6;
+  }
+});
+</script>
+{% endif %}
