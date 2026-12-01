@@ -160,12 +160,21 @@ function actorPost(item) {
     }
     const practice=mine && node.querySelector('.site-practice');
     const quotedPhoto=group.turns.get(question?.quote)?.item;
-    if(practice && question?.hasPhoto) void groupEvidence(practice,question.id);
-    else if(practice && quotedPhoto?.hasPhoto && String(quotedPhoto.member)===owner) void groupEvidence(practice,quotedPhoto.id);
+    if(practice && !practice.dataset.photoId){
+      if(question?.hasPhoto)void groupEvidence(practice,question.id);
+      else if(quotedPhoto?.hasPhoto && String(quotedPhoto.member)===owner)void groupEvidence(practice,quotedPhoto.id);
+    }
     return node;
   } finally {drawingTurn=null;state=previous;}
 }
 async function groupEvidence(form,id) {
+  if(form.dataset.slot!==undefined){
+    if(form.dataset.completed || form.elements.image.files.length || form.dataset.photoId)return;
+    form.dataset.photoId=id;form.elements.image.required=false;
+    form.querySelector('[type="submit"]').hidden=false;
+    void checkPracticeImage(form);
+    return;
+  }
   try {
     const file=await group.transport.evidence(id);
     if(!file || !form.isConnected || form.dataset.completed || !form.elements.image || form.elements.image.files.length) return;
@@ -190,7 +199,7 @@ function renderGroupTurn(item) {
     if(item.hasPhoto) addSentPhoto(bubble,{src:group.transport.imageUrl(item.id),label:item.name+'发的群聊图片'});
     node.append(bubble);messageStamp(node,item.name,item.sentAt);messages.append(node);
     if(mine && item.hasPhoto && !item.body) {
-      const forms=[...messages.querySelectorAll('.site-practice:not([data-completed])')].filter(f=>!f.elements.image.files.length);
+      const forms=[...messages.querySelectorAll('.site-practice:not([data-completed])')].filter(f=>!f.dataset.photoId && !f.elements.image.files.length);
       if(forms.length===1) void groupEvidence(forms[0],item.id);
     }
   }
@@ -275,7 +284,7 @@ function startGroup() {
   if(!assistantView.hidden) void syncGroup(true);
 }
 async function sendToGroup(text,photo,fromCard=false) {
-  if(!group.me || group.sending) return;
+  if(group.sending || !group.transport) return;
   const original=chat.value;
   const quote=fromCard?null:group.quote;
   const prior=group.retry;
@@ -283,6 +292,7 @@ async function sendToGroup(text,photo,fromCard=false) {
   group.retry={text,photo,quote,token};
   group.sending=true;syncComposer();composerNotice();
   try {
+    if(!group.me)applyGroupIdentity(await group.transport.sessionInfo());
     const sent=await group.transport.post(text,photo,token,quote);
     if(window.clubChat && sent?.id){
       pendingAgentNavigation.clear();

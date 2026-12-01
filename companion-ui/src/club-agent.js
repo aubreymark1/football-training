@@ -44,7 +44,7 @@ function asksToSubmitPractice(text) {
   return /(?:提交|补交|上传|登记|填).*(?:训练|记录|练习|打卡)|(?:训练|练习).*(?:帮我|帮忙).*(?:提交|登记|打卡)|(?:帮我|替我).*(?:训练打卡|练习打卡)/.test(text) ||
     /提交|补交|登记|打卡/.test(text) && practiceSport.test(text);
 }
-function clubPractice(text, supplied=null, target) {
+function clubPractice(text, supplied=null, target, slot) {
   const effort=supplied?supplied.effort:text.match(/(?:用力(?:程度|自评)?|RPE)\s*[:：]?\s*(\d{1,2})/i)?.[1];
   const minutes=supplied?supplied.minutes:minutesIn(text);
   const parts=text.match(practiceSport);
@@ -63,26 +63,52 @@ function clubPractice(text, supplied=null, target) {
       <label class="practice-picker"><span>添加截图</span><input type="file" aria-label="训练截图" name="image" accept="image/*" required></label>
     </div></div>
     <label class="field">备注（选填）<textarea name="note" maxlength="500" rows="2">${esc(note)}</textarea></label>
-    <p class="subtle" id="notice-${++uiCount}">发送到群里的消息和图片全队可见。确认后，项目、时长、备注和截图也会出现在队内动态。</p>
+    <p class="subtle" id="notice-${++uiCount}">打卡后，项目、时长、备注和截图会出现在球队动态。</p>
     <div class="actions"><button type="submit" class="smallbtn" aria-describedby="notice-${uiCount}">提交训练记录</button></div>
     <p class="practice-error" data-practice-error role="status" hidden></p>
   </form>`),'filing',target);
   const form=message.querySelector('form');
-  if(supplied?.view==='summary' && sport && minutes && effort){
+  if(slot!==undefined)form.dataset.slot=slot;
+  if(supplied?.photo_id){
+    form.dataset.photoId=supplied.photo_id;
+    form.elements.image.required=false;
+    void checkPracticeImage(form);
+  }
+  if(supplied && (supplied.delivery || supplied.view==='summary')){
     const details=document.createElement('details');
     const summary=document.createElement('summary');
-    summary.textContent=sport+' · '+minutes+' 分钟 · 用力 '+effort+'/10'+(note?' · '+note:'')+'（可修改）';
+    summary.textContent=[sport,minutes && minutes+' 分钟',effort && '用力 '+effort+'/10',note].filter(Boolean).join(' · ') || '更多选项';
     details.append(summary);
     const taskField=form.elements.task.closest('label');
-    const doseRow=form.querySelector('.record-row'),noteField=form.elements.note.closest('label');
-    taskField.before(details);details.append(taskField,doseRow,noteField);
+    taskField.before(details);details.append(taskField);
+    const doseRow=form.querySelector('.record-row');
+    for(const input of doseRow.querySelectorAll('input')){
+      if(input.value)details.append(input.closest('label'));
+    }
+    if(!doseRow.children.length)doseRow.remove();
+    details.append(form.elements.note.closest('label'));
+    if(supplied.photo_id)details.append(form.elements.image.closest('.field'));
     form.dataset.compact='true';
   }
   if(supplied?.log_id){
     const log=document.createElement('input');log.type='hidden';log.name='workout_id';log.value=supplied.log_id;form.append(log);
   }
   form.dataset.source=drawingTurn.id;
-  if(window.clubChat) void window.clubChat.prepareTraining(form,drawingTurn.id,supplied?.task_id);
+  if(window.clubChat){
+    const ready=window.clubChat.prepareTraining(form,drawingTurn.id,supplied?.task_id);
+    if(supplied?.delivery==='apply' && sport && minutes && effort && !supplied.photo_id){
+      const button=form.querySelector('[type="submit"]');
+      const label=form.querySelector('.practice-picker span');
+      label.textContent='选截图并提交';
+      button.hidden=true;
+      form.elements.image.addEventListener('change',async()=>{
+        await ready;
+        if(form.dataset.completed || !form.elements.image.files.length)return;
+        button.hidden=false;
+        if(!button.disabled && form.reportValidity())form.requestSubmit();
+      });
+    }
+  }
   else {
     const button=form.querySelector('[type="submit"]');button.disabled=true;
     group.transport.localReceipt(drawingTurn.id).then(receipt=>{
@@ -126,6 +152,13 @@ async function checkPracticeImage(form) {
   preview.removeAttribute('src');
   error.hidden=true;
   input.setCustomValidity('');
+  if(!file && form.dataset.photoId){
+    const src=group.transport.imageUrl(form.dataset.photoId);
+    preview.src=src;preview.hidden=false;opener.hidden=false;
+    opener.onclick=()=>openCompanionPanel(photoId({src,label:'训练截图'}),opener);
+    label.textContent='更换截图';
+    return true;
+  }
   if(!file) return false;
   try {
     const photo=await readClubPhoto(file);

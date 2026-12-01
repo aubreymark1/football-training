@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from flask import abort, flash, jsonify, redirect, render_template, request, url_for
 import tactics_agent
+from team_access import leads_team
 
 ID = re.compile(r'^[A-Za-z0-9_-]{1,40}$')
 VIDEO_TOPICS = ('热身','拉伸','体能','力量','耐力','跑步','冲刺','灵敏','射门','传球','接球','控球','盘带','防守','进攻','跑位','战术','阵型','逼抢','定位球','角球')
@@ -207,14 +208,11 @@ def list_plans(connection, can_edit):
 
 
 def register(app, *, db, current, login_required, admin_required, now, ai_call, search_web, restricted_request, restricted_output):
-    def can_edit(user):
-        return bool(user and (user['role'] == 'admin' or user['is_captain']))
-
     def editor_required(fn):
         @functools.wraps(fn)
         @login_required
         def wrapped(*args, **kwargs):
-            if not can_edit(current()):
+            if not leads_team(current()):
                 abort(403)
             return fn(*args, **kwargs)
         return wrapped
@@ -287,10 +285,10 @@ def register(app, *, db, current, login_required, admin_required, now, ai_call, 
     def team_plans_view(ident):
         row = get_plan(ident)
         if not row['published']:
-            if can_edit(current()):
+            if leads_team(current()):
                 return redirect(url_for('team_plans_edit', ident=ident))
             abort(404)
-        return render_template('plans_view.html', plan=row, content=json.loads(row['published']), can_edit=can_edit(current()))
+        return render_template('plans_view.html', plan=row, content=json.loads(row['published']), can_edit=leads_team(current()))
 
     @app.get('/plans/<int:ident>/edit')
     @editor_required

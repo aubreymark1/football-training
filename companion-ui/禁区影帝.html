@@ -711,6 +711,8 @@ body.tour-open{overflow:hidden}
 .local-art-zoom button{position:absolute;top:10px;right:10px;width:40px;height:40px;border:0;border-radius:50%;background:#19191be6;color:white;font-size:23px}
 
 
+/* The room composer must receive the first tap as soon as the page appears. */
+@view-transition{navigation:none}
 [hidden]{display:none!important}
 body.agent-active{overflow:hidden}
 body.has-shell main#assistant-view{
@@ -3387,7 +3389,7 @@ function asksToSubmitPractice(text) {
   return /(?:提交|补交|上传|登记|填).*(?:训练|记录|练习|打卡)|(?:训练|练习).*(?:帮我|帮忙).*(?:提交|登记|打卡)|(?:帮我|替我).*(?:训练打卡|练习打卡)/.test(text) ||
     /提交|补交|登记|打卡/.test(text) && practiceSport.test(text);
 }
-function clubPractice(text, supplied=null, target) {
+function clubPractice(text, supplied=null, target, slot) {
   const effort=supplied?supplied.effort:text.match(/(?:用力(?:程度|自评)?|RPE)\s*[:：]?\s*(\d{1,2})/i)?.[1];
   const minutes=supplied?supplied.minutes:minutesIn(text);
   const parts=text.match(practiceSport);
@@ -3406,26 +3408,52 @@ function clubPractice(text, supplied=null, target) {
       <label class="practice-picker"><span>添加截图</span><input type="file" aria-label="训练截图" name="image" accept="image/*" required></label>
     </div></div>
     <label class="field">备注（选填）<textarea name="note" maxlength="500" rows="2">${esc(note)}</textarea></label>
-    <p class="subtle" id="notice-${++uiCount}">发送到群里的消息和图片全队可见。确认后，项目、时长、备注和截图也会出现在队内动态。</p>
+    <p class="subtle" id="notice-${++uiCount}">打卡后，项目、时长、备注和截图会出现在球队动态。</p>
     <div class="actions"><button type="submit" class="smallbtn" aria-describedby="notice-${uiCount}">提交训练记录</button></div>
     <p class="practice-error" data-practice-error role="status" hidden></p>
   </form>`),'filing',target);
   const form=message.querySelector('form');
-  if(supplied?.view==='summary' && sport && minutes && effort){
+  if(slot!==undefined)form.dataset.slot=slot;
+  if(supplied?.photo_id){
+    form.dataset.photoId=supplied.photo_id;
+    form.elements.image.required=false;
+    void checkPracticeImage(form);
+  }
+  if(supplied && (supplied.delivery || supplied.view==='summary')){
     const details=document.createElement('details');
     const summary=document.createElement('summary');
-    summary.textContent=sport+' · '+minutes+' 分钟 · 用力 '+effort+'/10'+(note?' · '+note:'')+'（可修改）';
+    summary.textContent=[sport,minutes && minutes+' 分钟',effort && '用力 '+effort+'/10',note].filter(Boolean).join(' · ') || '更多选项';
     details.append(summary);
     const taskField=form.elements.task.closest('label');
-    const doseRow=form.querySelector('.record-row'),noteField=form.elements.note.closest('label');
-    taskField.before(details);details.append(taskField,doseRow,noteField);
+    taskField.before(details);details.append(taskField);
+    const doseRow=form.querySelector('.record-row');
+    for(const input of doseRow.querySelectorAll('input')){
+      if(input.value)details.append(input.closest('label'));
+    }
+    if(!doseRow.children.length)doseRow.remove();
+    details.append(form.elements.note.closest('label'));
+    if(supplied.photo_id)details.append(form.elements.image.closest('.field'));
     form.dataset.compact='true';
   }
   if(supplied?.log_id){
     const log=document.createElement('input');log.type='hidden';log.name='workout_id';log.value=supplied.log_id;form.append(log);
   }
   form.dataset.source=drawingTurn.id;
-  if(window.clubChat) void window.clubChat.prepareTraining(form,drawingTurn.id,supplied?.task_id);
+  if(window.clubChat){
+    const ready=window.clubChat.prepareTraining(form,drawingTurn.id,supplied?.task_id);
+    if(supplied?.delivery==='apply' && sport && minutes && effort && !supplied.photo_id){
+      const button=form.querySelector('[type="submit"]');
+      const label=form.querySelector('.practice-picker span');
+      label.textContent='选截图并提交';
+      button.hidden=true;
+      form.elements.image.addEventListener('change',async()=>{
+        await ready;
+        if(form.dataset.completed || !form.elements.image.files.length)return;
+        button.hidden=false;
+        if(!button.disabled && form.reportValidity())form.requestSubmit();
+      });
+    }
+  }
   else {
     const button=form.querySelector('[type="submit"]');button.disabled=true;
     group.transport.localReceipt(drawingTurn.id).then(receipt=>{
@@ -3469,6 +3497,13 @@ async function checkPracticeImage(form) {
   preview.removeAttribute('src');
   error.hidden=true;
   input.setCustomValidity('');
+  if(!file && form.dataset.photoId){
+    const src=group.transport.imageUrl(form.dataset.photoId);
+    preview.src=src;preview.hidden=false;opener.hidden=false;
+    opener.onclick=()=>openCompanionPanel(photoId({src,label:'训练截图'}),opener);
+    label.textContent='更换截图';
+    return true;
+  }
   if(!file) return false;
   try {
     const photo=await readClubPhoto(file);
@@ -3775,7 +3810,7 @@ function practiceLabel(form) {
   return [sport,form.elements.minutes.value && form.elements.minutes.value+' 分钟'].filter(Boolean).join(' · ');
 }
 function practiceStatus(form) {
-  if(!form.elements.image.files.length) return '待补截图';
+  if(!form.dataset.photoId && !form.elements.image.files.length) return '待补截图';
   return form.matches(':valid')?'待确认':'待补训练信息';
 }
 function photoId(photo) {
@@ -3802,7 +3837,7 @@ function syncInputTools() {
   const useMic=Boolean(SpeechInput && (!hasContent || activeDictation) && !loadingPhoto);
   micButton.hidden=!useMic;
   sendButton.hidden=useMic;
-  sendButton.disabled=!hasContent || !group.me || Boolean(loadingPhoto || activeDictation || group.sending);
+  sendButton.disabled=!hasContent || !group.transport || Boolean(loadingPhoto || activeDictation || group.sending);
 }
 function finishDictation(cancel=false) {
   if(!activeDictation) return;
@@ -4293,34 +4328,38 @@ function memberActionCard(host,item,action,slot,question,receipts){
   submit.type='button';submit.disabled=true;
   section.append(title);host.append(section);
   let file=null,auto=Boolean(action.direct);
+  const lessonHref='../workouts#lesson='+item.id+'-'+slot;
   if(action.kind==='workout'){
     title.textContent=action.plan.title;
     const list=memberElement('ol');
     for(const row of action.rows)list.append(memberElement('li',row));
     section.append(list);
-    const standalone=action.mode==='session' || (action.has_plan && action.mode!=='append');
-    if(standalone){
-      const href='../workouts#lesson='+item.id+'-'+slot;
-      controls.append(memberLink('单独练这节课',href));
-      if(action.open_now && action.mode!=='preview'){
-        workoutDestinations.set(item.id,href);navigateAgentWorkout(item);
+    if(action.mode==='session'){
+      controls.append(memberLink('去训练场开练',lessonHref));section.append(controls);
+      if(action.open_now){
+        workoutDestinations.set(item.id,lessonHref);navigateAgentWorkout(item);
       }
+      return;
     }
+    if(action.has_plan && !auto && action.mode!=='append')controls.append(memberLink('单独练这节课',lessonHref));
     if(action.mode==='append')submit.textContent='追加到今日计划并开练';
     else if(action.has_plan)submit.textContent='替换今日计划并开练';
     else submit.textContent='保存并开练';
-    if(action.has_plan && action.mode!=='append')section.append(memberElement('p','单独开练会保留已有的今日计划。','subtle'));
-    auto=action.mode==='append' || (action.mode==='replace' && !action.has_plan);
+    auto=action.direct ?? (action.mode==='append' || (action.mode==='replace' && !action.has_plan));
+  }else if(auto){
+    title.textContent={training:'正在登记训练…',profile:'正在更新资料…',moment:'正在更新动态…'}[action.kind];
+    submit.textContent='重试';
   }else if(action.kind==='profile'){
     const field=action.field;
     title.textContent={avatar:'更换我的头像',real_name:'修改我的真实姓名',nickname:'修改我的昵称'}[field];
     if(field==='avatar'){
       const quoted=group.turns.get(question?.quote)?.item;
-      const source=question?.hasPhoto?question:quoted?.hasPhoto && String(quoted.member)===String(group.me.id)?quoted:null;
+      const source=action.photo_id ?? (question?.hasPhoto?question.id:quoted?.hasPhoto && String(quoted.member)===String(group.me.id)?quoted.id:null);
       const preview=memberElement('img');preview.width=64;preview.height=64;preview.alt='所选头像';preview.hidden=!source;
-      if(source)preview.src=group.transport.imageUrl(source.id);
+      if(source)preview.src=group.transport.imageUrl(source);
       const input=memberElement('input');input.type='file';input.accept='image/*';
-      const picker=memberElement('label',source?'另选头像':'选择头像','field');
+      const saveOnPick=action.delivery==='apply';
+      const picker=memberElement('label',saveOnPick?'选择图片作为头像':source?'另选头像':'选择头像','field');
       picker.append(input);section.append(preview,picker);
       let objectUrl=null;
       input.onchange=()=>{
@@ -4328,8 +4367,10 @@ function memberActionCard(host,item,action,slot,question,receipts){
         if(objectUrl)URL.revokeObjectURL(objectUrl);
         objectUrl=file?URL.createObjectURL(file):null;
         preview.hidden=!file&&!source;
-        if(file || source)preview.src=objectUrl || group.transport.imageUrl(source.id);
+        if(file || source)preview.src=objectUrl || group.transport.imageUrl(source);
+        if(file && saveOnPick)void apply(false);
       };
+      if(saveOnPick)submit.hidden=true;
       submit.textContent='使用这张头像';
     }else{
       section.append(memberElement('p',action.value));
@@ -4345,13 +4386,25 @@ function memberActionCard(host,item,action,slot,question,receipts){
     if(action.comment)labels.push('发表评论');
     submit.textContent=labels.join('并');
   }
+  if(auto)submit.hidden=true;
   controls.append(submit);section.append(controls,status);
   function showReceipt(result){
-    const link=memberLink(result.label,result.href);
-    controls.replaceChildren(link);status.textContent=result.text;
-    for(const picker of section.querySelectorAll('label'))picker.hidden=true;
+    const href=action.kind==='workout' && result.href.includes('#ready=')?result.href+'&from='+item.id+'-'+slot:result.href;
+    const link=memberLink(result.label,href);
+    controls.replaceChildren(link);
+    if(action.kind==='workout')status.textContent=result.text;
+    else {title.textContent=result.text;section.replaceChildren(title,controls);}
     if(action.kind==='workout' && action.open_now && auto){
-      workoutDestinations.set(item.id,result.href);navigateAgentWorkout(item);
+      workoutDestinations.set(item.id,href);navigateAgentWorkout(item);
+    }
+  }
+  function showProblem(message,code){
+    status.textContent=message;submit.disabled=false;submit.hidden=false;
+    if(action.kind==='workout' && code===409){
+      controls.replaceChildren(memberLink('单独练这节课',lessonHref));
+      if(action.open_now){workoutDestinations.set(item.id,lessonHref);navigateAgentWorkout(item);}
+    }else if(auto && action.kind!=='workout'){
+      title.textContent={training:'训练还没提交',profile:'资料还没更新',moment:'动态操作未完成'}[action.kind];
     }
   }
   async function apply(go){
@@ -4360,23 +4413,27 @@ function memberActionCard(host,item,action,slot,question,receipts){
       const result=await group.transport.applyAction(item.id,slot,file);
       showReceipt(result);
       if(action.kind==='profile')void syncGroup(true);
-      if(go && action.kind==='workout')location.assign(result.href);
+      if(go && action.kind==='workout')location.assign(controls.querySelector('a').href);
     }catch(error){
-      status.textContent=error.message;submit.disabled=false;
-      if(action.kind==='workout' && error.status===409){
-        controls.replaceChildren(memberLink('查看最新计划','../workouts'));
-      }
+      showProblem(error.message,error.status);
     }
   }
   submit.onclick=()=>apply(true);
+  if(action.outcome && !action.outcome.error){
+    showReceipt(action.outcome);
+    if(action.kind==='profile' && pendingAgentNavigation.has(item.replyTo))void syncGroup(true);
+    return;
+  }
   receipts.then(results=>{
     if(results[slot]){
       showReceipt(results[slot]);
       if(action.kind==='profile' && pendingAgentNavigation.has(item.replyTo))void syncGroup(true);
     }
+    else if(action.outcome?.error)showProblem(action.outcome.error,action.outcome.status);
     else if(auto && pendingAgentNavigation.has(item.replyTo))void apply(false);
+    else if(auto){submit.hidden=false;submit.disabled=false;title.textContent='继续这次操作';}
     else submit.disabled=false;
-  }).catch(error=>{status.textContent=error.message;submit.disabled=false;});
+  }).catch(error=>{status.textContent=error.message;submit.disabled=false;submit.hidden=false;});
 }
 
 function renderAgentTurn(item,question,mine){
@@ -4390,10 +4447,10 @@ function renderAgentTurn(item,question,mine){
         const draw={pitch:clubPitch,week:()=>beginPlan('排一周计划'),nutrition:()=>askFood(''),review:()=>askRecords([])};
         draw[action.component]?.();
       }finally{cardDetail=prior;}
-    }else if(mine && action.kind==='training'){
-      clubPractice('',action,host);
-    }else if(mine && ['workout','moment','profile'].includes(action.kind)){
-      receipts??=group.transport.receipts(item.id);
+    }else if(mine && action.kind==='training' && !action.direct){
+      clubPractice('',action,host,slot);
+    }else if(mine && ['workout','moment','profile','training'].includes(action.kind)){
+      if(action.mode!=='session' && (!action.outcome || action.outcome.error))receipts??=group.transport.receipts(item.id);
       memberActionCard(host,item,action,slot,question,receipts);
     }
   }
@@ -4567,12 +4624,21 @@ function actorPost(item) {
     }
     const practice=mine && node.querySelector('.site-practice');
     const quotedPhoto=group.turns.get(question?.quote)?.item;
-    if(practice && question?.hasPhoto) void groupEvidence(practice,question.id);
-    else if(practice && quotedPhoto?.hasPhoto && String(quotedPhoto.member)===owner) void groupEvidence(practice,quotedPhoto.id);
+    if(practice && !practice.dataset.photoId){
+      if(question?.hasPhoto)void groupEvidence(practice,question.id);
+      else if(quotedPhoto?.hasPhoto && String(quotedPhoto.member)===owner)void groupEvidence(practice,quotedPhoto.id);
+    }
     return node;
   } finally {drawingTurn=null;state=previous;}
 }
 async function groupEvidence(form,id) {
+  if(form.dataset.slot!==undefined){
+    if(form.dataset.completed || form.elements.image.files.length || form.dataset.photoId)return;
+    form.dataset.photoId=id;form.elements.image.required=false;
+    form.querySelector('[type="submit"]').hidden=false;
+    void checkPracticeImage(form);
+    return;
+  }
   try {
     const file=await group.transport.evidence(id);
     if(!file || !form.isConnected || form.dataset.completed || !form.elements.image || form.elements.image.files.length) return;
@@ -4597,7 +4663,7 @@ function renderGroupTurn(item) {
     if(item.hasPhoto) addSentPhoto(bubble,{src:group.transport.imageUrl(item.id),label:item.name+'发的群聊图片'});
     node.append(bubble);messageStamp(node,item.name,item.sentAt);messages.append(node);
     if(mine && item.hasPhoto && !item.body) {
-      const forms=[...messages.querySelectorAll('.site-practice:not([data-completed])')].filter(f=>!f.elements.image.files.length);
+      const forms=[...messages.querySelectorAll('.site-practice:not([data-completed])')].filter(f=>!f.dataset.photoId && !f.elements.image.files.length);
       if(forms.length===1) void groupEvidence(forms[0],item.id);
     }
   }
@@ -4682,7 +4748,7 @@ function startGroup() {
   if(!assistantView.hidden) void syncGroup(true);
 }
 async function sendToGroup(text,photo,fromCard=false) {
-  if(!group.me || group.sending) return;
+  if(group.sending || !group.transport) return;
   const original=chat.value;
   const quote=fromCard?null:group.quote;
   const prior=group.retry;
@@ -4690,6 +4756,7 @@ async function sendToGroup(text,photo,fromCard=false) {
   group.retry={text,photo,quote,token};
   group.sending=true;syncComposer();composerNotice();
   try {
+    if(!group.me)applyGroupIdentity(await group.transport.sessionInfo());
     const sent=await group.transport.post(text,photo,token,quote);
     if(window.clubChat && sent?.id){
       pendingAgentNavigation.clear();

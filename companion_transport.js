@@ -56,6 +56,13 @@
     }
   }
   async function submitTraining(form) {
+    if(form.dataset.slot!==undefined){
+      const fields=new FormData(form);
+      if(form.dataset.photoId)fields.set('photo_message',form.dataset.photoId);
+      const result=await api('group/messages/'+form.dataset.source+'/actions/'+form.dataset.slot,{method:'POST',body:fields});
+      showGroupReceipt(form,result.record);
+      return;
+    }
     const path=form.elements.task.value==='free'?'../free':'../submit/'+encodeURIComponent(form.elements.task.value);
     try {await fetch(path,{method:'POST',credentials:'same-origin',body:new FormData(form)});}
     catch { /* The training service may still have committed the request. */ }

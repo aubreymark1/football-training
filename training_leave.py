@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from flask import abort, flash, redirect, render_template, request, url_for
 
 from team_plans import list_plans
+from team_access import leads_team
 
 TZ = ZoneInfo('Asia/Shanghai')
 
@@ -40,11 +41,8 @@ def init_schema(c):
 
 
 def register(app, *, db, current, login_required, now, week, plans_enabled):
-    def is_manager(user):
-        return user['role']=='admin' or bool(user['is_captain'])
-
     def require_manager():
-        if not is_manager(current()): abort(403)
+        if not leads_team(current()): abort(403)
 
     def get_session(c, session_id):
         row=c.execute('SELECT * FROM training_sessions WHERE id=?',(session_id,)).fetchone()
@@ -60,7 +58,7 @@ def register(app, *, db, current, login_required, now, week, plans_enabled):
     def training_sessions():
         user = current()
         stamp = now()
-        can_manage = is_manager(user)
+        can_manage = leads_team(user)
         with db() as c:
             sessions=c.execute('''SELECT s.*,
                 (SELECT count(*) FROM users u WHERE u.active=1 AND u.deleted=0) members,
@@ -111,7 +109,7 @@ def register(app, *, db, current, login_required, now, week, plans_enabled):
     @app.get('/training-sessions/<int:session_id>')
     @login_required
     def training_session_detail(session_id):
-        uid=current()['id']; can_manage=is_manager(current()); stamp=datetime.datetime.fromisoformat(now())
+        uid=current()['id']; can_manage=leads_team(current()); stamp=datetime.datetime.fromisoformat(now())
         with db() as c:
             session=get_session(c,session_id)
             own=c.execute('SELECT * FROM training_leave_requests WHERE session_id=? AND user_id=?',(session_id,uid)).fetchone()

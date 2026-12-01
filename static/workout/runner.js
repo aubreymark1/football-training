@@ -1,6 +1,6 @@
 import {root, $, spec, units, artwork, setDose, configureTarget, localRead, localWrite, postData} from './moves.js';
 import {clearMedia, showMedia} from './move-media.js';
-import {createRun, restoreRun, draftFor, resultFor, firstPending, elapsedMs, pauseClock,
+import {openLesson, restoreRun, draftFor, resultFor, firstPending, elapsedMs, pauseClock,
   selectSet, beginSet, nextPending, finishSet, closeExercise, endRest, endRun} from './run-session.js';
 
 const clock = seconds => String(Math.floor(seconds / 60)).padStart(2,'0') + ':' + String(seconds % 60).padStart(2,'0');
@@ -10,18 +10,33 @@ export function setupRunner() {
   const key = 'lu:workout:run:' + root.dataset.user;
   const dialog = $('runner'), dial = dialog.querySelector('.run-dial');
   const exercises = $('run-exercises'), sets = $('run-sets');
-  const read = () => restoreRun(localRead(key), row => isTimed(spec(row).unit));
+  function read() {
+    const saved = localRead(key);
+    if (!saved) return [];
+    const {parked=[],...active} = saved;
+    return [active,...parked].map(item => restoreRun(item,row => isTimed(spec(row).unit))).filter(Boolean);
+  }
   const row = () => run.items[run.index];
   const completed = () => run.items.reduce((n,item) => n + item.done.length,0);
-  let run = read(), busy = false, sound, tickId, wakeLock;
+  let [run,...parked] = read();
+  let busy = false, sound, tickId, wakeLock;
 
   function persist() {
-    if (!localWrite(key,run)) $('run-message').textContent = '此浏览器无法保留进度，请在本页完成训练。';
+    const session = run && parked.length ? {...run,parked} : run || null;
+    if (!localWrite(key,session)) $('run-message').textContent = '此浏览器无法保留进度，请在本页完成训练。';
   }
   function refresh() {
     $('resume-box').hidden = !run;
     $('start').hidden = !!run || $('plan-filled').hidden;
     if (run) $('resume-title').textContent = run.title + (run.phase === 'end' ? ' · 待保存' : ' · 进行中');
+    const list = $('parked-runs');
+    list.replaceChildren();
+    for (const previous of parked) {
+      const button = document.createElement('button');
+      button.type='button'; button.className='text-action'; button.textContent='继续「'+previous.title+'」';
+      button.onclick=()=>start(previous);
+      list.append(button);
+    }
   }
   async function wake() {
     if (!navigator.wakeLock || !dialog.open || !run || run.since === null || document.hidden || wakeLock) return;
@@ -186,10 +201,9 @@ export function setupRunner() {
     clearInterval(tickId); tickId=setInterval(tick,250);
   }
   function start(plan) {
-    run=read() || run;
-    if (run) { open(); return; }
-    if (!plan.items.length) return;
-    run=createRun(plan,crypto.randomUUID());
+    if (!plan.items.length || busy) return;
+    const saved=read(), current=run?[run,...parked]:[];
+    [run,...parked]=openLesson(saved.length?saved:current,plan,crypto.randomUUID(),Date.now());
     persist(); open();
   }
   exercises.onclick=event=>{
@@ -208,16 +222,19 @@ export function setupRunner() {
 
   function discardEmpty() {
     if (!confirm('还没有完成的组。结束本次计时？')) return;
-    run=null; persist(); dialog.close(); refresh();
+    run=parked.shift(); persist(); dialog.close(); refresh();
   }
   async function saveLog() {
     if (busy || !run) return;
     if (!completed()) { discardEmpty(); return; }
     endRun(run,Date.now()); persist(); busy=true; render();
+    const saving=run.token;
     try {
       const seconds=Math.min(86400,Math.max(1,Math.round(run.bankedMs/1000)));
       const data=await postData(root.dataset.finish,{payload:JSON.stringify({token:run.token,title:run.title,items:run.items,seconds})});
-      run=null; persist(); location.assign(data.url);
+      const saved=read();
+      [run,...parked]=(saved.length?saved:[run,...parked]).filter(session=>session && session.token!==saving);
+      persist(); location.assign(data.url);
     } catch (err) { $('run-message').textContent=err.message; }
     finally { busy=false; if (run) render(); }
   }
@@ -283,7 +300,7 @@ export function setupRunner() {
   });
   window.addEventListener('storage',event=>{
     if (event.key!==key) return;
-    run=read(); refresh();
+    [run,...parked]=read(); refresh();
     if (!run && dialog.open) dialog.close();
     else if (run && dialog.open) render();
   });

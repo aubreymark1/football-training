@@ -495,7 +495,25 @@ def record_training(tid=None):
     if not sport or not photo or not photo.filename:
         flash('请选择运动类型并上传截图。', 'error')
         return redirect(back)
-    raw = photo.read()
+    current_task = request.form.get('workout_task') if log_id and tid is None else None
+    try:
+        save_training(uid, sport, minutes, effort, note, photo.read(), tid=tid, current_task=current_task, log_id=log_id, source=source)
+    except ValueError as exc:
+        flash(str(exc), 'error')
+        return redirect(back)
+    flash('记录已提交，等待管理员审核。' if tid or current_task else '自主训练已提交，管理员会酌情给分。')
+    return redirect(back if log_id else url_for('home'))
+
+
+def group_training_receipt(uid, source):
+    with db() as c:
+        row = c.execute('''SELECT r.id,r.sport,r.minutes,r.status FROM group_training_receipts g
+                           JOIN records r ON r.id=g.record_id WHERE g.user_id=? AND g.source=?''', (uid, source)).fetchone()
+    return dict(row, label=status_label(row['status'])) if row else None
+
+
+def save_training(uid, sport, minutes, effort, note, raw, *, tid=None, current_task=None, log_id=None, source=None):
+    """Record the same evidence, feed post and workout link for manual and chat submissions."""
     suspect, reason = image_forensics.inspect_upload(raw)
     from PIL import Image, ImageOps
     try:
@@ -505,29 +523,28 @@ def record_training(tid=None):
             im = ImageOps.exif_transpose(image)
             im.thumbnail((2400, 2400))
             im = im.convert('RGB')
-    except Exception:
-        flash('图片无法识别，请上传有效的图片。', 'error')
-        return redirect(back)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError('图片无法识别，请上传有效的图片。') from exc
     filename = secrets.token_hex(20) + '.jpg'
     dest = DATA / 'uploads' / filename
     try:
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
+            if not c.execute('SELECT 1 FROM users WHERE id=? AND active=1 AND deleted=0', (uid,)).fetchone():
+                abort(404)
             if source is not None and c.execute('SELECT 1 FROM group_training_receipts WHERE user_id=? AND source=?', (uid, source)).fetchone():
-                return redirect(back if log_id else url_for('home'))
+                return
             if log_id:
                 recorded = workouts.own_log(c, log_id, uid)['record_id']
                 if recorded:
                     if source is not None:
                         c.execute('INSERT INTO group_training_receipts VALUES(?,?,?)', (uid, source, recorded))
-                    return redirect(back)
-                choice = request.form.get('workout_task')
-                if tid is None and choice:
-                    task = c.execute('SELECT id FROM tasks WHERE id=? AND deleted=0 AND week=?', (choice, week())).fetchone()
-                    if not task:
-                        flash('这项任务已结束或已移除，请重新选择打卡任务。', 'error')
-                        return redirect(back)
-                    tid = task['id']
+                    return
+            if current_task:
+                task = c.execute('SELECT id FROM tasks WHERE id=? AND deleted=0 AND week=?', (current_task, week())).fetchone()
+                if not task:
+                    raise ValueError('这项任务已结束或已移除，请重新选择打卡任务。')
+                tid = task['id']
             im.save(dest, 'JPEG', quality=85)
             record = c.execute('INSERT INTO records(user_id,task_id,sport,minutes,effort,note,image,created,suspect,suspect_reason) VALUES(?,?,?,?,?,?,?,?,?,?)',
                                (uid, tid, sport, minutes, effort, note, filename, now(), suspect, reason))
@@ -539,8 +556,6 @@ def record_training(tid=None):
     except Exception:
         dest.unlink(missing_ok=True)
         raise
-    flash('记录已提交，等待管理员审核。' if tid else '自主训练已提交，管理员会酌情给分。')
-    return redirect(back if log_id else url_for('home'))
 
 
 @app.route('/submit/<int:tid>',methods=['GET','POST'])

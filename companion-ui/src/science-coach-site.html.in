@@ -18,6 +18,8 @@ __SITE_STYLES__
 __HOME_STYLES__
 __MOMENTS_STYLES__
 
+/* The room composer must receive the first tap as soon as the page appears. */
+@view-transition{navigation:none}
 [hidden]{display:none!important}
 body.agent-active{overflow:hidden}
 body.has-shell main#assistant-view{

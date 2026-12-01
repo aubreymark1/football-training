@@ -12,11 +12,10 @@ from werkzeug.exceptions import NotFound
 
 import app as club
 from companion_agent import RoomAgent
-from companion_members import apply_action
+from companion_members import apply_action, training_result
 from companion_provider import completion
-import avatars
 import workouts
-from companion_queue import ChatQueue, MemberQueueFull, QuoteNotFound, RequestConflict
+from companion_queue import ChatQueue, QuoteNotFound, RequestConflict
 from companion_comments import MomentCommenter, provider_ready
 from companion_weekly import WeeklyReporter
 from companion_stickers import STICKERS
@@ -164,8 +163,6 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
             return jsonify(error="找不到引用的群消息。"), 404
         except RequestConflict:
             return jsonify(error="这次发送编号已经用于另一条群消息。"), 409
-        except MemberQueueFull:
-            return jsonify(error="你上一条提问还在排队，请稍后重试。"), 429
         return jsonify(id=message_id), 201
 
     @api.get("/group/messages/<int:message_id>/image")
@@ -184,13 +181,7 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         source = queue.training_source(message_id, uid)
         if source is None:
             abort(404)
-        with club.db() as db:
-            record = db.execute("""SELECT r.id,r.sport,r.minutes,r.status FROM records r
-                                   JOIN group_training_receipts g ON g.record_id=r.id
-                                   WHERE g.user_id=? AND g.source=?""", (uid,source)).fetchone()
-        receipt = dict(record) if record else None
-        if receipt:
-            receipt["label"] = club.status_label(receipt["status"])
+        receipt = club.group_training_receipt(uid,source)
         return jsonify(ticket=club.group_training_signer().dumps([uid,source]),record=receipt)
 
     @api.get('/group/messages/<int:reply>/workout/<int:slot>')
@@ -212,7 +203,13 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         with club.db() as db:
             rows = db.execute('SELECT slot,result FROM companion_member_receipts WHERE user_id=? AND source=?',
                               (uid,proposal['source'])).fetchall()
-        return jsonify({row['slot']:json.loads(row['result']) for row in rows})
+        results = {row['slot']:json.loads(row['result']) for row in rows}
+        for slot, action in enumerate(proposal['actions']):
+            if action['kind']=='training':
+                record = club.group_training_receipt(uid,proposal['source'])
+                if record:
+                    results[slot] = training_result(record)
+        return jsonify(results)
 
     @api.post('/group/messages/<int:reply>/actions/<int:slot>')
     def commit_action(reply,slot):
@@ -221,15 +218,17 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         if not proposal or slot>=len(proposal['actions']):
             abort(404)
         action = proposal['actions'][slot]
-        raw = None
-        if action['kind']=='profile' and action['field']=='avatar':
-            upload = request.files.get('avatar')
-            if upload and upload.filename:
-                raw = upload.stream.read(avatars.MAX_BYTES+1)
-            else:
-                raw = queue.photo(proposal['origin'],uid)
-                if not raw and proposal['quote']:
-                    raw = queue.photo(proposal['quote'],uid)
+        if action['kind']=='training' and 'sport' in request.form:
+            task = request.form.get('task','free')
+            action.update(sport=club.textfield('sport',40),minutes=club.positive('minutes',1,1440),
+                          effort=club.positive('effort',1,10),note=club.textfield('note'),
+                          task_id=None if task=='free' else club.positive('task',1,2**53-1))
+            if 'photo_message' in request.form:
+                action['photo_id'] = club.positive('photo_message',1,2**63-1)
+            upload = request.files.get('image')
+        else:
+            upload = request.files.get('avatar') if action.get('field')=='avatar' else None
+        raw = upload.read() if upload and upload.filename else queue.action_photo(action,uid,proposal['origin'],proposal['quote'])
         try:
             return jsonify(apply_action(club,uid,proposal['source'],slot,action,raw))
         except workouts.PlanConflict as exc:

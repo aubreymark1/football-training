@@ -67,7 +67,7 @@ function practiceLabel(form) {
   return [sport,form.elements.minutes.value && form.elements.minutes.value+' 分钟'].filter(Boolean).join(' · ');
 }
 function practiceStatus(form) {
-  if(!form.elements.image.files.length) return '待补截图';
+  if(!form.dataset.photoId && !form.elements.image.files.length) return '待补截图';
   return form.matches(':valid')?'待确认':'待补训练信息';
 }
 function photoId(photo) {
@@ -94,7 +94,7 @@ function syncInputTools() {
   const useMic=Boolean(SpeechInput && (!hasContent || activeDictation) && !loadingPhoto);
   micButton.hidden=!useMic;
   sendButton.hidden=useMic;
-  sendButton.disabled=!hasContent || !group.me || Boolean(loadingPhoto || activeDictation || group.sending);
+  sendButton.disabled=!hasContent || !group.transport || Boolean(loadingPhoto || activeDictation || group.sending);
 }
 function finishDictation(cancel=false) {
   if(!activeDictation) return;

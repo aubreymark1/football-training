@@ -284,10 +284,7 @@ async function openRoomLesson(lesson){
     const url=new URL('club-agent/group/messages/'+match[1]+'/workout/'+match[2],location.href);
     const response=await fetch(url,{credentials:'same-origin',cache:'no-store'});
     if(!response.ok || response.redirected)throw new Error('这节课只对发起排课的队员开放。');
-    const lessonPlan=await response.json();
-    if(!$('resume-box').hidden){
-      status('还有一场训练进行中。完成后可从群里再次打开「'+lessonPlan.title+'」。');
-    }else runner.start(lessonPlan);
+    runner.start(await response.json());
   }catch(error){status(error.message || '没有读取到这节训练课。');}
 }
 
@@ -296,11 +293,7 @@ const readyRevision=entry.get('ready');
 if(entry.has('lesson'))void openRoomLesson(entry.get('lesson'));
 else if(readyRevision!==null){
   history.replaceState(history.state,'',location.pathname+location.search);
-  if(Number(readyRevision)!==revision || dirty || conflict){
-    status('计划有更新，请核对当前内容再开练。');
-  }else if(!$('resume-box').hidden){
-    status('你还有一场未结束的训练。新课已存入今日计划。');
-  }else{
-    runner.start(plan);
-  }
+  if(Number(readyRevision)===server.revision)runner.start(server);
+  else if(entry.has('from'))void openRoomLesson(entry.get('from'));
+  else status('今日计划已有更新，可从这里打开最新的训练。');
 }else void acceptRoomDraft();
