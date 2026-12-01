@@ -126,7 +126,6 @@ body.has-shell main#assistant-view{
   .messages{padding-top:calc(var(--room-heading) + 3px)}
   .agent-workspace{flex:1 0 auto;overflow:visible}
   .messages .message.bot,.messages .group-human{max-width:min(92%,36rem)}
-  .messages .sender-group.incoming>.group-human{max-width:min(100%,36rem)}
   .messages .message.bot:has(>.card){max-width:100%}
   .composer-zone{position:fixed;inset:auto 0 calc(var(--room-nav) + var(--keyboard-inset,0px));width:100%;padding:4px var(--chat-gutter) 6px;background:transparent;pointer-events:none}
   .composer-zone .composer{max-width:720px;min-height:44px;margin:auto;padding-block:3px}
