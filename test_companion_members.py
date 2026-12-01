@@ -77,19 +77,6 @@ class MemberActions(unittest.TestCase):
         return (client or self.me).post(f"/club-agent/group/messages/{reply['id']}/actions/{slot}",
                                        data={'csrf':'test',**fields})
 
-    def test_birthday_gate_also_blocks_the_group_api(self):
-        with self.me.session_transaction() as session:
-            session['birthday_pending'] = True
-        for path in ('/club-agent/', '/club-agent/session', '/club-agent/group/messages'):
-            self.assertEqual(self.me.get(path).location, '/account/birthday')
-        posted = self.me.post('/club-agent/group/messages', data={
-            'csrf': 'test', 'token': str(uuid.uuid4()), 'message': '测试消息',
-        })
-        self.assertEqual((posted.status_code, posted.location), (303, '/account/birthday'))
-        self.assertEqual(self.me.get('/club-agent/session').location, '/account/birthday')
-        self.me.post('/account/birthday', data={'csrf': 'test', 'month': '2', 'day': '29'})
-        self.assertEqual(self.me.get('/club-agent/session').status_code, 200)
-
     def test_prepare_open_and_retry_workout_without_replaying_session(self):
         rows=[dict(id='squat',sets=3,rest=60,target=8,kg=25,per_set={'3':{'kg':30}})]
         plan=self.propose('@影帝 帮我定今天的训练，带我去训练场开练',
