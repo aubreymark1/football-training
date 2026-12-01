@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import re
 import tempfile
 import unittest
 import uuid
@@ -110,6 +111,27 @@ class MemberActions(unittest.TestCase):
         self.assertIn('href="/football/admin"', room(self.other))
         guest = club.app.test_client().get('/club-agent/', environ_overrides=mount)
         self.assertEqual(guest.location, '/football/login')
+
+    def test_room_html_and_history_respect_the_current_account(self):
+        private = '仅本人能读的积分答复'
+        reply = self.propose('@影帝 我的积分？', call('my_data', section='permissions'), text=private)
+        self.room.post(self.uid, '小林', str(uuid.uuid4()), '西大见 <小周> & 小林', quote=reply['id'])
+        for client in (self.me, self.other):
+            page = client.get('/club-agent/')
+            html = page.get_data(as_text=True)
+            self.assertIn('no-store', page.headers['Cache-Control'])
+            self.assertIn('西大见 &lt;小周&gt; &amp; 小林', html)
+            self.assertIn('data:image/webp;base64,', html)
+            data = json.loads(re.search(r'<script type="application/json" id="room-entry-data">(.*?)</script>', html, re.S)[1])
+            self.assertLessEqual(len(data['feed']['messages']), 24)
+            self.assertEqual(data['session'], client.get('/club-agent/session').json)
+            self.assertEqual(private in html, client is self.me)
+            history = client.get('/club-agent/group/history', query_string={'around': reply['id']})
+            self.assertEqual(private in str(history.json), client is self.me)
+            self.assertIn('no-store', history.headers['Cache-Control'])
+        for query in ('', '?before=0', '?around=wrong', '?before=2&around=2'):
+            self.assertEqual(self.me.get('/club-agent/group/history' + query).status_code, 400)
+        self.assertEqual(club.app.test_client().get('/club-agent/group/history?before=2').status_code, 401)
 
     def test_room_portrait_follows_the_account_photo_and_reset(self):
         def portrait():

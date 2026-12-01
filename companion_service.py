@@ -4,6 +4,9 @@ import json
 import secrets
 import sqlite3
 import threading
+from datetime import datetime
+from itertools import groupby
+from operator import itemgetter
 from uuid import UUID
 
 from flask import Blueprint, Response, abort, jsonify, render_template, request, send_from_directory, session, url_for
@@ -22,6 +25,9 @@ from companion_weekly import WeeklyReporter
 from companion_stickers import STICKERS
 from companion_notices import ClubNotices
 from companion_art import MomentPublisher
+
+
+ROOM_PAGE_SIZE = 24
 
 
 def valid_id(value):
@@ -99,7 +105,13 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
     @api.get("/")
     @club.login_required
     def page():
-        return render_template("agent.html")
+        user = member()
+        identity = room_identity(user)
+        recent = queue.feed(0, member=user["id"], latest=ROOM_PAGE_SIZE)
+        groups = [(sender, list(items)) for sender, items in groupby(recent["messages"][-8:], itemgetter("member"))]
+        return render_template("agent.html", opening={"session": identity, "feed": recent},
+                               opening_groups=groups, portraits={m["id"]: m["avatar"] for m in identity["members"]},
+                               room_clock=lambda ms: datetime.fromtimestamp(ms / 1000, club.TZ).strftime("%H:%M"))
 
     @api.get("/pet-assets/<name>")
     def sprite(name):
@@ -113,9 +125,7 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         response.cache_control.immutable = True
         return response
 
-    @api.get("/session")
-    def connection():
-        user = member()
+    def room_identity(user):
         if "csrf" not in session:
             session["csrf"] = secrets.token_urlsafe(24)
         with club.db() as db:
@@ -130,8 +140,13 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
             avatar = (url_for("avatar_image", uid=uid, v=row["updated_at"]) if row["updated_at"]
                       else url_for("static", filename=f"avatars/chat-{avatars.default_number(uid)}.webp"))
             members.append({"id": uid, "name": row["name"], "avatar": avatar})
-        identity = dict(csrf=session["csrf"], me={"id":user["id"],"name":user["name"]},
-                        members=members, tasks=[dict(row) for row in tasks])
+        return dict(csrf=session["csrf"], me={"id":user["id"],"name":user["name"]},
+                    members=members, tasks=[dict(row) for row in tasks])
+
+    @api.get("/session")
+    def connection():
+        user = member()
+        identity = room_identity(user)
         if request.args.get("include") == "messages":
             return jsonify(session=identity, feed=queue.feed(0, 0, user["id"]))
         return jsonify(identity)
@@ -143,6 +158,17 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         if any(not value.isascii() or not value.isdecimal() or len(value)>18 for value in cursors):
             abort(400)
         return jsonify(queue.feed(int(cursors[0]), int(cursors[1]), user["id"]))
+
+    @api.get("/group/history")
+    def history():
+        uid = member()["id"]
+        if set(request.args) not in ({"before"}, {"around"}):
+            abort(400)
+        key = next(iter(request.args))
+        value = request.args[key]
+        if not value.isascii() or not value.isdecimal() or len(value)>18 or int(value)<1:
+            abort(400)
+        return jsonify(queue.feed(0, member=uid, latest=ROOM_PAGE_SIZE, **{key: int(value)}))
 
     @api.post("/group/messages/<int:message_id>/reactions")
     def react(message_id):

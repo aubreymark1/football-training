@@ -11,9 +11,21 @@
     return data;
   }
   let credentials=null;
+  function historyPage(key,id) {
+    return api('group/history?'+key+'='+encodeURIComponent(id));
+  }
   async function openRoom() {
-    const opening=await api('session?include=messages');
+    const entry=document.getElementById('room-entry-data');
+    const opening=entry?JSON.parse(entry.textContent):await api('session?include=messages');
     credentials=opening.session;
+    const linked=Number(new URLSearchParams(location.search).get('at'));
+    if(Number.isSafeInteger(linked) && linked>0) opening.anchor={id:linked,offset:6};
+    else try{opening.anchor=JSON.parse(sessionStorage.getItem('club-room-reading/'+location.pathname+'/'+credentials.me.id));}catch{}
+    if(opening.anchor?.id>0 && opening.anchor.id<opening.feed.older) {
+      opening.latest=opening.feed.messages.at(-1).id;
+      opening.feed=await historyPage('around',opening.anchor.id);
+    }
+    entry?.remove();
     return opening;
   }
   async function sessionInfo(refresh=false) {
@@ -96,6 +108,7 @@
     const [plan,moves]=await Promise.all([api('../workouts/plan'),catalog]);
     return {plan,moves};
   }
-  window.clubChat={openRoom,sessionInfo,post,react,receipts:id=>api(actionPath(id)),applyAction,feed:(after,changes)=>api('group/messages?after='+after+'&reactions_after='+changes),imageUrl,evidence,prepareTraining,submitTraining,
+  window.clubChat={openRoom,sessionInfo,post,react,receipts:id=>api(actionPath(id)),applyAction,
+    historyBefore:id=>historyPage('before',id),feed:(after,changes)=>api('group/messages?after='+after+'&reactions_after='+changes),imageUrl,evidence,prepareTraining,submitTraining,
     workoutPlan,workoutLogs:(thisWeek=false)=>api('../workouts/logs'+(thisWeek?'?period=this-week':''))};
 })();

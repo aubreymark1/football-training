@@ -210,7 +210,7 @@ __INTERACTION_STYLES__
         <h1><button type="button" class="identity-button" id="identity" aria-haspopup="dialog" aria-controls="companion-panel" aria-expanded="false" aria-label="查看群成员和影帝的状态"><span class="aling-avatar" data-aling-header aria-hidden="true"></span><span class="identity-name liquid-glass"><span id="agent-title">岭足车友会</span></span></button></h1>
     </header>
     <div class="agent-workspace" id="assistant-scroll">
-      <section id="messages" class="messages" role="log" aria-label="球队群消息" aria-live="polite"></section>
+      __ROOM_LOG__
     </div>
     <div class="composer-zone">
         <button type="button" id="mention-pick" class="mention-pick" hidden>@__MASCOT_NAME__</button>

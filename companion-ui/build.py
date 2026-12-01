@@ -121,6 +121,8 @@ def template(room, hosted, strips, transport):
         'START_VIEW': 'agent' if room else 'training', 'AGENT_BODY_CLASS': ' agent-active' if room else '',
         'AGENT_INITIAL': '' if room else ' hidden', 'TRAINING_INITIAL': ' hidden' if room else '',
         'SITE_RAIL': "{% include '_site_rail.html' %}" if hosted else preview_navigation(room),
+        'ROOM_LOG': ("{% include '_room_opening.html' %}" if hosted else
+                     '<section id="messages" class="messages" role="log" aria-label="球队群消息" aria-live="polite"></section>'),
     }
     for key, value in fields.items():
         html = html.replace(f'__{key}__', value)
@@ -135,6 +137,9 @@ def template(room, hosted, strips, transport):
         (STATIC / 'club-room.css').write_text(styles.replace('__BASE_STYLES__','').strip()+'\n')
         (STATIC / 'club-room.js').write_text(transport+'\n'+js)
         links = '\n'.join(f'<link rel="stylesheet" href="{static_url(name)}">' for name in ('style.css','club-room.css'))
+        portrait = data_url(STATIC / 'companion-moments' / 'actor.webp', 'image/webp')
+        links += f'\n<style>[data-aling-header]:empty{{background:center/contain no-repeat url("{portrait}")}}</style>'
+        links += '\n<style>#room-older{align-self:center;margin:calc(var(--room-heading,48px) + 12px) auto 6px}#room-older:not([hidden])~#messages{padding-top:6px}</style>'
         html = head + links + f'\n<link rel="license" href="assets/{VENDOR.name}/THIRD_PARTY_NOTICES.md">' + body
         html = html.replace('__ROOM_SCRIPTS__', f'<script defer src="{static_url("club-room.js")}"></script>')
         return re.sub(r'[ \t]+$', '', html, flags=re.M).rstrip() + '\n'

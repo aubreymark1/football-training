@@ -206,12 +206,20 @@ class ChatQueue:
             row = db.execute('SELECT revision FROM reaction_updates WHERE message_id=?', (message_id,)).fetchone()
             return self.reaction_states(db, [(message_id,row[0] if row else 0)], member)[0]
 
-    def feed(self, after, reactions_after=0, member=None):
+    def feed(self, after, reactions_after=0, member=None, *, latest=None, before=None, around=None):
+        page_size = 100 if latest is None else latest
+        order = "ASC" if latest is None else "DESC"
         with self.connection() as db:
             db.execute("BEGIN")
-            # Deliver the owner's reply with its actual result, including after a page reload.
+            # Deliver the owner's reply together with its actual result, including on reload.
             pending = db.execute('''SELECT min(m.id) FROM member_submissions w JOIN messages q ON q.id=w.source
-                                    JOIN messages m ON m.reply_to=q.id WHERE q.member=?''',(member,)).fetchone()[0]
+                                    JOIN messages m ON m.reply_to=q.id WHERE q.member=?''', (member,)).fetchone()[0]
+            ceiling = min(pending or 2**63-1, before or 2**63-1)
+            if around is not None:
+                following = db.execute('SELECT id FROM messages WHERE id>=? AND id<? ORDER BY id LIMIT 1 OFFSET ?',
+                                       (around, ceiling, page_size//2)).fetchone()
+                if following:
+                    ceiling = following[0] + 1
             rows = db.execute("""SELECT m.id,m.member,m.name,m.body,m.sent_at AS sentAt,m.kind,m.sticker,m.sticker_caption AS stickerCaption,
                             m.photo IS NOT NULL AS hasPhoto,m.reply_to AS replyTo,m.quoted_id AS quote,q.member AS requester,
                             w.week,w.facts,a.post_id AS momentId,
@@ -219,13 +227,26 @@ class ChatQueue:
                          FROM messages m LEFT JOIN messages q ON q.id=m.reply_to
                          LEFT JOIN room_post_sources w ON w.message_id=m.id
                          LEFT JOIN moment_requests a ON a.source=m.reply_to AND m.kind='moment'
-                         WHERE m.id>? AND m.id<? ORDER BY m.id LIMIT 101""", (member,after,pending or 2**63-1)).fetchall()
+                         WHERE m.id>? AND m.id<? ORDER BY m.id """ + order + " LIMIT ?",
+                              (member, after, ceiling, page_size + 1)).fetchall()
+            page = rows[:page_size]
             working = pending or db.execute("SELECT 1 FROM calls WHERE status IN ('queued','running') LIMIT 1").fetchone()
-            changes = db.execute('SELECT message_id,revision FROM reaction_updates WHERE revision>? ORDER BY revision LIMIT 101',
-                                 (reactions_after,)).fetchall()
-            reactions = self.reaction_states(db, changes[:100], member)
+            if latest is None:
+                changes = db.execute('SELECT message_id,revision FROM reaction_updates WHERE revision>? ORDER BY revision LIMIT 101',
+                                     (reactions_after,)).fetchall()
+                more = len(rows)>page_size or len(changes)>100
+                changes = changes[:100]
+                cursor = changes[-1]['revision'] if changes else reactions_after
+            else:
+                cursor = db.execute('SELECT coalesce(max(revision),0) FROM reaction_updates').fetchone()[0]
+                marks = ','.join('?' for row in page)
+                changes = db.execute(f'SELECT message_id,revision FROM reaction_updates WHERE message_id IN ({marks})',
+                                     [row['id'] for row in page]).fetchall() if page else []
+                more = False
+            reactions = self.reaction_states(db, changes, member)
+            context = self.reference_context(db, page, member)
         messages = []
-        for row in rows[:100]:
+        for row in (page if latest is None else reversed(page)):
             item = dict(row)
             payload = item.pop('payload')
             if payload:
@@ -233,9 +254,28 @@ class ChatQueue:
             facts = item.pop('facts')
             if facts:
                 item['facts'] = json.loads(facts)
+            for key in ('quote', 'replyTo'):
+                if item[key] in context:
+                    item['quoteContext' if key == 'quote' else 'replyContext'] = context[item[key]]
             messages.append(item)
-        return {"messages": messages, "more": len(rows)>100 or len(changes)>100, "working": bool(working),
-                "reactions": reactions, "reactionCursor": reactions[-1]['revision'] if reactions else reactions_after}
+        result = {"messages": messages, "more": more, "working": bool(working), "reactions": reactions, "reactionCursor": cursor}
+        if latest is not None:
+            result["older"] = messages[0]["id"] if len(rows)>page_size else None
+        return result
+
+    @staticmethod
+    def reference_context(db, page, member):
+        # A quote or the question behind a card can precede the currently loaded window.
+        references = {row[key] for row in page for key in ('quote', 'replyTo')} - {None} - {row['id'] for row in page}
+        if not references:
+            return {}
+        marks = ','.join('?' for source in references)
+        rows = db.execute(f'''SELECT m.id,m.member,m.name,m.kind,m.quoted_id AS quote,m.photo IS NOT NULL AS hasPhoto,
+                    m.sticker,m.sticker_caption AS stickerCaption,
+                    coalesce(CASE WHEN q.member=? OR json_extract(m.agent_data,'$.private')=0
+                             THEN json_extract(m.agent_data,'$.body') END,m.body) AS body
+                    FROM messages m LEFT JOIN messages q ON q.id=m.reply_to WHERE m.id IN ({marks})''', (member,*references))
+        return {row['id']: dict(row) for row in rows}
 
     def photo(self, message_id, original_for=None):
         with self.connection() as db:

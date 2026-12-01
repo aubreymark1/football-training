@@ -1,0 +1,30 @@
+{% if opening_groups %}
+<section id="room-opening" class="messages" aria-label="最近群消息">
+  {% for sender, items in opening_groups %}
+    {% set mine = sender == opening.session.me.id %}
+    <div class="sender-group{% if not mine %} incoming{% endif %}">
+      {% if not mine %}
+        {% set avatar = portraits.get(sender) if sender is not none else url_for('static', filename='companion-moments/actor.webp') %}
+        <div class="avatar-track" aria-hidden="true"><span class="sender-avatar" data-initial="{{ items[0].name[:1] }}">
+          {% if avatar %}<img class="loaded" src="{{ avatar }}" width="32" height="32" alt="">{% endif %}
+        </span></div>
+      {% endif %}
+      {% for item in items %}
+        {% set clock = room_clock(item.sentAt) %}
+        <article class="message {{ 'bot' if sender is none else 'group-human' }}{% if mine %} is-mine{% endif %}{% if not loop.last and item.sentAt // 60000 == items[loop.index].sentAt // 60000 %} shared-minute{% endif %}" data-opening-id="{{ item.id }}">
+          <div class="room-bubble">
+            {% if loop.first and not mine %}<span class="sender-name">{{ item.name }}</span>{% endif %}
+            {% if item.private %}<small class="message-context">仅你可见</small>{% endif %}
+            {% if item.hasPhoto %}<span class="chat-photo"><img loading="lazy" decoding="async" src="{{ url_for('club_companion.image', message_id=item.id) }}" alt="{{ item.name }}发的群聊图片"></span>{% endif %}
+            <p class="chat-caption" data-time="{{ clock }}">{{ item.body or item.stickerCaption or ('[表情]' if item.sticker else '') }}</p>
+            <time class="bubble-time">{{ clock }}</time>
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% endfor %}
+</section>
+{% endif %}
+<button type="button" class="section-link" id="room-older" hidden>更早的消息</button>
+<section id="messages" class="messages" role="log" aria-label="球队群消息" aria-live="polite"{% if opening_groups %} hidden{% endif %}></section>
+<script type="application/json" id="room-entry-data">{{ opening|tojson }}</script>
