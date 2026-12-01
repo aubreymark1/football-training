@@ -114,7 +114,10 @@ async def verify(browser_type, device):
     await live.locator(f'[data-group-id="{new_id}"]').wait_for(timeout=8000)
     assert await live.evaluate("""window.keptBubble === document.querySelector('[data-group-id="1000"]')""")
     assert await live.locator('#messages [data-group-id]').count() == 25
-    assert not errors, errors
+    # Chromium cancels a native cross-document transition when the destination room opts out.
+    expected_cancel = 'Transition was aborted because of invalid state. ViewTransition opt-in disabled'
+    unexpected = [error for error in errors if error != expected_cancel]
+    assert not unexpected, unexpected
     await context.close()
     with room.connection() as db:
         db.execute('DELETE FROM messages WHERE id=?', (new_id,))
