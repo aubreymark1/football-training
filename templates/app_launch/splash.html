@@ -1,0 +1,40 @@
+<template id="club-launch-template">
+  <div id="club-launch" aria-hidden="true">
+    <style>{% include 'app_launch/motion.css' %}</style>
+    <div class="launch-curtain"></div>
+    <div class="launch-drive">{% include 'app_launch/car.svg' %}</div>
+  </div>
+</template>
+<script>
+  (() => {
+    // A new WebView has its own page session. The login redirect and all later pages share it.
+    try {
+      if (sessionStorage.getItem('lu_car_launch')) return;
+      sessionStorage.setItem('lu_car_launch', '1');
+    } catch (unavailableStorage) {
+      return;
+    }
+    const navigation = performance.getEntriesByType('navigation')[0];
+    if (document.hidden || document.referrer || (navigation && navigation.type !== 'navigate')
+        || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    const template = document.getElementById('club-launch-template');
+    const launch = template.content.querySelector('#club-launch');
+    template.parentNode.replaceChild(template.content, template);
+
+    function finish() {
+      if (!launch.isConnected) return;
+      clearTimeout(deadline);
+      document.removeEventListener('visibilitychange', finish);
+      window.removeEventListener('pagehide', finish);
+      launch.remove();
+      launch.dispatchEvent(new Event('club-launch-end'));
+    }
+
+    const deadline = setTimeout(finish, 1500);
+    launch.querySelector('.launch-curtain').addEventListener('animationend', finish, {once: true});
+    launch.addEventListener('click', finish, {once: true});
+    document.addEventListener('visibilitychange', finish, {once: true});
+    window.addEventListener('pagehide', finish, {once: true});
+  })();
+</script>

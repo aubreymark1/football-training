@@ -18,6 +18,9 @@
     <script src="{{ url_for('static',filename='site.js') }}" defer></script>
   </head>
   <body class="{{ 'has-shell' if me else 'is-guest' }} {% block body_class %}{% endblock %}">
+    {% if request.endpoint in ('home', 'login') and request.method == 'GET' and is_android_app() %}
+      {% include 'app_launch/splash.html' %}
+    {% endif %}
     {% block backdrop %}{% endblock %}
     {% set here=request.endpoint %}
     {% macro mark(on) %}{% if on %}aria-current="page"{% endif %}{% endmacro %}
