@@ -1,14 +1,14 @@
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
 CODE_SIGN_STYLE = Automatic
-CURRENT_PROJECT_VERSION = 1
+CURRENT_PROJECT_VERSION = 2
 GENERATE_INFOPLIST_FILE = YES
-INFOPLIST_KEY_CFBundleDisplayName = 岭足
+INFOPLIST_KEY_CFBundleDisplayName = Lingzu
 INFOPLIST_KEY_NSCameraUsageDescription = 拍摄你选择上传的训练打卡或球队动态照片。
 INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES
 INFOPLIST_KEY_UILaunchScreen_Generation = YES
 INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
 INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
-MARKETING_VERSION = 1.0
+MARKETING_VERSION = 1.0.1
 PRODUCT_BUNDLE_IDENTIFIER = site.lingnanunited.football
 PRODUCT_NAME = $(TARGET_NAME)
 SUPPORTED_PLATFORMS = iphoneos iphonesimulator
