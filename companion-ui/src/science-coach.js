@@ -107,9 +107,11 @@ function bot(text, block = '', expression = 'reply', target = cardDetail || mess
   (shared?roomSenderGroup(drawingTurn):target).append(message);
   const nextForm=message.querySelector('form');
   if(nextForm && !nextForm.matches('.site-practice')) {
-    for(const form of messages.querySelectorAll('form[data-form="'+nextForm.dataset.form+'"]')) {
+    const selector='form[data-form="'+nextForm.dataset.form+'"]';
+    for(const form of (historyContainer || messages).querySelectorAll(selector)) {
       if(form!==nextForm) retire(form);
     }
+    if(historyContainer && messages.querySelector(selector)) retire(nextForm);
   }
   mountClubContent(message);
   if(!shared && !drawingTurn) {

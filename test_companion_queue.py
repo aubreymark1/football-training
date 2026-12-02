@@ -72,6 +72,37 @@ def wait_until(condition, timeout=15):
 
 
 class QueueSemantics(unittest.TestCase):
+    def test_tail_backfill_restore_and_live_updates_have_independent_cursors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            room = ChatQueue(Path(directory))
+            for i in range(1,81):
+                room.post(1, '小林', str(i), f'训练 {i}', quote=2 if i==80 else None)
+            room.react(8, 1, '⚽', True)
+            revision = room.react(78, 1, '⚽', True)['revision']
+            def ids(page):
+                return [item['id'] for item in page['messages']]
+            tail = room.feed(0, member=1, latest=24)
+            self.assertEqual(ids(tail), list(range(57,81)))
+            self.assertEqual((tail['older'], tail['more'], tail['reactionCursor']), (57, False, revision))
+            self.assertEqual([item['id'] for item in tail['reactions']], [78])
+            self.assertEqual(tail['messages'][-1]['quoteContext']['body'], '训练 2')
+            room.post(1, '小林', 'new', '刚到')
+            room.react(8, 1, '⚽', False)
+            live = room.feed(80, revision, 1)
+            self.assertEqual(ids(live), [81])
+            self.assertEqual(live['reactions'][0]['items'], [])
+            collected = ids(tail)
+            page = tail
+            while page['older']:
+                page = room.feed(0, member=1, latest=24, before=page['older'])
+                collected = ids(page) + collected
+            self.assertEqual(collected, list(range(1,81)))
+            around = room.feed(0, member=1, latest=24, around=17)
+            self.assertEqual(len(ids(around)), 24)
+            self.assertIn(17, ids(around))
+            self.assertEqual(around['reactions'][0]['id'], 8)
+            self.assertIn(1, ids(room.feed(0, member=1, latest=24, around=1)))
+
     def test_reactions_sync_on_old_messages_and_survive_retries_and_reopening(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)

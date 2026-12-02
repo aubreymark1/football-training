@@ -1,12 +1,17 @@
 """Authenticated HTTP entry for the team's shared room."""
 import io
 import json
+import re
 import secrets
 import sqlite3
 import threading
+from datetime import datetime
+from itertools import groupby
+from operator import itemgetter
 from uuid import UUID
 
 from flask import Blueprint, Response, abort, jsonify, render_template, request, send_from_directory, session, url_for
+from markupsafe import Markup, escape
 from PIL import Image, ImageOps, UnidentifiedImageError
 from werkzeug.exceptions import NotFound
 
@@ -22,6 +27,58 @@ from companion_weekly import WeeklyReporter
 from companion_stickers import STICKERS
 from companion_notices import ClubNotices
 from companion_art import MomentPublisher
+
+
+ROOM_PAGE_SIZE = 24
+EMPHASIS_TOKENS = re.compile(r"\\([\\*_\x60])|(\x60+)(?=[^\x60\r\n])[^\r\n]*?\2(?!\x60)|\*+|_+|\r?\n")
+
+
+def opening_emphasis(text):
+    """Match the client emphasis rules and escape every piece of message text."""
+    stack = [('', [])]
+    end = 0
+
+    def close(matched):
+        marker, parts = stack.pop()
+        output = stack[-1][1]
+        if matched:
+            tag = 'em' if len(marker) == 1 else 'strong'
+            output.append(Markup(f'<{tag}>') + Markup('').join(parts) + Markup(f'</{tag}>'))
+        else:
+            output.append(escape(marker))
+            output.extend(parts)
+
+    for token in EMPHASIS_TOKENS.finditer(text):
+        start = token.start()
+        stack[-1][1].append(escape(text[end:start]))
+        end = token.end()
+        marker = token[0]
+        if marker.endswith('\n'):
+            while len(stack) > 1:
+                close(False)
+        if token[1] or token[2] or marker.endswith('\n'):
+            stack[-1][1].append(escape(token[1] or marker))
+            continue
+        char = marker[0]
+        before = text[start - 1] if start else ' '
+        after = text[end] if end < len(text) else ' '
+        if len(marker) > 3 or (char == '_' and before.isalnum() and after.isalnum()):
+            stack[-1][1].append(escape(marker))
+            continue
+        remaining = len(marker)
+        if not before.isspace():
+            while len(stack) > 1 and stack[-1][0][0] == char and remaining >= len(stack[-1][0]):
+                remaining -= len(stack[-1][0])
+                close(True)
+        if remaining and after.isspace():
+            stack[-1][1].append(escape(char * remaining))
+        elif remaining:
+            for size in ((1, 2) if remaining == 3 else (remaining,)):
+                stack.append((char * size, []))
+    stack[-1][1].append(escape(text[end:]))
+    while len(stack) > 1:
+        close(False)
+    return Markup('').join(stack[0][1])
 
 
 def valid_id(value):
@@ -99,7 +156,14 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
     @api.get("/")
     @club.login_required
     def page():
-        return render_template("agent.html")
+        user = member()
+        identity = room_identity(user)
+        recent = queue.feed(0, member=user["id"], latest=ROOM_PAGE_SIZE)
+        groups = [(sender, list(items)) for sender, items in groupby(recent["messages"][-8:], itemgetter("member"))]
+        return render_template("agent.html", opening={"session": identity, "feed": recent},
+                               opening_groups=groups, portraits={m["id"]: m["avatar"] for m in identity["members"]},
+                               opening_emphasis=opening_emphasis,
+                               room_clock=lambda ms: datetime.fromtimestamp(ms / 1000, club.TZ).strftime("%H:%M"))
 
     @api.get("/pet-assets/<name>")
     def sprite(name):
@@ -113,9 +177,7 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         response.cache_control.immutable = True
         return response
 
-    @api.get("/session")
-    def connection():
-        user = member()
+    def room_identity(user):
         if "csrf" not in session:
             session["csrf"] = secrets.token_urlsafe(24)
         with club.db() as db:
@@ -130,8 +192,13 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
             avatar = (url_for("avatar_image", uid=uid, v=row["updated_at"]) if row["updated_at"]
                       else url_for("static", filename=f"avatars/chat-{avatars.default_number(uid)}.webp"))
             members.append({"id": uid, "name": row["name"], "avatar": avatar})
-        identity = dict(csrf=session["csrf"], me={"id":user["id"],"name":user["name"]},
-                        members=members, tasks=[dict(row) for row in tasks])
+        return dict(csrf=session["csrf"], me={"id":user["id"],"name":user["name"]},
+                    members=members, tasks=[dict(row) for row in tasks])
+
+    @api.get("/session")
+    def connection():
+        user = member()
+        identity = room_identity(user)
         if request.args.get("include") == "messages":
             return jsonify(session=identity, feed=queue.feed(0, 0, user["id"]))
         return jsonify(identity)
@@ -143,6 +210,17 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         if any(not value.isascii() or not value.isdecimal() or len(value)>18 for value in cursors):
             abort(400)
         return jsonify(queue.feed(int(cursors[0]), int(cursors[1]), user["id"]))
+
+    @api.get("/group/history")
+    def history():
+        uid = member()["id"]
+        if set(request.args) not in ({"before"}, {"around"}):
+            abort(400)
+        key = next(iter(request.args))
+        value = request.args[key]
+        if not value.isascii() or not value.isdecimal() or len(value)>18 or int(value)<1:
+            abort(400)
+        return jsonify(queue.feed(0, member=uid, latest=ROOM_PAGE_SIZE, **{key: int(value)}))
 
     @api.post("/group/messages/<int:message_id>/reactions")
     def react(message_id):
