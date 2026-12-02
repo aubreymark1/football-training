@@ -617,6 +617,18 @@ class Flow(unittest.TestCase):
   self.assertEqual(result.location,'/login')
   self.assertIn('Max-Age=0',result.headers['Set-Cookie'])
 
+ def test_car_launch_only_on_android_entry_pages(self):
+  launch=b'id="club-launch-template"'
+  self.assertNotIn(launch,self.client.get('/login').data)
+  self.login('coach')
+  self.assertNotIn(launch,self.client.get('/').data)
+  android=m.app.test_client()
+  android.environ_base['HTTP_USER_AGENT']='Mozilla/5.0 (Linux; Android; wv) LingzuApp/1.1.0'
+  self.assertIn(launch,android.get('/',follow_redirects=True).data)
+  self.login('coach',android)
+  self.assertIn(launch,android.get('/').data)
+  self.assertNotIn(launch,android.get('/account').data)
+
  def test_android_reopen_and_device_logout(self):
   ua='Mozilla/5.0 (Linux; Android 17; wv) Mobile Safari/537.36 LingzuApp/1.1.0'
   entrance={'Sec-Fetch-Mode':'navigate','Sec-Fetch-Dest':'document','Sec-Fetch-Site':'none'}
