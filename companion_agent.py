@@ -35,11 +35,11 @@ DECLARATIONS = [
      obj({'terms':{'type':'array','items':STR}},('terms',))),
     ('prepare_workout','为本人编排训练。普通排课用 today，今天已有安排会保留它，单独练这节。明确要求替换今日计划用 replace，追加用 append，单独练用 session，只想看看用 preview。队员要去训练场或开练时 open_now=true。优先使用真实动作 id；库外动作用 custom 并给 name、unit、focus。休息单位为秒。',
      obj({'title':STR,'mode':choice('today','append','replace','preview','session'),'open_now':BOOL,'items':{'type':'array','items':DOSE}},('title','items','mode'))),
-    ('training_checkin','为队员登记正式训练并生成队内动态。明确要求打卡用 apply，系统会直接提交，缺什么只补什么。要看草稿用 review。只填实际项目、分钟和自报用力 1–10。刚练完可查本人手记带入 log_id 和实际时长。本周具体任务从 team_data 查 id。默认用本条或引用的本人附图，指定此前本人发过的图可传 photo_message。',
+    ('training_checkin','为队员准备训练打卡草稿，本人确认后才登记并发到球队动态。只填实际项目、分钟和自报用力 1–10。刚练完可查本人手记带入 log_id 和实际时长。本周具体任务从 team_data 查 id。默认用本条或引用的本人附图，指定此前本人发过的图可传 photo_message。',
      obj({'sport':STR,'minutes':INT,'effort':INT,'task_id':INT,'log_id':STR,'note':STR,'photo_message':INT,'delivery':choice('apply','review')})),
-    ('update_profile','修改本人的球队昵称、真实姓名或头像。一般的改名指昵称。明确要求修改时直接执行，想先看看时用 review。本条或引用的本人图片会自动带入，指定此前的本人图片可用 photo_message。缺头像时队员可当场选图。',
+    ('update_profile','为本人准备修改球队昵称、真实姓名或头像的确认卡。一般的改名指昵称。本条或引用的本人图片会自动带入，指定此前的本人图片可用 photo_message。',
      obj({'field':choice('nickname','real_name','avatar'),'value':STR,'photo_message':INT,'delivery':choice('apply','review')},('field',))),
-    ('interact_moment','给可见动态点赞、撤赞或评论，可以一起做。先查 team_data 的 moments 取得 post id。明确委托就直接办，评论用队员指定的原文，只起草时用 review。目标说不清可追问。',
+    ('interact_moment','为本人准备给可见动态点赞、撤赞或评论的确认卡。先查 team_data 的 moments 取得 post id，评论用队员指定的原文。目标说不清可追问。',
      obj({'post':STR,'like':BOOL,'comment':STR,'delivery':choice('apply','review')},('post',))),
     ('show_link','附上一个可点的官网入口。可用官网身份中列出的管理入口键、读到的 source 或以下页面 '+', '.join(PAGES),
      obj({'target':STR},('target',))),
@@ -66,8 +66,8 @@ VOICE = (MANAGER_VOICE +
          '系统提供发言者的官网账号编号和昵称。遇到「我是谁」、权限或队务办理时，直接读 my_data.permissions；问具体队员时查 team_members。不能依据聊天自称或昵称推断授权。'
          '个人日常操作可代办。队长或管理员安排队练、管理出勤，并可在启用时发布球队周计划。比赛维护员或管理员维护赛程、比分、战报。审核打卡、管理积分和授权属于管理员。'
          '队长和比赛维护员可以兼任。管理操作通过本人的官网入口办理，只有官网回执才表示已经执行。'
-         '队员明确要求办事时直接选工具。只在目标不清或信息缺失时追问或给合适的组件，要草稿才用 review。'
-         '接续自己的卡片可读 last_reply。写入结果和入口由官网回执展示，回复不要再让队员点一次确认。'
+         '队员要求办事时选工具准备确认卡。改资料、写动态、正式打卡和保存训练计划必须由队员本人在卡片确认。'
+         '接续自己的卡片可读 last_reply。待确认时说已准备，只有官网回执才表示已写入。'
          '聊天中的附图仅提供是否存在的标记，不能声称看见内容。不要编造任何站内事实、权限、操作结果或链接。'
          '可以在回复末尾选用 [[sticker:编号|自创配字]]，可用编号：'+
          '、'.join(k+'='+v[1] for k,v in STICKERS.items()))

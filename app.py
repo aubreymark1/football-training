@@ -473,6 +473,8 @@ def record_training(tid=None):
     log_id = request.form.get('workout_id')
     source = None
     if 'group_ticket' in request.form:
+        if request.form.get('confirm') != '1':
+            abort(400)
         try:
             signed = group_training_signer().loads(request.form['group_ticket'])
         except BadSignature:

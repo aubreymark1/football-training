@@ -73,15 +73,16 @@
     }
   }
   async function submitTraining(form) {
+    const fields=new FormData(form);
+    fields.set('confirm','1');
     if(form.dataset.slot!==undefined){
-      const fields=new FormData(form);
       if(form.dataset.photoId)fields.set('photo_message',form.dataset.photoId);
       const result=await api('group/messages/'+form.dataset.source+'/actions/'+form.dataset.slot,{method:'POST',body:fields});
       showGroupReceipt(form,result.record);
       return;
     }
     const path=form.elements.task.value==='free'?'../free':'../submit/'+encodeURIComponent(form.elements.task.value);
-    try {await fetch(path,{method:'POST',credentials:'same-origin',body:new FormData(form)});}
+    try {await fetch(path,{method:'POST',credentials:'same-origin',body:fields});}
     catch { /* The training service may still have committed the request. */ }
     const draft=await api('group/messages/'+form.dataset.source+'/training');
     if(!draft.record) throw new Error('网站还没有这条记录，请核对字段后重试。');
@@ -99,6 +100,7 @@
     const {csrf}=await sessionInfo();
     const data=new FormData();
     data.append('csrf',csrf);
+    data.append('confirm','1');
     if(file)data.append('avatar',file);
     return api(actionPath(id)+'/'+slot,{method:'POST',body:data});
   }

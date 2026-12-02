@@ -309,6 +309,8 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         proposal = queue.member_actions(reply,uid)
         if not proposal or slot>=len(proposal['actions']):
             abort(404)
+        if request.form.get('confirm') != '1':
+            return jsonify(error='请在卡片上确认这项操作。'), 400
         action = proposal['actions'][slot]
         if action['kind']=='training' and 'sport' in request.form:
             task = request.form.get('task','free')
