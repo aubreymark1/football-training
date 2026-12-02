@@ -454,8 +454,8 @@ function handle(text,photo=null) {
 const composer=document.getElementById('composer');
 const sendButton=composer.querySelector('.send-message');
 const agentNav=document.getElementById('agent-nav');
-const trainingNav=document.getElementById('training-nav');
-const momentsNav=document.getElementById('moments-nav');
+const trainingNav=document.getElementById('guide-nav-home');
+const momentsNav=document.getElementById('guide-nav-moments');
 const agentTitle=document.getElementById('agent-title');
 const touchInput=matchMedia('(pointer:coarse)');
 const mobileRoom=matchMedia('(max-width:959px)');
@@ -504,7 +504,7 @@ new ResizeObserver(()=>{
   if(follow && !atEndOfChat()) chatScroller().scrollTop=chatScroller().scrollHeight;
 }).observe(composer.parentElement);
 function selectNav(link,animate){
-  const previous=link.parentElement.querySelector('[aria-current="page"]');
+  const previous=link.parentElement.querySelector(':scope > a[aria-current="page"]');
   if(previous===link)return;
   const previousMark=previous?.querySelector('.nav-selection');
   const from=previousMark?.getBoundingClientRect();

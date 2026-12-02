@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 
+from jinja2 import Environment, FileSystemLoader
 from PIL import Image, ImageOps
 
 
@@ -82,6 +83,19 @@ def static_url(name):
     return f'../static/{name}?v={digest}'
 
 
+def preview_navigation(room):
+    preview = {
+        'endpoint': 'club_companion.page' if room else 'home',
+        'links': {'/': '#training', '/moments': '#moments', '/club-agent/': '#agent' if room else ACTOR+'.html'},
+        'crest': data_url(STATIC / 'brand/logo-96.png', 'image/png'),
+        'club_icon': data_url(STATIC / 'brand/car-club.png', 'image/png'),
+        'avatar': data_url(STATIC / 'avatars/chat-1.webp', 'image/webp'),
+    }
+    env = Environment(loader=FileSystemLoader(ROOT / 'templates'), autoescape=True,
+                      trim_blocks=True, lstrip_blocks=True)
+    return env.get_template('_site_rail.html').render(nav_preview=preview, me={'name':'本机队员','role':'member'})
+
+
 def template(room, hosted, strips, transport):
     html = (SRC / 'science-coach-site.html.in').read_text()
     scripts = ('aling-motion', 'club-agent', 'room-workouts', 'chat-interactions',
@@ -106,11 +120,8 @@ def template(room, hosted, strips, transport):
         'PAGE_TITLE': '岭足车友会' if room else '本周训练', 'MASCOT_NAME': ACTOR,
         'START_VIEW': 'agent' if room else 'training', 'AGENT_BODY_CLASS': ' agent-active' if room else '',
         'AGENT_INITIAL': '' if room else ' hidden', 'TRAINING_INITIAL': ' hidden' if room else '',
-        'TRAINING_CURRENT': '' if room else ' aria-current="page"', 'AGENT_CURRENT': ' aria-current="page"' if room else '',
-        'AGENT_LINK': '#agent' if room else ACTOR+'.html',
+        'SITE_RAIL': "{% include '_site_rail.html' %}" if hosted else preview_navigation(room),
     }
-    for key, filename in [('CREST','brand/logo-96.png'),('GROUP_ICON','brand/car-club.png')]:
-        fields[key] = static_url(filename) if hosted else data_url(STATIC / filename, 'image/png')
     for key, value in fields.items():
         html = html.replace(f'__{key}__', value)
 
@@ -118,7 +129,6 @@ def template(room, hosted, strips, transport):
         html = re.sub(r'<main class="wide" id="training-view"[^>]*>.*?</main>', '<main id="training-view" hidden></main>', html, count=1, flags=re.S)
         html = re.sub(r'<main id="preview-moments".*?</main>', '', html, count=1, flags=re.S)
         html = html.replace('<body class="has-shell', f'<body data-club-live data-card-runtime="assets/{VENDOR.name}/runtime.js" class="has-shell', 1)
-        html = html.replace('href="#training"', 'href="../"').replace('href="#moments"', 'href="../moments"')
         html = html.replace('href="https://lingnanunited.site/football/', 'href="../')
         head, styles = html.split('<style>', 1)
         styles, body = styles.split('</style>', 1)

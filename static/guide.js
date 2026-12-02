@@ -5,7 +5,7 @@
   const STEPS = [
     { title: '第 1 步 · 每周任务', body: '这里列出本周的必做和附加任务。必做任务没完成，这一周会扣 10 分；附加任务每完成 1 项加积分。', target: '#guide-tasks' },
     { title: '第 2 步 · 提交训练记录', body: '练完点任务右侧的「去提交」，选择运动类型、填写时长和主观用力，再上传截图。管理员审核通过后才算完成。', target: '.required-block .task-go, .home-grid .module, #guide-records' },
-    { title: '第 3 步 · 积分商城', body: '底部「积分」里可以用积分兑换球队礼品，申请后由管理员线下交付。', target: '#guide-nav-rewards' },
+    { title: '第 3 步 · 积分商城', body: '进入「球队」，打开「积分商城」即可用积分兑换球队礼品，申请后由管理员线下交付。', target: '#guide-nav-team' },
     { title: '第 4 步 · 球队概览', body: '「球队」页有积分排名。排名后 20% 会被标出来，当周需要额外完成 1 项附加训练。', target: '#guide-nav-team' },
     { title: '第 5 步 · 可以开始了', body: '完成训练后记得提交记录。想再看一遍，可以在「账号」里重新打开这个引导。', target: '' }
   ];

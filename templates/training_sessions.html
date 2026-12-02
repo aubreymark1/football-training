@@ -5,7 +5,7 @@
   <link rel="stylesheet" href="{{ url_for('static',filename='training-leave.css') }}">
 {% endblock %}
 {% block content %}
-  <a class="back" href="{{ url_for('team') }}">球队</a>
+  <a class="back" href="{{ url_for('home') }}">训练</a>
   <header class="training-hub-heading">
     <h1>集体训练</h1>
     {% if plans_enabled %}<a class="section-link" href="#weekly-plans">每周训练计划 <span aria-hidden="true">↓</span></a>{% endif %}

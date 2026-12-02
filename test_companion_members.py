@@ -92,6 +92,25 @@ class MemberActions(unittest.TestCase):
             self.assertEqual('本人的权限说明' in message['body'],client is self.me)
         self.assertEqual(club.app.test_client().get('/club-agent/session?include=messages').status_code,401)
 
+    def test_room_navigation_uses_the_mounted_site_and_signed_in_account(self):
+        mount = {'SCRIPT_NAME': '/football'}
+        def room(client):
+            response = client.get('/club-agent/', environ_overrides=mount)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn('no-store', response.headers['Cache-Control'])
+            return response.get_data(as_text=True)
+
+        page = room(self.me)
+        for path in ('/', '/matches', '/moments', '/team', '/account'):
+            self.assertIn(f'href="/football{path}"', page)
+        self.assertIn('action="/football/logout"', page)
+        self.assertNotIn('href="/football/admin"', page)
+        with club.db() as db:
+            db.execute("UPDATE users SET role='admin' WHERE id=?", (self.other_uid,))
+        self.assertIn('href="/football/admin"', room(self.other))
+        guest = club.app.test_client().get('/club-agent/', environ_overrides=mount)
+        self.assertEqual(guest.location, '/football/login')
+
     def test_room_portrait_follows_the_account_photo_and_reset(self):
         def portrait():
             members = self.other.get('/club-agent/session').json['members']
