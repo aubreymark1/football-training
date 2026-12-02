@@ -9,6 +9,34 @@ export function createRun(plan, token) {
   };
 }
 
+function sameLesson(run, plan) {
+  if (run.title !== plan.title || run.items.length !== plan.items.length) return false;
+  const fields = ['id','name','focus','part','unit','sets','target','kg','rest'];
+  return run.items.every((row,i) => {
+    const next = plan.items[i];
+    if (!fields.every(key => row[key] === next[key])) return false;
+    for (let set=1; set<=row.sets; set++) {
+      if (!['target','kg','rest'].every(key => row.per_set?.[set]?.[key] === next.per_set?.[set]?.[key])) return false;
+    }
+    return true;
+  });
+}
+
+// Only the first session owns a running clock. Prior sessions keep their set times and results.
+export function openLesson(sessions, plan, token, now) {
+  const [current,...paused] = sessions;
+  if (current && sameLesson(current,plan)) return sessions;
+  const existing = paused.find(session => sameLesson(session,plan));
+  const next = existing || createRun(plan,token);
+  const others = paused.filter(session => session !== existing);
+  if (current && (current.since !== null || current.bankedMs || Object.keys(current.drafts).length ||
+      current.closed.length || current.items.some(item => item.done.length))) {
+    pauseClock(current,now);
+    others.unshift(current);
+  }
+  return [next,...others];
+}
+
 const entryKey = (index, set) => index + '/' + set;
 
 export function draftFor(run, index = run.index, set = run.set) {

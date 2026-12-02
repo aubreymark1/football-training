@@ -18,7 +18,7 @@ from pathlib import Path
 from flask import Flask
 from PIL import Image
 
-from companion_queue import ChatQueue, MemberQueueFull, RequestConflict
+from companion_queue import ChatQueue, RequestConflict
 
 
 ROOT = Path(__file__).resolve().parent
@@ -164,7 +164,7 @@ class QueueSemantics(unittest.TestCase):
             message=room.post(1,"A","first","@影帝 你好")
             self.assertEqual(message,room.post(1,"A","first","@影帝 你好"))
             with self.assertRaises(RequestConflict):room.post(1,"A","first","edited")
-            with self.assertRaises(MemberQueueFull):room.post(1,"A","later","@影帝 在吗")
+            room.post(1,"A","later","@影帝 再补一句")
             room.post(1,"A","plain","影帝这个名字不错")
             room.claim()
             room.post(2,"B","rest","@影帝 嗨")
@@ -174,8 +174,8 @@ class QueueSemantics(unittest.TestCase):
             thread=threading.Thread(target=room.serve,args=(respond,stop));thread.start()
             try:
                 wait_until(lambda:not room.feed(0)["working"])
-                self.assertEqual(answered,["B：嗨"])
-                self.assertEqual([r["kind"] for r in room.feed(0)["messages"]],["text","text","text","error","text"])
+                self.assertEqual(answered,["A：再补一句","B：嗨"])
+                self.assertEqual([r["kind"] for r in room.feed(0)["messages"]],["text","text","text","text","error","text","text"])
             finally:
                 stop.set();room.wake.set();thread.join(4)
 

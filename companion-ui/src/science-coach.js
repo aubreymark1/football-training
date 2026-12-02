@@ -97,10 +97,14 @@ function bot(text, block = '', expression = 'reply', target = cardDetail || mess
   message.dataset.pose=expression;
   if(text) {
     const paragraph=document.createElement('p');
-    appendAssistantEmphasis(paragraph,text);message.append(paragraph);
+    appendAssistantEmphasis(paragraph,text);
+    if(shared) {
+      const bubble=document.createElement('div');bubble.className='room-bubble';
+      paragraph.className='chat-caption';bubble.append(paragraph);message.append(bubble);
+    } else message.append(paragraph);
   }
   if(block) message.insertAdjacentHTML('beforeend',block);
-  target.append(message);
+  (shared?roomSenderGroup(drawingTurn):target).append(message);
   const nextForm=message.querySelector('form');
   if(nextForm && !nextForm.matches('.site-practice')) {
     for(const form of messages.querySelectorAll('form[data-form="'+nextForm.dataset.form+'"]')) {
@@ -108,7 +112,7 @@ function bot(text, block = '', expression = 'reply', target = cardDetail || mess
     }
   }
   mountClubContent(message);
-  if(!shared) {
+  if(!shared && !drawingTurn) {
     headerAling(expression,{play:expression!=='focus',settle:expression!=='focus'});
     message.scrollIntoView({block:'nearest'});
   }
@@ -372,7 +376,7 @@ function handle(text,photo=null) {
     bot('先离场并暂停运动，尽快让医生评估。如果症状严重或加重，立即寻求紧急医疗帮助。恢复训练和比赛请遵循医护人员的指导。',card('头部撞击后出现不适',`<p class="lede">${urlLink('concussion')}</p>`),'focus');return;
   }
   if (/伤痛|疼痛影响|膝盖疼|脚踝疼/.test(text)) {
-    bot('先暂停引起疼痛的训练，请专业人员评估身体状况。确认可以恢复训练后，我可以根据你得到的限制重排计划。','','focus');return;
+    bot('先暂停引起疼痛的训练，请专业人员评估后再恢复。','','focus');return;
   }
   if(text.startsWith('确认训练复盘：')) {
     const list=recordsIn(text);
@@ -434,18 +438,18 @@ function handle(text,photo=null) {
     askLesson({goal:goalIn(text),minutes:minutesIn(text),experience});return;
   }
   if(/你是谁|介绍自己|你叫什么|who are you|你会什么/i.test(text)){
-    bot(`队里叫我${mascotName}。你管传球，我负责找机位。`,'','reply');
+    bot(`队里叫我${mascotName}，赛程和训练都归我记。`,'','reply');
     return;
   }
   if (/^(?:(?:禁区)?影帝[，,、\s]*)?(?:在吗|在不在|出来)[?？!！。\s]*$/.test(text)){
-    bot('在。裁判看着呢，这次我站稳了。','','reply');
+    bot('在，场边呢。','','reply');
     return;
   }
   if(/^(嗨|嘿|你好|hello|hey|hi)[！!。.\s]*$/i.test(text)){
-    bot('我在。球还没从隔壁院子捡回来。','','reply');
+    bot('在，场边呢。','','reply');
     return;
   }
-  bot('把比赛时间、能练的时段或想提升的项目发到群里，我可以按这些条件往下排。');
+  bot('你想练哪项？');
 }
 const composer=document.getElementById('composer');
 const sendButton=composer.querySelector('.send-message');
@@ -454,14 +458,26 @@ const trainingNav=document.getElementById('training-nav');
 const momentsNav=document.getElementById('moments-nav');
 const agentTitle=document.getElementById('agent-title');
 const touchInput=matchMedia('(pointer:coarse)');
+const mobileRoom=matchMedia('(max-width:959px)');
 const keyboardViewport=window.visualViewport;
-const clubNavHeight=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--nav-h'));
 let composing=false;
 let trainingScroll=0;
 let conversationScroll=0;
 
+// The Android app's pull-to-refresh reads the document scroll position.
+function chatScroller(){
+  return mobileRoom.matches ? document.scrollingElement : assistantScroll;
+}
+function chatReadingTop(){
+  return assistantView.querySelector('.agent-heading').getBoundingClientRect().bottom;
+}
+function readFromMessage(node){
+  const scroller=chatScroller();
+  scroller.scrollTop+=node.getBoundingClientRect().top-chatReadingTop()-6;
+}
 function atEndOfChat(){
-  return assistantScroll.scrollHeight-assistantScroll.clientHeight-assistantScroll.scrollTop<2;
+  const scroller=chatScroller();
+  return scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<3;
 }
 function syncComposer(){
   if(assistantView.hidden) return;
@@ -469,16 +485,24 @@ function syncComposer(){
   chat.style.height='';
   chat.style.height=chat.scrollHeight+'px';
   syncInputTools();
-  if(nearEnd) assistantScroll.scrollTop=assistantScroll.scrollHeight;
+  if(nearEnd && !atEndOfChat()) chatScroller().scrollTop=chatScroller().scrollHeight;
 }
 function syncViewport(){
   if(assistantView.hidden) return;
   const nearEnd=atEndOfChat();
   const height=keyboardViewport?.scale===1?keyboardViewport.height:innerHeight;
   document.body.style.setProperty('--agent-viewport',Math.floor(height)+'px');
-  document.body.classList.toggle('chat-keyboard',touchInput.matches && innerHeight-height>=clubNavHeight);
-  if(nearEnd) assistantScroll.scrollTop=assistantScroll.scrollHeight;
+  const inset=Math.max(0,innerHeight-height-(keyboardViewport?.offsetTop || 0));
+  document.body.style.setProperty('--keyboard-inset',Math.round(inset)+'px');
+  document.body.classList.toggle('chat-keyboard',touchInput.matches && document.activeElement===chat);
+  if(nearEnd && !atEndOfChat()) chatScroller().scrollTop=chatScroller().scrollHeight;
 }
+new ResizeObserver(()=>{
+  if(!mobileRoom.matches || assistantView.hidden)return;
+  const follow=atEndOfChat();
+  assistantView.style.setProperty('--chat-bottom-inset',composer.parentElement.offsetHeight+'px');
+  if(follow && !atEndOfChat()) chatScroller().scrollTop=chatScroller().scrollHeight;
+}).observe(composer.parentElement);
 function selectNav(link,animate){
   const previous=link.parentElement.querySelector('[aria-current="page"]');
   if(previous===link)return;
@@ -513,7 +537,7 @@ function renderRoute(event){
   const wasAgent=!assistantView.hidden;
   if(showAgent&&!wasAgent) trainingScroll=window.scrollY;
   if(!showAgent&&wasAgent){
-    conversationScroll=assistantScroll.scrollTop;
+    conversationScroll=chatScroller().scrollTop;
     finishDictation();
     chat.blur();
   }
@@ -530,7 +554,7 @@ function renderRoute(event){
     syncComposer();
     if(!wasAgent){
       window.scrollTo(0,0);
-      assistantScroll.scrollTop=conversationScroll;
+      chatScroller().scrollTop=conversationScroll;
     }
     if(!mode && !companionPanel.open && (!wasAgent || !event)) {
       if(!touchInput.matches) chat.focus({preventScroll:true});
@@ -551,9 +575,15 @@ chat.addEventListener('input',()=>{
 });
 chat.addEventListener('compositionstart',()=>{composing=true;});
 chat.addEventListener('compositionend',()=>{composing=false;});
-chat.addEventListener('blur',()=>{composing=false;});
-sendButton.addEventListener('mousedown',event=>{
-  if(event.button===0&&document.activeElement===chat) event.preventDefault();
+chat.addEventListener('focus',syncViewport);
+chat.addEventListener('blur',()=>{composing=false;syncViewport();});
+assistantView.addEventListener('mousedown',event=>{
+  if(event.button!==0 || document.activeElement!==chat) return;
+  const control=event.target.closest('button,a,summary,.quotable');
+  // Blurring on a touch-generated mousedown can move the control before WebKit dispatches its click.
+  if(control && (control===sendButton || (touchInput.matches && (composer.contains(control) || messages.contains(control))))) {
+    event.preventDefault();
+  }
 });
 composer.addEventListener('click',event=>{
   if(event.target!==chat&&!event.target.closest('button,input')) chat.focus({preventScroll:true});

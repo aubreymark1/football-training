@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import avatars
 import moments
 import workouts
+from team_access import leads_team, manages_matches
 from werkzeug.exceptions import NotFound
 
 
@@ -16,6 +17,20 @@ PAGES = {
     'sessions': ('队练安排', '../training-sessions'), 'tasks': ('本周任务', '../'),
     'team': ('球队', '../team')
 }
+
+MEMBER_FIELDS = '''u.id,u.name,u.role,u.is_captain,
+    EXISTS(SELECT 1 FROM match_managers m WHERE m.user_id=u.id) AS match_manager'''
+
+
+def member_roles(row):
+    roles = []
+    if row['role']=='admin':
+        roles.append('管理员')
+    if row['is_captain']:
+        roles.append('队长')
+    if row['match_manager']:
+        roles.append('比赛维护员')
+    return roles or ['普通队员']
 
 
 def string(value, limit, label, *, optional=False):
@@ -69,6 +84,7 @@ class MemberTurn:
     room: object
     source: object
     requested_revision: int
+    actor: object
     private: bool = False
     actions: list = field(default_factory=list)
     links: dict = field(default_factory=dict)
@@ -81,6 +97,46 @@ class MemberTurn:
     def link(self, key, label, href):
         self.links[key] = {'label': label, 'href': href}
         return key
+
+    @property
+    def management(self):
+        row = self.actor
+        links = {}
+        if leads_team(row):
+            links['team_sessions'] = ('安排队练、查看请假和确认出勤','../training-sessions')
+            links['match_attendance'] = ('查看比赛请假、确认比赛出勤','../matches')
+            if self.club.plans_enabled():
+                links['weekly_plans'] = ('编辑和发布球队周计划','../training-sessions#weekly-plans')
+        if manages_matches(row,row['match_manager']):
+            links['fixtures'] = ('维护赛程、比分、战报与出场名单','../matches')
+        if row['role']=='admin':
+            links['training_review'] = ('审核训练打卡','../admin/review')
+            links['manage_members'] = ('管理球队成员及授权','../admin/members')
+            links['admin'] = ('球队管理后台','../admin')
+        return links
+
+    def team_members(self, query='', role=None):
+        self.private = True
+        query = string(query,40,'队内昵称',optional=True)
+        roles={'captain':'队长','match_manager':'比赛维护员','admin':'管理员','member':'普通队员'}
+        if role and role not in roles:
+            raise ValueError('未知球队身份。')
+        can_view_assignments = self.actor['role']=='admin'
+        if role and not can_view_assignments:
+            return {'负责岗位':roles[role],'说明':'官网的全队授权名单由管理员查看。可查本人权限。'}
+        with self.club.db() as c:
+            rows=c.execute(f'''SELECT {MEMBER_FIELDS} FROM users u WHERE u.active=1 AND u.deleted=0
+                               AND instr(u.name,?) ORDER BY u.name''',(query,)).fetchall()
+        people=[]
+        for row in rows:
+            person={'账号编号':row['id'],'昵称':row['name']}
+            if can_view_assignments or row['id']==self.uid:
+                assigned=member_roles(row)
+                if role and roles[role] not in assigned:
+                    continue
+                person['身份']=assigned
+            people.append(person)
+        return {'队员':people,'授权名单可见':can_view_assignments}
 
     def team_data(self, section, query='', start=None, end=None):
         query = string(query, 80, '关键词', optional=True)
@@ -129,6 +185,9 @@ class MemberTurn:
 
     def personal_data(self, section):
         self.private = True
+        if section=='permissions':
+            return {'账号编号':self.uid,'昵称':self.actor['name'],'身份':member_roles(self.actor),
+                    '可在官网办理':{key:label for key,(label,_) in self.management.items()}}
         if section == 'last_reply':
             previous = self.room.last_member_reply(self.uid,self.source['id'])
             if not previous:
@@ -164,27 +223,25 @@ class MemberTurn:
         raise ValueError('未知的个人资料。')
 
     def stage(self, kind, args):
-        if any(a['kind']==kind and (kind!='profile' or a['field']==args.get('field')) for a in self.actions):
+        if kind!='moment' and any(a['kind']==kind and (kind!='profile' or a['field']==args.get('field')) for a in self.actions):
             raise ValueError('这项操作已准备好。')
         if kind == 'workout':
             mode = args['mode']
-            if mode not in ('append','replace','preview','session') or type(args.get('open_now',False)) is not bool:
+            if mode not in ('today','append','replace','preview','session') or type(args.get('open_now',False)) is not bool:
                 raise ValueError('请指定训练课的保存方式。')
             plan = workouts.normalize(args)
             if not plan['items']:
                 raise ValueError('训练课需要至少一个动作。')
             base = self.personal_data('plan')
+            if mode=='today':
+                mode = 'session' if base['items'] else 'replace'
             if mode=='append' and len(base['items'])+len(plan['items'])>40:
                 raise ValueError('加入后将超过每课 40 个动作。')
-            action = dict(plan=plan,mode=mode,revision=self.requested_revision,has_plan=bool(base['items']),
+            action = dict(plan=plan,mode=mode,revision=self.requested_revision,has_plan=bool(base['items']),direct=False,
                           open_now=args.get('open_now',False),
                           rows=[dose_description(item) for item in plan['items']])
         elif kind == 'training':
             action = {k:string(args[k],n,k,optional=True) for k,n in [('sport',40),('note',500)] if k in args}
-            view = args.get('view','form')
-            if view not in ('form','summary'):
-                raise ValueError('未知的训练登记组件。')
-            action['view'] = view
             for key, high in [('minutes',1440),('effort',10),('task_id',2**53-1)]:
                 if key in args:
                     action[key] = integer(args[key],1,high,key)
@@ -194,6 +251,8 @@ class MemberTurn:
                     log = workouts.own_log(c,log_id,self.uid)
                 action['log_id'] = log_id
                 action.setdefault('minutes',max(1,(log['seconds']+59)//60))
+                if not action.get('sport'):
+                    action['sport'] = log['title'][:40]
             if 'task_id' in action:
                 with self.club.db() as c:
                     if not c.execute('SELECT 1 FROM tasks WHERE id=? AND week=? AND deleted=0',
@@ -223,16 +282,38 @@ class MemberTurn:
                 raise ValueError('请指定对这条动态的操作。')
         else:
             raise ValueError('未知操作。')
-        if kind in ('profile','moment'):
+        if kind in ('training','profile','moment'):
             delivery = args.get('delivery','review')
             if delivery not in ('apply','review'):
                 raise ValueError('未知的提交方式。')
-            action['direct_requested'] = delivery == 'apply'
+            if kind=='training' or action.get('field')=='avatar':
+                selected = args.get('photo_message')
+                if selected is not None:
+                    selected = integer(selected,1,self.source['id'],'图片消息')
+                photo_id = self.room.member_photo_id(self.uid, self.source['id'], self.source['quoted_id'], selected)
+                action['photo_id'] = photo_id
+            action['delivery'] = 'review'
+            action['direct'] = False
         self.private = True
+        if kind=='moment':
+            for existing in self.actions:
+                if existing['kind']=='moment' and existing['post']==action['post']:
+                    if 'comment' not in existing or 'comment' not in action or existing['comment']==action['comment']:
+                        existing.update(action)
+                        return '已合并同一条动态上的操作。'
         self.actions.append(dict(kind=kind,**action))
-        return '已为当前队员准备好操作；实际结果以官网回执为准。'
+        if kind=='training':
+            missing = [label for key,label in (('sport','项目'),('minutes','分钟'),('effort','用力'),('photo_id','截图'))
+                       if not action.get(key)]
+            if missing:
+                return {'待补':missing,'说明':'请在卡片补齐后确认提交。'}
+        return '已准备好，等队员在卡片确认。'
 
     def show_link(self, key):
+        entry = self.management.get(key)
+        if entry:
+            self.private = True
+            self.link(key,*entry)
         if key in PAGES:
             self.link(key,*PAGES[key])
         if key not in self.links:
@@ -243,8 +324,22 @@ class MemberTurn:
         return '已附上官网入口。'
 
 
-def apply_action(club, uid, source, slot, action, raw_avatar=None):
+def training_result(record):
+    return dict(text=f"{record['sport']} · {record['minutes']} 分钟 · {record['label']}",
+                label='查看这条训练动态',href='../moments/'+str(record['id']),record=record)
+
+
+def apply_action(club, uid, source, slot, action, raw_photo=None):
     """The receipt and its effects commit together, including a like + comment."""
+    if action['kind']=='training':
+        record = club.group_training_receipt(uid,source)
+        if not record:
+            if not raw_photo or not all(action.get(key) for key in ('sport','minutes','effort')):
+                raise ValueError('请补齐本次训练信息和截图。')
+            club.save_training(uid,action['sport'],action['minutes'],action['effort'],action.get('note',''),raw_photo,
+                               current_task=action.get('task_id'),log_id=action.get('log_id'),source=source)
+            record = club.group_training_receipt(uid,source)
+        return training_result(record)
     receipt_sql = 'SELECT result FROM companion_member_receipts WHERE user_id=? AND source=? AND slot=?'
     key = (uid, source, slot)
     image = None
@@ -253,7 +348,7 @@ def apply_action(club, uid, source, slot, action, raw_avatar=None):
             prior = c.execute(receipt_sql,key).fetchone()
         if prior:
             return json.loads(prior['result'])
-        image = avatars.prepare_avatar(raw_avatar)
+        image = avatars.prepare_avatar(raw_photo)
     with club.db() as c:
         c.execute('BEGIN IMMEDIATE')
         if not c.execute('SELECT 1 FROM users WHERE id=? AND active=1 AND deleted=0',(uid,)).fetchone():
@@ -265,7 +360,7 @@ def apply_action(club, uid, source, slot, action, raw_avatar=None):
         if kind == 'profile':
             field = action['field']
             if field=='avatar':
-                avatars.save_avatar(c,uid,image,club.now())
+                avatars.save_avatar(c,uid,image)
                 message = '你的头像已更新。'
             else:
                 avatars.save_name(c,uid,'name' if field=='nickname' else 'real_name',action['value'])
@@ -274,11 +369,12 @@ def apply_action(club, uid, source, slot, action, raw_avatar=None):
         elif kind == 'workout':
             plan = action['plan']
             base = workouts.plan_for(c,uid)
-            if base['revision']!=action['revision']:
-                raise workouts.PlanConflict('今日计划已经改过，去训练场核对后可以重新请影帝排课。')
-            if action['mode']=='append' and base['items']:
-                plan = workouts.normalize(dict(title=base['title'],items=base['items']+plan['items']))
-            revision = workouts.save_plan(c,uid,plan,action['revision'])
+            if action['mode']=='append':
+                if base['items']:
+                    plan = workouts.normalize(dict(title=base['title'],items=base['items']+plan['items']))
+            elif base['revision']!=action['revision']:
+                raise workouts.PlanConflict('今日计划刚有更新，可以单独开练这节课。')
+            revision = workouts.save_plan(c,uid,plan,base['revision'])
             result = dict(text='「'+plan['title']+'」已存入今日计划。',label='去训练场开练',
                           href='../workouts#ready='+str(revision))
         elif kind == 'moment':

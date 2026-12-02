@@ -27,10 +27,10 @@ let nextPetReaction = 0;
 let alingRestTimer;
 let poseRevision=0;
 
-function alingSprite(action = 'idle') {
+function alingSprite(action = 'idle', standalone = false) {
   const [sheet,row,rest,label] = alingActions[action];
   return `<span class="aling-sprite" data-aling="${action}" role="img" aria-label="${label}" style="--sprite-col:${rest}">
-    <img src="${alingStrips[sheet][row]}" alt="" draggable="false" aria-hidden="true">
+    <img loading="lazy" decoding="async" src="${alingStrips[sheet][row][standalone ? 1 : 0]}" alt="" draggable="false" aria-hidden="true">
   </span>`;
 }
 function playAling(sprite) {
@@ -56,7 +56,7 @@ async function headerAling(action = 'idle', {play = false, settle = false} = {})
   const revision=++poseRevision;
   if(assistantView.hidden) return;
   const [sheet,row]=alingActions[action];
-  const url=alingStrips[sheet][row];
+  const url=alingStrips[sheet][row][0];
   if(!decodedStrips.has(url)) {
     const image=new Image();
     image.src=url;
@@ -85,7 +85,7 @@ function restingAling() {
   if(messages.querySelector('[data-remote-state="running"]')) return 'think';
   if(messages.querySelector('.site-practice:not([data-completed])')) return 'filing';
   if(messages.querySelector('.fields button[type="submit"]:enabled')) return 'think';
-  if(messages.lastElementChild?.dataset.pose==='focus') return 'focus';
+  if(lastRoomMessage()?.dataset.pose==='focus') return 'focus';
   return 'idle';
 }
 function alingDraft() {

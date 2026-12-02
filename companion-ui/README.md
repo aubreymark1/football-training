@@ -10,6 +10,6 @@
 
 ## 重新构建
 
-安装仓库的 Python 依赖后，在仓库根目录执行 `python companion-ui/build.py`。命令生成官网使用的 `agent.html` 和两份可本地打开的预览，共用同目录的 `pet-assets`。本机构建不需要球队账号或模型密钥。
+安装仓库的 Python 依赖后，在仓库根目录执行 `python companion-ui/build.py`。命令生成官网入口 `agent.html`、可缓存的 `static/club-room.css` 和 `static/club-room.js`，以及两份可本地打开的预览。官网在互动卡片进入视野时加载 GenUI。两份预览仍内嵌运行时，与官网共用 `pet-assets`。本机构建不需要球队账号或模型密钥。
 
 替换动态图文原画后，运行 `python companion-ui/artwork/render_moments.py` 编码高清图和缩略图，此步使用 WebP 编码器 `cwebp`。更新动作表后先运行页面构建生成动作条，再用 `python companion-ui/artwork/render_stickers.py` 更新贴纸，最后重新构建页面。

@@ -14,7 +14,7 @@ def provider_ready():
     return bool(key and endpoint.startswith('https://'))
 
 
-def completion(messages, *, tools=None, effort=None):
+def completion(messages, *, tools=None, effort=None, json_output=False):
     endpoint, model, key = settings()
     if not key:
         raise ValueError('尚未配置 AI 服务。')
@@ -23,6 +23,8 @@ def completion(messages, *, tools=None, effort=None):
     payload = {'model':model, 'messages':messages}
     if tools:
         payload['tools'] = tools
+    if json_output:
+        payload['response_format'] = {'type':'json_object'}
     if urlsplit(endpoint).hostname == 'api.deepseek.com':
         payload['thinking'] = {'type':'enabled' if effort else 'disabled'}
         if effort:

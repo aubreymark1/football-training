@@ -3,6 +3,7 @@ import datetime
 from zoneinfo import ZoneInfo
 from flask import abort, flash, redirect, render_template, request, url_for
 from training_leave import leave_deadline, submitted_on_time
+from team_access import leads_team
 
 TZ=ZoneInfo('Asia/Shanghai')
 
@@ -69,7 +70,7 @@ def account_data(c, uid, stamp):
 
 def register(app, *, db, current, login_required, now):
     def manager():
-        u=current();return u['role']=='admin' or bool(u['is_captain'])
+        return leads_team(current())
 
     def get_game(c,mid):
         game=c.execute('SELECT * FROM matches WHERE id=?',(mid,)).fetchone()

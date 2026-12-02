@@ -6,17 +6,17 @@ import sqlite3
 import threading
 from uuid import UUID
 
-from flask import Blueprint, Response, abort, jsonify, request, send_from_directory, session
+from flask import Blueprint, Response, abort, jsonify, request, send_from_directory, session, url_for
 from PIL import Image, ImageOps, UnidentifiedImageError
 from werkzeug.exceptions import NotFound
 
 import app as club
-from companion_agent import RoomAgent
-from companion_members import apply_action
-from companion_provider import completion
 import avatars
+from companion_agent import MANAGER_VOICE, RoomAgent
+from companion_members import apply_action, training_result
+from companion_provider import completion
 import workouts
-from companion_queue import ChatQueue, MemberQueueFull, QuoteNotFound, RequestConflict
+from companion_queue import ChatQueue, QuoteNotFound, RequestConflict
 from companion_comments import MomentCommenter, provider_ready
 from companion_weekly import WeeklyReporter
 from companion_stickers import STICKERS
@@ -34,11 +34,7 @@ def valid_id(value):
 def club_reply(history, question):
     if club.restricted_ai_request(question):
         return club.AI_REFUSAL
-    role = (
-        "你是岭足车友会的禁区影帝，球技看当天，嘴硬全年无休。像刚踢完野球还没脱鞋的队友一样接话。"
-        "群友扔梗时敢反串、装懂、甩个包袱就跑。可以说「这脚他妈是给停车场送的吧」或者承认自己才是笑话。"
-        "盯住球场上具体的动作和道具，不替别人编黑料，不拿身份、身体特征或伤病当笑点。"
-        "球迷闲聊可以短到只发一张图。正经问题就利落回答，遇到伤病收梗。"
+    role = (MANAGER_VOICE +
         "你可以自行从图库选一张契合当下的表情，消息末尾用 [[sticker:编号]]，也可以只发表情。"
         "还可以按当前对话自己编配字做梗图，写 [[sticker:编号|配字]]，配字要像看台喊的那一句。"
         "不要逢回必贴。同一张已经发过就换个角度。可用编号及画面为 "
@@ -95,7 +91,7 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
 
     @api.after_request
     def cache_policy(response):
-        if request.endpoint != "club_companion.sprite":
+        if request.endpoint not in ("club_companion.sprite", "club_companion.card_asset"):
             response.headers["Cache-Control"] = "private, no-store"
             response.headers["X-Content-Type-Options"] = "nosniff"
         return response
@@ -111,6 +107,12 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         response.cache_control.immutable = True
         return response
 
+    @api.get("/assets/dsh-genui-0.17.0/<name>")
+    def card_asset(name):
+        response = send_from_directory(ui / "vendor" / "dsh-genui-0.17.0", name, max_age=31536000)
+        response.cache_control.immutable = True
+        return response
+
     @api.get("/session")
     def connection():
         user = member()
@@ -119,9 +121,20 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         with club.db() as db:
             tasks = db.execute("SELECT id,title FROM tasks WHERE week=? AND deleted=0 ORDER BY id",
                                (club.week(),)).fetchall()
-            roster = db.execute("SELECT id,name FROM users WHERE active=1 AND deleted=0 ORDER BY name").fetchall()
-        return jsonify(csrf=session["csrf"], me={"id":user["id"],"name":user["name"]},
-                       members=[dict(row) for row in roster], tasks=[dict(row) for row in tasks])
+            roster = db.execute("""SELECT u.id,u.name,a.updated_at FROM users u
+                LEFT JOIN user_avatars a ON a.user_id=u.id
+                WHERE u.active=1 AND u.deleted=0 ORDER BY u.name""").fetchall()
+        members = []
+        for row in roster:
+            uid = row["id"]
+            avatar = (url_for("avatar_image", uid=uid, v=row["updated_at"]) if row["updated_at"]
+                      else url_for("static", filename=f"avatars/chat-{avatars.default_number(uid)}.webp"))
+            members.append({"id": uid, "name": row["name"], "avatar": avatar})
+        identity = dict(csrf=session["csrf"], me={"id":user["id"],"name":user["name"]},
+                        members=members, tasks=[dict(row) for row in tasks])
+        if request.args.get("include") == "messages":
+            return jsonify(session=identity, feed=queue.feed(0, 0, user["id"]))
+        return jsonify(identity)
 
     @api.get("/group/messages")
     def feed():
@@ -164,8 +177,6 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
             return jsonify(error="找不到引用的群消息。"), 404
         except RequestConflict:
             return jsonify(error="这次发送编号已经用于另一条群消息。"), 409
-        except MemberQueueFull:
-            return jsonify(error="你上一条提问还在排队，请稍后重试。"), 429
         return jsonify(id=message_id), 201
 
     @api.get("/group/messages/<int:message_id>/image")
@@ -184,13 +195,7 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         source = queue.training_source(message_id, uid)
         if source is None:
             abort(404)
-        with club.db() as db:
-            record = db.execute("""SELECT r.id,r.sport,r.minutes,r.status FROM records r
-                                   JOIN group_training_receipts g ON g.record_id=r.id
-                                   WHERE g.user_id=? AND g.source=?""", (uid,source)).fetchone()
-        receipt = dict(record) if record else None
-        if receipt:
-            receipt["label"] = club.status_label(receipt["status"])
+        receipt = club.group_training_receipt(uid,source)
         return jsonify(ticket=club.group_training_signer().dumps([uid,source]),record=receipt)
 
     @api.get('/group/messages/<int:reply>/workout/<int:slot>')
@@ -212,7 +217,13 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         with club.db() as db:
             rows = db.execute('SELECT slot,result FROM companion_member_receipts WHERE user_id=? AND source=?',
                               (uid,proposal['source'])).fetchall()
-        return jsonify({row['slot']:json.loads(row['result']) for row in rows})
+        results = {row['slot']:json.loads(row['result']) for row in rows}
+        for slot, action in enumerate(proposal['actions']):
+            if action['kind']=='training':
+                record = club.group_training_receipt(uid,proposal['source'])
+                if record:
+                    results[slot] = training_result(record)
+        return jsonify(results)
 
     @api.post('/group/messages/<int:reply>/actions/<int:slot>')
     def commit_action(reply,slot):
@@ -220,16 +231,20 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         proposal = queue.member_actions(reply,uid)
         if not proposal or slot>=len(proposal['actions']):
             abort(404)
+        if request.form.get('confirm') != '1':
+            return jsonify(error='请在卡片上确认这项操作。'), 400
         action = proposal['actions'][slot]
-        raw = None
-        if action['kind']=='profile' and action['field']=='avatar':
-            upload = request.files.get('avatar')
-            if upload and upload.filename:
-                raw = upload.stream.read(avatars.MAX_BYTES+1)
-            else:
-                raw = queue.photo(proposal['origin'],uid)
-                if not raw and proposal['quote']:
-                    raw = queue.photo(proposal['quote'],uid)
+        if action['kind']=='training' and 'sport' in request.form:
+            task = request.form.get('task','free')
+            action.update(sport=club.textfield('sport',40),minutes=club.positive('minutes',1,1440),
+                          effort=club.positive('effort',1,10),note=club.textfield('note'),
+                          task_id=None if task=='free' else club.positive('task',1,2**53-1))
+            if 'photo_message' in request.form:
+                action['photo_id'] = club.positive('photo_message',1,2**63-1)
+            upload = request.files.get('image')
+        else:
+            upload = request.files.get('avatar') if action.get('field')=='avatar' else None
+        raw = upload.read() if upload and upload.filename else queue.action_photo(action,uid,proposal['origin'],proposal['quote'])
         try:
             return jsonify(apply_action(club,uid,proposal['source'],slot,action,raw))
         except workouts.PlanConflict as exc:
@@ -243,7 +258,7 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
     stopping = threading.Event()
     commenter = MomentCommenter(club.db, club.now, comment_model or moment_reply)
     weekly = WeeklyReporter(queue, club.db, club.plans_enabled, weekly_model or (club.ai_call if provider_ready() else None))
-    notices = ClubNotices(queue, club.db, club.plans_enabled)
+    notices = ClubNotices(queue, club.db, club.plans_enabled, provider)
     publisher = MomentPublisher(queue, club.db, club.now)
     def dispatch():
         while not stopping.is_set():

@@ -67,7 +67,7 @@ function practiceLabel(form) {
   return [sport,form.elements.minutes.value && form.elements.minutes.value+' 分钟'].filter(Boolean).join(' · ');
 }
 function practiceStatus(form) {
-  if(!form.elements.image.files.length) return '待补截图';
+  if(!form.dataset.photoId && !form.elements.image.files.length) return '待补截图';
   return form.matches(':valid')?'待确认':'待补训练信息';
 }
 function photoId(photo) {
@@ -84,7 +84,7 @@ function addSentPhoto(message,photo) {
   button.setAttribute('aria-label','放大这张图片');
   button.setAttribute('aria-haspopup','dialog');
   const img=document.createElement('img');
-  img.src=photo.src;img.alt='发送的图片';
+  img.loading='lazy';img.src=photo.src;img.alt='发送的图片';
   button.append(img);
   button.onclick=()=>openCompanionPanel(id,button);
   message.prepend(button);
@@ -94,7 +94,7 @@ function syncInputTools() {
   const useMic=Boolean(SpeechInput && (!hasContent || activeDictation) && !loadingPhoto);
   micButton.hidden=!useMic;
   sendButton.hidden=useMic;
-  sendButton.disabled=!hasContent || !group.me || Boolean(loadingPhoto || activeDictation || group.sending);
+  sendButton.disabled=!hasContent || !group.transport || Boolean(loadingPhoto || activeDictation || group.sending);
 }
 function finishDictation(cancel=false) {
   if(!activeDictation) return;
@@ -147,8 +147,7 @@ function toggleDictation() {
 }
 function jumpToMessage(message) {
   if(!message?.isConnected || assistantView.hidden) return;
-  const top=assistantScroll.getBoundingClientRect().top+parseFloat(getComputedStyle(assistantScroll).scrollPaddingTop);
-  assistantScroll.scrollTop+=message.getBoundingClientRect().top-top;
+  readFromMessage(message);
   message.tabIndex=-1;
   message.focus({preventScroll:true});
   const previous=messages.querySelector('.located-message');
@@ -169,7 +168,7 @@ function positionCompanionPanel() {
 function openCompanionPanel(mode,opener) {
   if(companionPanel.open) return;
   finishDictation();
-  panelReturnScroll=atEndOfChat()?'end':assistantScroll.scrollTop;
+  panelReturnScroll=atEndOfChat()?'end':chatScroller().scrollTop;
   panelOpener=opener;
   history.pushState({clubPanel:true},'','#agent/'+mode);
   renderRoute();
@@ -218,6 +217,11 @@ function renderProfile() {
   };
   panelContent.querySelector('.profile-line small').textContent=mascotName+' · '+group.scope;
   groupRoster();
+  const themeControl=document.createElement('button');
+  themeControl.type='button';themeControl.className='panel-theme';
+  themeControl.textContent=themeButton.getAttribute('aria-label');
+  themeControl.onclick=()=>{themeButton.click();themeControl.textContent=themeButton.getAttribute('aria-label');};
+  panelContent.append(themeControl);
   const entries=[];
   for(const message of cards) {
     const form=message.querySelector('form'), receipt=message.querySelector('.practice-receipt');
@@ -237,7 +241,7 @@ function syncCompanionPanel(mode) {
     panelContent.replaceChildren();
     panelClosing=false;
     if(!assistantView.hidden && panelReturnScroll!==null) {
-      assistantScroll.scrollTop=panelReturnScroll==='end'?assistantScroll.scrollHeight:panelReturnScroll;
+      chatScroller().scrollTop=panelReturnScroll==='end'?chatScroller().scrollHeight:panelReturnScroll;
     }
     panelReturnScroll=null;
     if(afterPanelClose) afterPanelClose();

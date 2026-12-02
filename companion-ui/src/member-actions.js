@@ -31,33 +31,32 @@ function memberActionCard(host,item,action,slot,question,receipts){
   const submit=memberElement('button',null,'smallbtn');
   submit.type='button';submit.disabled=true;
   section.append(title);host.append(section);
-  let file=null,auto=Boolean(action.direct);
+  let file=null;
+  const lessonHref='../workouts#lesson='+item.id+'-'+slot;
   if(action.kind==='workout'){
     title.textContent=action.plan.title;
     const list=memberElement('ol');
     for(const row of action.rows)list.append(memberElement('li',row));
     section.append(list);
-    const standalone=action.mode==='session' || (action.has_plan && action.mode!=='append');
-    if(standalone){
-      const href='../workouts#lesson='+item.id+'-'+slot;
-      controls.append(memberLink('单独练这节课',href));
-      if(action.open_now && action.mode!=='preview'){
-        workoutDestinations.set(item.id,href);navigateAgentWorkout(item);
+    if(action.mode==='session'){
+      controls.append(memberLink('去训练场开练',lessonHref));section.append(controls);
+      if(action.open_now){
+        workoutDestinations.set(item.id,lessonHref);navigateAgentWorkout(item);
       }
+      return;
     }
+    if(action.has_plan && action.mode!=='append')controls.append(memberLink('单独练这节课',lessonHref));
     if(action.mode==='append')submit.textContent='追加到今日计划并开练';
     else if(action.has_plan)submit.textContent='替换今日计划并开练';
     else submit.textContent='保存并开练';
-    if(action.has_plan && action.mode!=='append')section.append(memberElement('p','单独开练会保留已有的今日计划。','subtle'));
-    auto=action.mode==='append' || (action.mode==='replace' && !action.has_plan);
   }else if(action.kind==='profile'){
     const field=action.field;
     title.textContent={avatar:'更换我的头像',real_name:'修改我的真实姓名',nickname:'修改我的昵称'}[field];
     if(field==='avatar'){
       const quoted=group.turns.get(question?.quote)?.item;
-      const source=question?.hasPhoto?question:quoted?.hasPhoto && String(quoted.member)===String(group.me.id)?quoted:null;
+      const source=action.photo_id ?? (question?.hasPhoto?question.id:quoted?.hasPhoto && String(quoted.member)===String(group.me.id)?quoted.id:null);
       const preview=memberElement('img');preview.width=64;preview.height=64;preview.alt='所选头像';preview.hidden=!source;
-      if(source)preview.src=group.transport.imageUrl(source.id);
+      if(source)preview.src=group.transport.imageUrl(source);
       const input=memberElement('input');input.type='file';input.accept='image/*';
       const picker=memberElement('label',source?'另选头像':'选择头像','field');
       picker.append(input);section.append(preview,picker);
@@ -67,7 +66,7 @@ function memberActionCard(host,item,action,slot,question,receipts){
         if(objectUrl)URL.revokeObjectURL(objectUrl);
         objectUrl=file?URL.createObjectURL(file):null;
         preview.hidden=!file&&!source;
-        if(file || source)preview.src=objectUrl || group.transport.imageUrl(source.id);
+        if(file || source)preview.src=objectUrl || group.transport.imageUrl(source);
       };
       submit.textContent='使用这张头像';
     }else{
@@ -86,34 +85,42 @@ function memberActionCard(host,item,action,slot,question,receipts){
   }
   controls.append(submit);section.append(controls,status);
   function showReceipt(result){
-    const link=memberLink(result.label,result.href);
-    controls.replaceChildren(link);status.textContent=result.text;
-    for(const picker of section.querySelectorAll('label'))picker.hidden=true;
-    if(action.kind==='workout' && action.open_now && auto){
-      workoutDestinations.set(item.id,result.href);navigateAgentWorkout(item);
+    const href=action.kind==='workout' && result.href.includes('#ready=')?result.href+'&from='+item.id+'-'+slot:result.href;
+    const link=memberLink(result.label,href);
+    controls.replaceChildren(link);
+    if(action.kind==='workout')status.textContent=result.text;
+    else {title.textContent=result.text;section.replaceChildren(title,controls);}
+    return href;
+  }
+  function showProblem(message,code){
+    status.textContent=message;submit.disabled=false;
+    if(action.kind==='workout' && code===409){
+      controls.replaceChildren(memberLink('单独练这节课',lessonHref));
     }
   }
-  async function apply(go){
+  async function apply(){
     submit.disabled=true;status.textContent='正在保存…';
     try{
       const result=await group.transport.applyAction(item.id,slot,file);
-      showReceipt(result);
+      const href=showReceipt(result);
       if(action.kind==='profile')void syncGroup(true);
-      if(go && action.kind==='workout')location.assign(result.href);
+      if(action.kind==='workout')location.assign(href);
     }catch(error){
-      status.textContent=error.message;submit.disabled=false;
-      if(action.kind==='workout' && error.status===409){
-        controls.replaceChildren(memberLink('查看最新计划','../workouts'));
-      }
+      showProblem(error.message,error.status);
     }
   }
-  submit.onclick=()=>apply(true);
+  submit.onclick=apply;
+  if(action.outcome && !action.outcome.error){
+    showReceipt(action.outcome);
+    if(action.kind==='profile' && pendingAgentNavigation.has(item.replyTo))void syncGroup(true);
+    return;
+  }
   receipts.then(results=>{
     if(results[slot]){
       showReceipt(results[slot]);
       if(action.kind==='profile' && pendingAgentNavigation.has(item.replyTo))void syncGroup(true);
     }
-    else if(auto && pendingAgentNavigation.has(item.replyTo))void apply(false);
+    else if(action.outcome?.error)showProblem(action.outcome.error,action.outcome.status);
     else submit.disabled=false;
   }).catch(error=>{status.textContent=error.message;submit.disabled=false;});
 }
@@ -130,9 +137,9 @@ function renderAgentTurn(item,question,mine){
         draw[action.component]?.();
       }finally{cardDetail=prior;}
     }else if(mine && action.kind==='training'){
-      clubPractice('',action,host);
+      clubPractice('',action,host,slot);
     }else if(mine && ['workout','moment','profile'].includes(action.kind)){
-      receipts??=group.transport.receipts(item.id);
+      if(action.mode!=='session' && (!action.outcome || action.outcome.error))receipts??=group.transport.receipts(item.id);
       memberActionCard(host,item,action,slot,question,receipts);
     }
   }

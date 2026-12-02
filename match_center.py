@@ -6,6 +6,7 @@ from flask import abort, flash, jsonify, redirect, render_template, request, sen
 from PIL import Image, UnidentifiedImageError
 
 from league_schedule import FIXTURES
+from team_access import manages_matches
 
 
 def init_schema(c):
@@ -59,7 +60,8 @@ def register(app, *, db, current, login_required, now):
 
     def manager(c):
         u=current()
-        return u['role']=='admin' or c.execute('SELECT 1 FROM match_managers WHERE user_id=?',(u['id'],)).fetchone() is not None
+        assigned=c.execute('SELECT 1 FROM match_managers WHERE user_id=?',(u['id'],)).fetchone()
+        return manages_matches(u,assigned)
 
     def require_manager(c):
         if not manager(c): abort(403)

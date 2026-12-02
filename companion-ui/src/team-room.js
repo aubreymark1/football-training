@@ -1,16 +1,37 @@
 const mascotName='__MASCOT_NAME__';
+const roomTime=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const groupPatterns=Object.fromEntries(Object.entries(__GROUP_PATTERNS__).map(([key,value])=>[key,new RegExp(value,'i')]));
-const group={transport:null,me:null,members:[],scope:'球队成员可见',cursor:0,reactionCursor:0,reactions:new Map(),turns:new Map(),states:new Map(),
+const group={transport:null,me:null,members:new Map(),scope:'球队成员可见',cursor:0,reactionCursor:0,reactions:new Map(),turns:new Map(),states:new Map(),
   working:false,sending:false,syncing:null,refreshAgain:false,timer:null,retry:null,quote:null,started:false,hydrated:false};
 let drawingTurn=null;
 let cardDetail=null;
+let readingPosition=null;
+
+// Remember only an anchor in this tab. Fetch the transcript with the current account on each visit.
+function readingKey(){return 'club-room-reading/'+location.pathname+'/'+group.me.id;}
+window.addEventListener('pagehide',()=>{
+  if(!window.clubChat || !group.me || !group.hydrated || assistantView.hidden)return;
+  try{
+    const key=readingKey();
+    if(atEndOfChat()){sessionStorage.removeItem(key);return;}
+    const notes=messages.querySelectorAll('[data-group-id]'),top=chatReadingTop();
+    let start=0,end=notes.length;
+    while(start<end){
+      const index=Math.floor((start+end)/2);
+      if(notes[index].getBoundingClientRect().bottom<=top)start=index+1;
+      else end=index;
+    }
+    const note=notes[start];
+    if(note)sessionStorage.setItem(key,JSON.stringify({id:Number(note.dataset.groupId),offset:note.getBoundingClientRect().top-top}));
+  }catch{}
+});
 function groupQuestion(text) {
   if(!groupPatterns.mention.test(text)) return null;
   return text.replace(groupPatterns.mention,'').replace(/^[\s，,、]+|[\s，,、]+$/g,'') || '在吗？';
 }
 function quoteText(item) {
   const node=group.turns.get(item.id)?.node;
-  const text=item.member===null && (node?.querySelector('.card h2') || node?.querySelector(':scope > p'));
+  const text=item.member===null && (node?.querySelector('.card h2') || node?.querySelector('.chat-caption'));
   return text?.textContent || item.body || (item.sticker?'[表情] '+(item.stickerCaption || stickerName(item.sticker)):'图片');
 }
 function quoteMessage(item) {
@@ -23,8 +44,7 @@ function quoteMessage(item) {
 }
 document.getElementById('cancel-quote').onclick=()=>{quoteMessage(null);chat.focus({preventScroll:true});};
 function bindQuote(node,item) {
-  const text=item.member===null?node.querySelector(':scope > p, :scope > .posted-sticker'):
-    node.querySelector(item.hasPhoto?'.chat-caption':'.room-bubble');
+  const text=node.querySelector(':scope > .room-bubble > .chat-caption, :scope > .posted-sticker');
   const reply=()=>{
     quoteMessage(item);
     chat.focus({preventScroll:true});
@@ -32,9 +52,11 @@ function bindQuote(node,item) {
   if(text) {
     text.classList.add('quotable');text.setAttribute('role','button');text.tabIndex=0;
     text.title='引用回复';text.setAttribute('aria-label','回复'+item.name+'：'+quoteText(item));
-    text.onclick=()=>{
+    const surface=text.closest('.room-bubble') || text;
+    surface.onclick=event=>{
+      if(event.target.closest('button,a,input,summary')) return;
       const selection=window.getSelection();
-      if(selection && !selection.isCollapsed && text.contains(selection.anchorNode)) return;
+      if(selection && !selection.isCollapsed && surface.contains(selection.anchorNode)) return;
       reply();
     };
     text.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();reply();}};
@@ -42,7 +64,10 @@ function bindQuote(node,item) {
   } else {
     const button=document.createElement('button');button.type='button';button.className='stamp-reply';
     button.textContent='↩';button.title='引用回复';button.setAttribute('aria-label','回复'+item.name+'的消息');
-    button.onclick=reply;node.querySelector('.message-stamp').append(button);
+    button.onclick=reply;
+    const clock=node.querySelector('.bubble-time');
+    const footer=document.createElement('div');footer.className='message-footer';
+    clock.replaceWith(footer);footer.append(button,clock);
   }
   const original=group.turns.get(item.quote);
   if(original) {
@@ -51,7 +76,7 @@ function bindQuote(node,item) {
     const excerpt=document.createElement('span');excerpt.textContent=original.item.name+' · '+quoteText(original.item);
     ref.append(arrow,excerpt);
     ref.title='查看被引用的消息';ref.onclick=()=>jumpToMessage(original.node);
-    node.querySelector('.message-stamp').after(ref);
+    messageContext(node).append(ref);
   }
 }
 function weeklySources(item) {
@@ -82,13 +107,60 @@ function memberState(owner) {
   if(!group.states.has(owner)) group.states.set(owner,newCoachState());
   return group.states.get(owner);
 }
-function messageStamp(node,name,time) {
-  const line=document.createElement('div');
-  line.className='message-stamp';
-  const label=document.createElement('span');label.textContent=name;
-  const clock=document.createElement('time');clock.dateTime=new Date(time).toISOString();
-  clock.textContent=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit'}).format(time);
-  line.append(label,clock);node.prepend(line);
+function updateSenderAvatar(avatar,person) {
+  const initials=Array.from(person.name.trim())[0] || '队';
+  if(avatar.dataset.initial!==initials) avatar.dataset.initial=initials;
+  const current=avatar.firstElementChild;
+  if(current?.getAttribute('src')===person.avatar) return;
+  if(!person.avatar) {avatar.replaceChildren();return;}
+  const image=new Image(32,32);
+  image.alt='';image.loading='lazy';image.decoding='async';
+  image.onload=()=>image.classList.add('loaded');
+  image.src=person.avatar;
+  avatar.replaceChildren(image);
+}
+function roomSenderGroup(item) {
+  const sender=item.member===null?'actor':String(item.member);
+  const previous=messages.lastElementChild;
+  if(previous?.dataset.sender===sender) return previous;
+  const section=document.createElement('div');section.className='sender-group';section.dataset.sender=sender;
+  if(sender!==String(group.me.id)) {
+    const track=document.createElement('div');track.className='avatar-track';track.setAttribute('aria-hidden','true');
+    const avatar=document.createElement('span');avatar.className='sender-avatar';
+    updateSenderAvatar(avatar,item.member===null?{name:mascotName,avatar:'__CHAT_ACTOR_AVATAR__'}:
+      group.members.get(sender) || {name:item.name});
+    track.append(avatar);section.append(track);section.classList.add('incoming');
+  }
+  messages.append(section);
+  return section;
+}
+function lastRoomMessage() {return messages.lastElementChild?.lastElementChild;}
+function messageContext(node) {
+  const surface=node.querySelector(':scope > .room-bubble, :scope > .card') || node;
+  let line=surface.querySelector(':scope > .message-context');
+  if(!line) {
+    line=document.createElement('div');line.className='message-context';
+    const name=surface.querySelector(':scope > .sender-name');
+    if(name) name.after(line);else surface.prepend(line);
+  }
+  return line;
+}
+function placeMessageMeta(node,item) {
+  const surface=node.querySelector(':scope > .room-bubble, :scope > .card');
+  const previous=group.turns.get(group.cursor);
+  if(previous?.node.parentElement===node.parentElement &&
+     Math.floor(previous.item.sentAt/60000)===Math.floor(item.sentAt/60000)) {
+    previous.node.classList.add('shared-minute');
+  }
+  if(node.parentElement.classList.contains('incoming') && !node.previousElementSibling?.matches('.message')) {
+    const name=document.createElement('span');name.className='sender-name';name.textContent=item.member===null?mascotName:item.name;
+    (surface || node).prepend(name);
+  }
+  const clock=document.createElement('time');clock.className='bubble-time';
+  clock.dateTime=new Date(item.sentAt).toISOString();clock.textContent=roomTime.format(item.sentAt);
+  const caption=surface?.querySelector(':scope > .chat-caption');
+  if(caption) caption.dataset.time=clock.textContent;
+  (surface || node.querySelector(':scope > .posted-sticker') || node).append(clock);
 }
 function cardDetails(node) {
   let details=node.querySelector(':scope > .room-card-details');
@@ -119,35 +191,34 @@ function actorPost(item) {
       else if(groupPatterns.workout.test(item.body) && !mine) bot((question?.name || '队友')+'可以去个人训练场查看了。','','filing');
       else handle(item.body);
     } else bot(item.body,'',item.sticker && Object.hasOwn(alingActions,item.sticker)?item.sticker:item.kind==='error'?'focus':'reply');
-    const node=messages.lastElementChild;
+    const node=lastRoomMessage();
     if(item.kind==='moment' && item.momentId){
       const link=document.createElement('a');link.className='section-link';link.textContent='查看动态';
       link.href=(window.clubChat?'../moments/art-':'#moments/art-')+encodeURIComponent(item.momentId);
       node.append(link);
     }
     if(item.sticker && stickerIndex.has(item.sticker)) {
-      const sticker=makePostedSticker(item.sticker,item.stickerCaption);
+      const sticker=makePostedSticker(item.sticker,item.stickerCaption,!item.body);
       node.append(sticker);node.classList.add('has-sticker');
       if(group.hydrated && sticker.firstElementChild?.matches('.aling-sprite')) playAling(sticker.firstElementChild);
     }
     node.dataset.owner=owner;
     const name=question?.name;
-    messageStamp(node,mascotName,item.sentAt);
     if(item.private){
-      const scope=document.createElement('span');scope.textContent='仅你可见';node.querySelector('.message-stamp').append(scope);
+      const scope=document.createElement('span');scope.textContent='仅你可见';messageContext(node).append(scope);
     }
     if(item.kind==='weekly' || item.kind==='notice'){
       node.classList.add(item.kind==='weekly'?'weekly-post':'notice-post');
       const mark=document.createElement('span');mark.className='weekly-date';
       mark.textContent=item.kind==='weekly'?'周报 · '+item.week.slice(5).replace('-','/'):'球队消息';
-      node.querySelector('.message-stamp').append(mark);
+      messageContext(node).append(mark);
       const sources=weeklySources(item);if(sources)node.append(sources);
     }
     if(post && name) {
       const anchor=document.createElement('button');
       anchor.type='button';anchor.className='reply-source';anchor.textContent='回复 '+name;
       anchor.onclick=()=>jumpToMessage(post.node);
-      node.querySelector('.message-stamp').append(anchor);
+      messageContext(node).append(anchor);
     }
     for(const form of node.querySelectorAll('form')) {
       if(!mine) {
@@ -161,12 +232,21 @@ function actorPost(item) {
     }
     const practice=mine && node.querySelector('.site-practice');
     const quotedPhoto=group.turns.get(question?.quote)?.item;
-    if(practice && question?.hasPhoto) void groupEvidence(practice,question.id);
-    else if(practice && quotedPhoto?.hasPhoto && String(quotedPhoto.member)===owner) void groupEvidence(practice,quotedPhoto.id);
+    if(practice && !practice.dataset.photoId){
+      if(question?.hasPhoto)void groupEvidence(practice,question.id);
+      else if(quotedPhoto?.hasPhoto && String(quotedPhoto.member)===owner)void groupEvidence(practice,quotedPhoto.id);
+    }
     return node;
   } finally {drawingTurn=null;state=previous;}
 }
 async function groupEvidence(form,id) {
+  if(form.dataset.slot!==undefined){
+    if(form.dataset.completed || form.elements.image.files.length || form.dataset.photoId)return;
+    form.dataset.photoId=id;form.elements.image.required=false;
+    form.querySelector('[type="submit"]').hidden=false;
+    void checkPracticeImage(form);
+    return;
+  }
   try {
     const file=await group.transport.evidence(id);
     if(!file || !form.isConnected || form.dataset.completed || !form.elements.image || form.elements.image.files.length) return;
@@ -185,17 +265,18 @@ function renderGroupTurn(item) {
     node.className='message group-human'+(mine?' is-mine':'');
     node.setAttribute('aria-label',item.name);
     const bubble=document.createElement('div');bubble.className='room-bubble';
+    if(item.hasPhoto) addSentPhoto(bubble,{src:group.transport.imageUrl(item.id),label:item.name+'发的群聊图片'});
     if(item.body) {
       const text=document.createElement('p');text.className='chat-caption';text.textContent=item.body;bubble.append(text);
     }
-    if(item.hasPhoto) addSentPhoto(bubble,{src:group.transport.imageUrl(item.id),label:item.name+'发的群聊图片'});
-    node.append(bubble);messageStamp(node,item.name,item.sentAt);messages.append(node);
+    node.append(bubble);roomSenderGroup(item).append(node);
     if(mine && item.hasPhoto && !item.body) {
-      const forms=[...messages.querySelectorAll('.site-practice:not([data-completed])')].filter(f=>!f.elements.image.files.length);
+      const forms=[...messages.querySelectorAll('.site-practice:not([data-completed])')].filter(f=>!f.dataset.photoId && !f.elements.image.files.length);
       if(forms.length===1) void groupEvidence(forms[0],item.id);
     }
   }
   node.dataset.groupId=item.id;
+  placeMessageMeta(node,item);
   group.turns.set(item.id,{node,item});
   bindQuote(node,item);
   if(group.reactions.has(item.id)) paintMessageReactions(item.id);
@@ -205,19 +286,33 @@ function applyGroupIdentity(info) {
   if(group.me && String(group.me.id)!==String(info.me.id)) {
     clearGroup();chat.value='';resetDraftPhoto();
   }
-  const changed=group.members.length!==info.members.length || group.members.some((m,i)=>m.name!==info.members[i]?.name || m.id!==info.members[i]?.id);
-  group.me=info.me;group.members=info.members;group.scope=info.scope || '球队成员可见';
+  const members=new Map(info.members.map(person=>[String(person.id),person]));
+  const changedSenders=new Set();
+  for(const [id,person] of members) {
+    const previous=group.members.get(id);
+    if(previous?.name!==person.name || previous?.avatar!==person.avatar) changedSenders.add(id);
+  }
+  for(const id of group.members.keys()) if(!members.has(id)) changedSenders.add(id);
+  if(group.hydrated && changedSenders.size) {
+    for(const section of messages.querySelectorAll('.sender-group.incoming')) {
+      const id=section.dataset.sender;
+      if(changedSenders.has(id)) updateSenderAvatar(section.querySelector('.sender-avatar'),
+        members.get(id) || {name:section.querySelector('.message').getAttribute('aria-label')});
+    }
+  }
+  group.me=info.me;group.members=members;group.scope=info.scope || '球队成员可见';
   document.getElementById('room-member-name').textContent=info.me.name;
   document.querySelector('.rail-account .preview-avatar').textContent=Array.from(info.me.name)[0];
   document.querySelector('.topaccount').textContent=info.me.name;
-  if(changed && companionPanel.open && companionPanel.dataset.mode==='profile' && !panelContent.querySelector('.preview-nick:focus-within')) {
+  if(changedSenders.size && companionPanel.open && companionPanel.dataset.mode==='profile' && !panelContent.querySelector('.preview-nick:focus-within')) {
     const expanded=panelContent.querySelector('.group-roster')?.open;renderProfile();
     if(expanded) panelContent.querySelector('.group-roster').open=true;
   }
 }
 function clearGroup() {
-  closeReactionPicker();group.reactionCursor=0;group.reactions.clear();
-  messages.replaceChildren();sentPhotos.clear();group.turns.clear();group.states.clear();group.members=[];group.cursor=0;group.hydrated=false;
+  closeReactionPicker();readingPosition=null;group.reactionCursor=0;group.reactions.clear();
+  visibleCards.disconnect();artifactQueue.clear();
+  messages.replaceChildren();sentPhotos.clear();group.turns.clear();group.states.clear();group.members.clear();group.cursor=0;group.hydrated=false;
   document.getElementById('room-member-name').textContent='队员';
   document.querySelector('.rail-account .preview-avatar').textContent='队';
   document.querySelector('.topaccount').textContent='队员';
@@ -232,23 +327,44 @@ async function syncGroup(refreshIdentity=false) {
   clearTimeout(group.timer);
   group.syncing=(async()=>{
     try {
-      if(!group.me || refreshIdentity) applyGroupIdentity(await group.transport.sessionInfo(refreshIdentity));
-      let newReply=false,chunk;
+      let chunk;
+      if(!group.me && group.transport.openRoom){
+        const opening=await group.transport.openRoom();
+        applyGroupIdentity(opening.session);
+        try{readingPosition=JSON.parse(sessionStorage.getItem(readingKey()));}catch{}
+        chunk=opening.feed;
+      }else if(!group.me || refreshIdentity){
+        applyGroupIdentity(await group.transport.sessionInfo(refreshIdentity));
+      }
+      let newReply=false, firstNew=null, follow=false, scrollBeforeInsert;
       do {
-        chunk=await group.transport.feed(group.cursor,group.reactionCursor);
-        const follow=atEndOfChat() || !group.hydrated, old=assistantScroll.scrollTop;
+        chunk??=await group.transport.feed(group.cursor,group.reactionCursor);
+        if(!firstNew && chunk.messages.length) {
+          scrollBeforeInsert=chatScroller().scrollTop;
+          follow=atEndOfChat() || !group.hydrated;
+        }
         for(const item of chunk.messages) {
           renderGroupTurn(item);
+          firstNew??=group.turns.get(item.id).node;
           if(item.member===null) newReply=true;
+          else if(group.hydrated && !group.members.has(String(item.member))) group.refreshAgain=true;
         }
         for(const change of chunk.reactions) acceptMessageReactions(change);
         group.reactionCursor=chunk.reactionCursor;
-        if(follow) assistantScroll.scrollTop=assistantScroll.scrollHeight;
-        else assistantScroll.scrollTop=old;
-      } while(chunk.more);
+        if(!chunk.more)break;
+        chunk=null;
+      } while(true);
+      // A saved message near a page boundary needs the following page for its offset to fit.
+      const anchor=group.turns.get(readingPosition?.id)?.node;
+      if(scrollBeforeInsert===undefined || Math.abs(chatScroller().scrollTop-scrollBeforeInsert)<1) {
+        if(anchor) chatScroller().scrollTop+=anchor.getBoundingClientRect().top-chatReadingTop()-readingPosition.offset;
+        else if(!group.hydrated && lastRoomMessage()) readFromMessage(lastRoomMessage());
+        else if(follow && firstNew) readFromMessage(firstNew);
+      }
+      readingPosition=null;
       const wasWorking=group.working;group.working=chunk.working;
       if(group.working && !wasWorking) headerAling('think',{play:true});
-      else if(newReply && group.hydrated) headerAling(messages.lastElementChild?.dataset.pose || 'reply',{play:true,settle:true});
+      else if(newReply && group.hydrated) headerAling(lastRoomMessage()?.dataset.pose || 'reply',{play:true,settle:true});
       else if(wasWorking && !group.working) headerAling(restingAling());
       if(group.syncError) {group.syncError=false;composerNotice();}
       group.hydrated=true;
@@ -261,7 +377,7 @@ async function syncGroup(refreshIdentity=false) {
       }
       composerNotice(error.message || '群消息暂时无法同步。');
     } finally {
-      syncComposer();group.syncing=null;
+      syncInputTools();group.syncing=null;
     }
   })();
   await group.syncing;
@@ -276,7 +392,7 @@ function startGroup() {
   if(!assistantView.hidden) void syncGroup(true);
 }
 async function sendToGroup(text,photo,fromCard=false) {
-  if(!group.me || group.sending) return;
+  if(group.sending || !group.transport) return;
   const original=chat.value;
   const quote=fromCard?null:group.quote;
   const prior=group.retry;
@@ -284,6 +400,7 @@ async function sendToGroup(text,photo,fromCard=false) {
   group.retry={text,photo,quote,token};
   group.sending=true;syncComposer();composerNotice();
   try {
+    if(!group.me)applyGroupIdentity(await group.transport.sessionInfo());
     const sent=await group.transport.post(text,photo,token,quote);
     if(window.clubChat && sent?.id){
       pendingAgentNavigation.clear();
@@ -299,7 +416,8 @@ async function sendToGroup(text,photo,fromCard=false) {
     }
     updateMention();
     await syncGroup();
-    assistantScroll.scrollTop=assistantScroll.scrollHeight;
+    const own=group.turns.get(sent?.id);
+    if(own)readFromMessage(own.node);
     return true;
   } catch(error) {
     composerNotice(error.message || '群消息未确认送达，可以再次发送。');
@@ -320,8 +438,8 @@ function mentionActor() {
 }
 function groupRoster() {
   const list=document.createElement('details');list.className='group-roster';
-  const summary=document.createElement('summary');summary.textContent='群成员 · '+(group.members.length+1);list.append(summary);
-  for(const person of group.members) {
+  const summary=document.createElement('summary');summary.textContent='群成员 · '+(group.members.size+1);list.append(summary);
+  for(const person of group.members.values()) {
     const row=document.createElement('p');row.textContent=person.name+(String(person.id)===String(group.me?.id)?'（我）':'');list.append(row);
   }
   const actor=document.createElement('button');actor.type='button';actor.className='mention-member';

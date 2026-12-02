@@ -8,10 +8,18 @@
 .captioned-sticker{width:min(170px,100%);padding:3px 2px 6px;row-gap:3px}
 .captioned-sticker .sticker-art{--art-size:124px}
 .meme-caption{max-width:100%;font-family:system-ui,sans-serif;font-size:17px;font-weight:900;line-height:1.32;text-align:center;text-wrap:balance;overflow-wrap:anywhere;color:white;paint-order:stroke fill;-webkit-text-stroke:3px #191817;text-shadow:0 2px 0 #191817}
-.bot.has-sticker .quotable+.posted-sticker{margin-top:3px}
-.reaction-trigger{display:inline-grid;place-items:center;align-self:center;flex:none;width:27px;height:22px;margin:-4px 0;padding:0;background:transparent;border:0;color:var(--text-2);border-radius:8px;opacity:0;cursor:pointer}
+.bot.has-sticker .room-bubble+.posted-sticker{margin-top:3px}
+@media (max-width:959px){
+  .posted-sticker .sticker-art,.posted-sticker .aling-sprite{--art-size:80px;--sprite-size:80px}
+  .captioned-sticker{width:108px;padding:0 0 3px;row-gap:1px}
+  .bot:has(>.room-bubble) .posted-sticker{width:fit-content;max-width:100%;display:flex;align-items:center;gap:5px;padding:0}
+  .bot:has(>.room-bubble) .posted-sticker :is(.sticker-art,.aling-sprite){--art-size:36px;--sprite-size:36px}
+  .bot:has(>.room-bubble) .posted-sticker .meme-caption{font:500 12px/1.4 var(--font);color:var(--text-2);text-shadow:none;-webkit-text-stroke:0}
+}
+.reaction-trigger{position:absolute;inset-inline-start:100%;top:3px;display:grid;place-items:center;width:27px;height:25px;padding:0;background:transparent;border:0;color:var(--text-2);border-radius:8px;opacity:0;pointer-events:none;cursor:pointer}
+.is-mine>.reaction-trigger,.bot:has(>.card)>.reaction-trigger{inset-inline-start:auto;inset-inline-end:100%}
 .reaction-trigger svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.45}
-.reaction-trigger:focus-visible,.reaction-trigger[aria-expanded="true"],.message:focus-within .reaction-trigger{opacity:1}
+.reaction-trigger:focus-visible,.reaction-trigger[aria-expanded="true"],.message:focus-within .reaction-trigger{opacity:1;pointer-events:auto}
 .reaction-trigger:focus-visible,.reaction-pill:focus-visible,#reaction-picker button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .message-reactions{display:flex;align-items:center;flex-wrap:wrap;gap:4px;max-width:100%;padding:1px 2px}
 .group-human.is-mine .message-reactions{justify-content:flex-end}
@@ -31,7 +39,7 @@
 .sticker-label{font-size:11px;line-height:1.2;white-space:nowrap;font-weight:500;color:var(--text-2)}
 .reaction-option[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 15%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 40%,transparent)}
 @media (hover:hover){
-  .message:hover .reaction-trigger{opacity:1}
+  .message:hover .reaction-trigger{opacity:1;pointer-events:auto}
   .reaction-option:hover,.reaction-trigger:hover,.sticker-tabs button:hover,.reaction-pill:hover{background:var(--bg-raised)}
   .reaction-trigger:hover{color:var(--text-1)}
 }

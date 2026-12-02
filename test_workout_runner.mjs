@@ -1,12 +1,27 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createRun, restoreRun, draftFor, resultFor, firstPending, elapsedMs, pauseClock,
+import {createRun, openLesson, restoreRun, draftFor, resultFor, firstPending, elapsedMs, pauseClock,
   selectSet, beginSet, finishSet, closeExercise, endRest, endRun} from './static/workout/run-session.js';
 
 const plan = {title:'交替练习',items:[
   {id:'squat',sets:3,target:8,rest:15,kg:20,per_set:{3:{kg:35}}},
   {id:'squat',sets:2,target:6,rest:30,kg:10}
 ]};
+
+test('opening a room lesson resumes the right set and pauses the prior workout only when switching', () => {
+  const run=createRun(plan,'first');
+  selectSet(run,0,3,0); beginSet(run,1000);
+  assert.equal(openLesson([run],structuredClone(plan),'unused',2000)[0],run);
+  const other=structuredClone(plan); other.items[0].per_set[3].kg=40;
+  const switched=openLesson([run],other,'second',4000);
+  assert.deepEqual(switched.map(r=>r.token),['second','first']);
+  assert.equal(run.since,null);
+  assert.equal(draftFor(run,0,3).ms,3000);
+  const returned=openLesson(switched,plan,'unused',10000);
+  assert.deepEqual(returned.map(r=>r.token),['first']);
+  assert.equal(returned[0].set,3);
+  assert.equal(elapsedMs(returned[0],10000),3000);
+});
 
 test('a player can start with set three, park it, and finish another row of the same exercise', () => {
   let run=createRun(plan,'session');

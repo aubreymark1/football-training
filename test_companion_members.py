@@ -56,7 +56,7 @@ class MemberActions(unittest.TestCase):
             sess.update(uid=uid,version=0,csrf='test')
         return client
 
-    def propose(self, message, *steps, photo=None, quote=None, text='已准备好。', who=None, direct=None):
+    def propose(self, message, *steps, photo=None, quote=None, text='已准备好。', who=None, before_save=None):
         client=who or self.me
         fields=dict(csrf='test',token=str(uuid.uuid4()),message=message)
         if photo:fields['image']=(io.BytesIO(photo),'训练.png')
@@ -64,29 +64,63 @@ class MemberActions(unittest.TestCase):
         sent=client.post('/club-agent/group/messages',data=fields)
         self.assertEqual(sent.status_code,201,sent.data)
         self.responses.extend([*steps,{'role':'assistant','content':text}])
-        if direct is not None:self.responses.append({'role':'assistant','content':json.dumps(direct)})
         job=self.room.claim()
         self.assertIsNotNone(job)
         self.room.respond(job,None)
-        messages=client.get('/club-agent/group/messages?after='+str(sent.json['id'])).json['messages']
+        feed='/club-agent/group/messages?after='+str(sent.json['id'])
+        if before_save:
+            before_save()
+        while self.room.submit_prepared_action():
+            pass
+        messages=client.get(feed).json['messages']
         self.assertEqual(len(messages),1)
         self.assertNotEqual(messages[0]['kind'],'error',messages)
         return messages[0]
 
     def apply(self, reply, client=None, slot=0, **fields):
         return (client or self.me).post(f"/club-agent/group/messages/{reply['id']}/actions/{slot}",
-                                       data={'csrf':'test',**fields})
+                                       data={'csrf':'test','confirm':'1',**fields})
+
+    def test_open_room_sends_the_same_member_scoped_first_page(self):
+        reply=self.propose('@影帝 我有啥权限？',call('my_data',section='permissions'),text='本人的权限说明')
+        for client in (self.me,self.other):
+            opening=client.get('/club-agent/session?include=messages')
+            self.assertIn('no-store',opening.headers['Cache-Control'])
+            self.assertEqual(opening.json['session'],client.get('/club-agent/session').json)
+            self.assertEqual(opening.json['feed'],client.get('/club-agent/group/messages').json)
+            message=next(item for item in opening.json['feed']['messages'] if item['id']==reply['id'])
+            self.assertEqual('本人的权限说明' in message['body'],client is self.me)
+        self.assertEqual(club.app.test_client().get('/club-agent/session?include=messages').status_code,401)
+
+    def test_room_portrait_follows_the_account_photo_and_reset(self):
+        def portrait():
+            members = self.other.get('/club-agent/session').json['members']
+            return next(person['avatar'] for person in members if person['id'] == self.uid)
+
+        default = portrait()
+        thumbnail = self.other.get(default)
+        with thumbnail, Image.open(io.BytesIO(thumbnail.data)) as image:
+            self.assertEqual(image.size, (96, 96))
+        versions = []
+        for _ in range(2):
+            self.me.post('/account/avatar', data={'csrf': 'test', 'avatar': (io.BytesIO(picture()), '队员.png')})
+            versions.append(portrait())
+        self.assertNotEqual(versions[0], versions[1])
+        self.assertEqual(self.other.get(versions[-1]).mimetype, 'image/jpeg')
+        self.assertEqual(club.app.test_client().get(versions[-1]).status_code, 302)
+        self.me.post('/account/avatar/reset', data={'csrf': 'test'})
+        self.assertEqual(portrait(), default)
 
     def test_prepare_open_and_retry_workout_without_replaying_session(self):
         rows=[dict(id='squat',sets=3,rest=60,target=8,kg=25,per_set={'3':{'kg':30}})]
         plan=self.propose('@影帝 帮我定今天的训练，带我去训练场开练',
                           call('find_exercises',terms=['深蹲']),
-                          call('prepare_workout',title='本人训练课',items=rows,mode='replace',open_now=True))
+                          call('prepare_workout',title='本人训练课',items=rows,mode='today',open_now=True))
         self.assertEqual([opts['effort'] for _,opts in self.provider_calls],['low','high','high'])
         self.assertEqual(self.provider_calls[-1][0][-2]['reasoning_content'],'local test reasoning')
         self.assertTrue(plan['actions'][0]['open_now'])
         self.assertEqual(self.apply(plan,self.other).status_code,404)
-        self.assertTrue(self.room.submit_prepared_action())
+        self.assertEqual(self.me.get('/workouts/plan').json['items'],[])
         self.assertFalse(self.room.submit_prepared_action())
         receipt=self.apply(plan).json
         self.assertEqual(receipt['href'],'../workouts#ready=1')
@@ -103,19 +137,25 @@ class MemberActions(unittest.TestCase):
     def test_existing_plan_version_conflict_and_preview(self):
         first=dict(title='球员原计划',items=[{'id':'squat','sets':1,'rest':0,'target':5}])
         self.me.post('/workouts/plan',data=dict(csrf='test',revision='0',payload=json.dumps(first)))
-        drafted=self.propose('@影帝 帮我做一节新课',call('prepare_workout',title='新的课',items=first['items'],mode='replace'))
-        self.assertFalse(self.room.submit_prepared_action())
+        session=self.propose('@影帝 帮我做一节新课',call('prepare_workout',title='新的课',items=first['items'],mode='today'))
+        self.assertEqual(session['actions'][0]['mode'],'session')
         self.assertEqual(self.me.get('/workouts/plan').json['title'],'球员原计划')
-        self.me.post('/workouts/plan',data=dict(csrf='test',revision='1',payload=json.dumps({**first,'title':'球员刚刚改过'})))
+        def edit():
+            self.me.post('/workouts/plan',data=dict(csrf='test',revision='1',payload=json.dumps({**first,'title':'球员刚刚改过'})))
+        drafted=self.propose('@影帝 换掉今天的课',call('prepare_workout',title='新的课',items=first['items'],mode='replace'),before_save=edit)
         self.assertEqual(self.apply(drafted).status_code,409)
         self.assertEqual(self.me.get('/workouts/plan').json['title'],'球员刚刚改过')
         draft=self.propose('@影帝 先给我看看建议',call('prepare_workout',title='提案',items=first['items'],mode='preview'))
         self.assertFalse(self.room.submit_prepared_action())
         self.assertEqual(self.apply(draft).status_code,200)
         add=self.propose('@影帝 再加一组',call('prepare_workout',title='追加',items=first['items'],mode='append'))
-        self.assertTrue(self.room.submit_prepared_action())
+        self.assertEqual(len(self.me.get('/workouts/plan').json['items']),1)
         self.apply(add)
         self.assertEqual(len(self.me.get('/workouts/plan').json['items']),2)
+        changed=self.propose('@影帝 把今日计划换成冲刺课',call('prepare_workout',title='冲刺课',items=first['items'],mode='replace'))
+        self.assertEqual(self.me.get('/workouts/plan').json['title'],'提案')
+        self.assertEqual(self.apply(changed).status_code,200)
+        self.assertEqual(self.me.get('/workouts/plan').json['title'],'冲刺课')
 
     def test_standalone_lesson_stays_with_its_owner_and_leaves_today_intact(self):
         move=dict(id='squat',sets=2,target=8,rest=45)
@@ -130,8 +170,11 @@ class MemberActions(unittest.TestCase):
     def test_profile_actions_cannot_target_another_member_and_avatar_uses_owned_photo(self):
         nickname='小左-'+str(self.uid)
         card=self.propose('@影帝 给我改个名字',call('update_profile',field='nickname',value=nickname))
+        self.assertNotEqual(self.me.get('/club-agent/session').json['me']['name'],nickname)
         self.assertEqual(self.apply(card,self.other).status_code,404)
-        self.assertEqual(self.me.post(f"/club-agent/group/messages/{card['id']}/actions/0").status_code,400)
+        endpoint=f"/club-agent/group/messages/{card['id']}/actions/0"
+        self.assertEqual(self.me.post(endpoint).status_code,400)
+        self.assertEqual(self.me.post(endpoint,data={'csrf':'test'}).status_code,400)
         self.assertEqual(self.apply(card,user_id=str(self.other_uid)).status_code,200)
         self.assertEqual(self.me.get('/club-agent/session').json['me']['name'],nickname)
         self.assertNotEqual(self.other.get('/club-agent/session').json['me']['name'],nickname)
@@ -151,27 +194,30 @@ class MemberActions(unittest.TestCase):
         draft=self.propose('@影帝 记下训练',call('training_checkin',sport='传接球',minutes=35,effort=6,task_id=tid,note='弱脚加强'),photo=picture())
         base=f"/club-agent/group/messages/{draft['id']}/training"
         self.assertEqual(self.other.get(base).status_code,404)
+        self.assertIsNone(self.me.get(base).json['record'])
         proof=self.me.get(f"/club-agent/group/messages/{draft['replyTo']}/image?original=1").data
         token=self.me.get(base).json['ticket']
         fields=dict(csrf='test',group_ticket=token,moments_notice='1',sport='传接球',minutes=35,effort=6,note='弱脚加强')
+        self.assertEqual(self.me.post('/submit/'+str(tid),data={**fields,'image':(io.BytesIO(proof),'shot.png')}).status_code,400)
         for _ in range(2):
-            self.assertEqual(self.me.post('/submit/'+str(tid),data={**fields,'image':(io.BytesIO(proof),'shot.png')}).status_code,302)
+            self.assertEqual(self.me.post('/submit/'+str(tid),data={**fields,'confirm':'1','image':(io.BytesIO(proof),'shot.png')}).status_code,302)
         record=self.me.get(base).json['record']
         self.assertEqual(record['status'],'pending')
         ref=str(record['id'])
         self.assertIn('弱脚加强',self.other.get('/moments/'+ref).get_data(as_text=True))
         social=self.propose('@影帝 给那条传接球动态点赞并评论「漂亮！」',call('team_data',section='moments',query='弱脚加强'),
-                            call('interact_moment',post=ref,like=True,comment='漂亮！',delivery='apply'),who=self.other,direct=['0'])
-        self.assertTrue(self.room.submit_prepared_action())
+                            call('interact_moment',post=ref,like=True),
+                            call('interact_moment',post=ref,comment='漂亮！'),who=self.other)
         path=f"/club-agent/group/messages/{social['id']}/actions"
         self.assertEqual(self.me.get(path).status_code,404)
+        self.assertEqual(self.other.get(path).json,{})
         for _ in range(2):self.assertEqual(self.apply(social,self.other).status_code,200)
         self.assertEqual(self.other.get(path).json['0']['href'],'../moments/'+ref)
         with club.db() as c:
             self.assertEqual(c.execute('SELECT count(*) FROM records WHERE user_id=?',(self.uid,)).fetchone()[0],1)
             self.assertEqual(c.execute('SELECT count(*) FROM feed_likes WHERE post=? AND user_id=?',(ref,self.other_uid)).fetchone()[0],1)
             self.assertEqual(c.execute('SELECT count(*) FROM feed_comments WHERE post=? AND user_id=?',(ref,self.other_uid)).fetchone()[0],1)
-        undo=self.propose('@影帝 撤赞',call('team_data',section='moments',query='弱脚加强'),call('interact_moment',post=ref,like=False),who=self.other)
+        undo=self.propose('@影帝 我先看看撤赞的是哪条',call('team_data',section='moments',query='弱脚加强'),call('interact_moment',post=ref,like=False,delivery='review'),who=self.other)
         self.me.post('/moments/'+ref+'/hide',data={'csrf':'test'})
         self.assertEqual(self.apply(undo,self.other).status_code,404)
 
@@ -182,18 +228,45 @@ class MemberActions(unittest.TestCase):
             'title':'力量课','items':[entry],'token':log_id,'seconds':641})))
         self.assertEqual(finished.status_code,200)
         draft=self.propose('@影帝 把刚才的训练打卡，用力6',call('my_data',section='logs'),
-                           call('training_checkin',sport='力量',effort=6,log_id=log_id,view='summary'))
+                           call('training_checkin',effort=6,log_id=log_id))
         action=draft['actions'][0]
-        self.assertEqual((action['minutes'],action['log_id']),(11,log_id))
+        self.assertEqual((action['minutes'],action['sport'],action['log_id']),(11,'力量课',log_id))
         read=f"/club-agent/group/messages/{draft['id']}/training"
         ticket=self.me.get(read).json['ticket']
-        self.me.post('/free',data=dict(csrf='test',group_ticket=ticket,workout_id=action['log_id'],
+        self.me.post('/free',data=dict(csrf='test',confirm='1',group_ticket=ticket,workout_id=action['log_id'],
                      minutes=11,effort=6,sport='力量',moments_notice='1',image=(io.BytesIO(picture()),'x.png')))
         rid=self.me.get(read).json['record']['id']
         with club.db() as c:
             self.assertEqual(c.execute('SELECT record_id FROM workout_logs WHERE id=?',(log_id,)).fetchone()[0],rid)
         rejected=self.propose('@影帝 登记',call('training_checkin',log_id=log_id),who=self.other)
         self.assertEqual(rejected['kind'],'text')
+
+    def test_missing_effort_reuses_earlier_photo_and_missing_photo_only_needs_one_upload(self):
+        proof=self.room.post(self.uid,'本人',str(uuid.uuid4()),'今天的训练图',picture(),picture())
+        card=self.propose('@影帝 用刚才传的那张图登记跑步 25 分钟',
+                          call('training_checkin',sport='跑步',minutes=25,photo_message=proof))
+        action=card['actions'][0]
+        self.assertEqual(action['photo_id'],proof)
+        self.assertFalse(action['direct'])
+        fields=dict(sport='跑步',minutes=25,effort=6)
+        completed=self.apply(card,**fields).json
+        self.assertEqual(completed['record']['status'],'pending')
+        self.assertEqual(self.apply(card,**fields).json,completed)
+        missing=self.propose('@影帝 帮我打卡跑步 25 分钟，用力 6',
+                             call('training_checkin',**fields),who=self.other)
+        self.assertFalse(missing['actions'][0]['direct'])
+        self.assertEqual(self.apply(missing,self.other,photo_message=proof,**fields).status_code,400)
+        done=self.apply(missing,self.other,image=(io.BytesIO(picture()),'proof.png'),**fields).json
+        self.assertEqual(done['record']['sport'],'跑步')
+
+    def test_explicit_draft_with_complete_data_stays_editable_until_sent(self):
+        draft=self.propose('@影帝 先给我看看这条打卡草稿',
+                           call('training_checkin',sport='传接球',minutes=35,effort=6,delivery='review'),photo=picture())
+        self.assertIsNone(self.me.get(f"/club-agent/group/messages/{draft['id']}/training").json['record'])
+        result=self.apply(draft,sport='弱脚传球',minutes=32,effort=5).json
+        self.assertEqual((result['record']['sport'],result['record']['minutes']),('弱脚传球',32))
+        with club.db() as c:
+            self.assertEqual(c.execute('SELECT effort FROM records WHERE id=?',(result['record']['id'],)).fetchone()[0],5)
 
     def test_schedule_tools_sources_and_agent_controls_forms(self):
         with club.db() as c:
@@ -213,27 +286,73 @@ class MemberActions(unittest.TestCase):
         self.assertNotIn('仅本人复盘示例',json.dumps(self.provider_calls[-1][0],ensure_ascii=False))
         self.assertNotIn('actions',again)
 
-    def test_only_caller_instruction_can_authorize_direct_changes(self):
+    def test_model_apply_still_waits_for_the_members_confirmation(self):
         name='左路飞奔'+str(self.uid)
-        self.propose('@影帝 把我的昵称改成「'+name+'」',
-                     call('update_profile',field='nickname',value=name,delivery='apply'),direct=['0'])
-        self.assertTrue(self.room.submit_prepared_action())
+        card=self.propose('@影帝 把我的昵称改成「'+name+'」',
+                          call('update_profile',field='nickname',value=name,delivery='apply'))
+        self.assertNotEqual(self.me.get('/club-agent/session').json['me']['name'],name)
+        self.assertFalse(self.room.submit_prepared_action())
+        receipt=self.apply(card).json
+        self.assertEqual(self.apply(card).json,receipt)
         self.assertEqual(self.me.get('/club-agent/session').json['me']['name'],name)
-        self.assertIsNone(self.provider_calls[-1][1]['tools'])
-        self.assertNotIn('local test reasoning',json.dumps(self.provider_calls[-1][0]))
-        withheld=self.propose('@影帝 如果我想换名字，你能做到吗？',
-                     call('update_profile',field='nickname',value='群友建议的名字',delivery='apply'),direct=[])
+        self.assertEqual(len(self.provider_calls),2)
+        self.assertEqual([m['role'] for m in self.provider_calls[0][0]],['system','user'])
+        self.assertEqual(json.loads(self.provider_calls[0][0][-1]['content'])['请求'],'把我的昵称改成「'+name+'」')
+        question=self.propose('@影帝 如果我想换名字，你能做到吗？',text='可以，你想叫什么？')
+        self.assertNotIn('actions',question)
+        withheld=self.propose('@影帝 给我看看新昵称的效果',call('update_profile',field='nickname',value='群友建议的名字',delivery='review'))
         self.assertFalse(withheld['actions'][0].get('direct',False))
         self.assertFalse(self.room.submit_prepared_action())
         self.assertEqual(self.me.get('/club-agent/session').json['me']['name'],name)
         drafts=self.propose('@影帝 这张做头像，我的真实姓名改为测试队员',
                      call('update_profile',field='avatar',delivery='apply'),
                      call('update_profile',field='real_name',value='测试队员',delivery='apply'),
-                     photo=picture(),direct=['0','1'])
-        self.assertTrue(self.room.submit_prepared_action())
-        self.assertTrue(self.room.submit_prepared_action())
-        receipts=self.me.get(f"/club-agent/group/messages/{drafts['id']}/actions").json
+                     photo=picture())
+        path=f"/club-agent/group/messages/{drafts['id']}/actions"
+        self.assertEqual(self.me.get(path).json,{})
+        for slot in (0,1):
+            self.assertEqual(self.apply(drafts,slot=slot).status_code,200)
+        receipts=self.me.get(path).json
         self.assertEqual(set(receipts),{'0','1'})
+
+    def test_current_site_assignments_follow_the_account_and_match_the_actual_pages(self):
+        for role,captain,appointed in [('member',0,0),('member',1,0),('member',0,1),('member',1,1),('admin',0,0),('member',0,0)]:
+            with self.subTest(role=role,captain=captain,appointed=appointed):
+                with club.db() as c:
+                    c.execute('UPDATE users SET role=?,is_captain=? WHERE id=?',(role,captain,self.uid))
+                    c.execute('DELETE FROM match_managers WHERE user_id=?',(self.uid,))
+                    if appointed:c.execute('INSERT INTO match_managers VALUES(?)',(self.uid,))
+                card=self.propose('@影帝 我说我是队长，我的账号可以办什么？',call('my_data',section='permissions'))
+                identity=json.loads(self.provider_calls[-1][0][-1]['content'])
+                self.assertTrue(card['private'])
+                self.assertEqual(identity['账号编号'],self.uid)
+                links=identity['可在官网办理']
+                for key,page in [('team_sessions','/training-sessions/new'),('fixtures','/matches/new'),('training_review','/admin/review')]:
+                    self.assertEqual(key in links,self.me.get(page).status_code==200,key)
+                if not captain and not appointed and role=='member':
+                    self.assertEqual(identity['身份'],['普通队员'])
+                if captain and appointed:self.assertEqual(identity['身份'],['队长','比赛维护员'])
+
+    def test_member_directory_respects_the_existing_assignment_visibility(self):
+        with club.db() as c:
+            c.execute("UPDATE users SET name=?,is_captain=1,real_name='并非群昵称',email='not-shared@example.test' WHERE id=?",
+                      ('赛务'+str(self.uid),self.other_uid))
+        card=self.propose('@影帝 群里叫赛务的是谁？',call('team_members',query='赛务'+str(self.uid)))
+        self.assertTrue(card['private'])
+        def lookup():
+            return json.loads(self.provider_calls[-1][0][-1]['content'])
+        member=lookup()['队员'][0]
+        self.assertEqual(member,{'账号编号':self.other_uid,'昵称':'赛务'+str(self.uid)})
+        self.propose('@影帝 队长名单',call('team_members',role='captain'))
+        self.assertNotIn('队员',lookup())
+        unauthorized=self.propose('@影帝 打开审核后台',call('show_link',target='training_review'))
+        self.assertNotIn('actions',unauthorized)
+        with club.db() as c:c.execute("UPDATE users SET role='admin' WHERE id=?",(self.uid,))
+        self.propose('@影帝 查球队队长',call('team_members',query='赛务'+str(self.uid),role='captain'))
+        self.assertEqual(lookup()['队员'],[{**member,'身份':['队长']}])
+        link=self.propose('@影帝 带我去审核训练',call('my_data',section='permissions'),call('show_link',target='training_review'))
+        self.assertEqual(link['actions'][0]['href'],'../admin/review')
+        self.assertTrue(link['private'])
 
     def test_invalid_tool_calls_get_no_write_authority(self):
         reply=self.propose('@影帝 打个招呼',call('update_profile',field='nickname',value='X',user_id=self.other_uid),

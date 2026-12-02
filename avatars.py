@@ -2,6 +2,7 @@
 import hashlib
 import io
 import sqlite3
+from datetime import datetime, timezone
 
 from flask import abort, flash, redirect, request, send_file, url_for
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -44,7 +45,8 @@ def prepare_avatar(raw):
         raise ValueError('图片无法读取，请选择 JPG、PNG、WebP 或 GIF 图片。') from exc
 
 
-def save_avatar(c, uid, image, timestamp):
+def save_avatar(c, uid, image):
+    timestamp = datetime.now(timezone.utc).isoformat(timespec='microseconds')
     c.execute('''INSERT INTO user_avatars(user_id,image,updated_at) VALUES(?,?,?)
         ON CONFLICT(user_id) DO UPDATE SET image=excluded.image,updated_at=excluded.updated_at''',
         (uid, image, timestamp))
@@ -62,7 +64,7 @@ def save_name(c, uid, field, value):
         raise ValueError('这个昵称已被使用，请换一个。') from exc
 
 
-def register(app, *, db, current, login_required, now):
+def register(app, *, db, current, login_required):
     @app.get('/avatar/<int:uid>')
     @login_required
     def avatar_image(uid):
@@ -89,7 +91,7 @@ def register(app, *, db, current, login_required, now):
         except ValueError as exc:
             flash(str(exc),'error');return redirect(url_for('account'))
         with db() as c:
-            save_avatar(c,current()['id'],image,now())
+            save_avatar(c,current()['id'],image)
         flash('头像已更新。');return redirect(url_for('account'))
 
     @app.post('/account/avatar/reset')

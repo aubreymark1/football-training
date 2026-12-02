@@ -25,10 +25,6 @@ class RequestConflict(Exception):
     pass
 
 
-class MemberQueueFull(Exception):
-    pass
-
-
 class QuoteNotFound(Exception):
     pass
 
@@ -160,9 +156,6 @@ class ChatQueue:
                 show_card = question is not None and uses_card(question) and (source_kind not in ('weekly','notice') or bool(re.search(WEEKLY_RULES['create'],question)) or PATTERNS['workout'].search(question))
                 sticker_reply = authored_reply(question, quoted_sticker, quoted_text, db) if direct is None and not art_request else None
             use_model = question is not None and not art_request and direct is None and not sticker_reply and not show_card and model_ready
-            if use_model and db.execute("SELECT 1 FROM calls WHERE status='queued' AND member=?",
-                                        (member,)).fetchone():
-                raise MemberQueueFull
             row = db.execute("""INSERT INTO messages(member,name,body,sent_at,kind,token,photo,preview,digest,quoted_id)
                                 VALUES(?,?,?,?,'text',?,?,?,?,?)""",
                              (member, name, body, sent_at, token, photo, preview, digest,quote))
@@ -216,6 +209,9 @@ class ChatQueue:
     def feed(self, after, reactions_after=0, member=None):
         with self.connection() as db:
             db.execute("BEGIN")
+            # Deliver the owner's reply with its actual result, including after a page reload.
+            pending = db.execute('''SELECT min(m.id) FROM member_submissions w JOIN messages q ON q.id=w.source
+                                    JOIN messages m ON m.reply_to=q.id WHERE q.member=?''',(member,)).fetchone()[0]
             rows = db.execute("""SELECT m.id,m.member,m.name,m.body,m.sent_at AS sentAt,m.kind,m.sticker,m.sticker_caption AS stickerCaption,
                             m.photo IS NOT NULL AS hasPhoto,m.reply_to AS replyTo,m.quoted_id AS quote,q.member AS requester,
                             w.week,w.facts,a.post_id AS momentId,
@@ -223,8 +219,8 @@ class ChatQueue:
                          FROM messages m LEFT JOIN messages q ON q.id=m.reply_to
                          LEFT JOIN room_post_sources w ON w.message_id=m.id
                          LEFT JOIN moment_requests a ON a.source=m.reply_to AND m.kind='moment'
-                         WHERE m.id>? ORDER BY m.id LIMIT 101""", (member,after)).fetchall()
-            working = db.execute("SELECT 1 FROM calls WHERE status IN ('queued','running') LIMIT 1").fetchone()
+                         WHERE m.id>? AND m.id<? ORDER BY m.id LIMIT 101""", (member,after,pending or 2**63-1)).fetchall()
+            working = pending or db.execute("SELECT 1 FROM calls WHERE status IN ('queued','running') LIMIT 1").fetchone()
             changes = db.execute('SELECT message_id,revision FROM reaction_updates WHERE revision>? ORDER BY revision LIMIT 101',
                                  (reactions_after,)).fetchall()
             reactions = self.reaction_states(db, changes[:100], member)
@@ -250,6 +246,20 @@ class ChatQueue:
                 row = db.execute("SELECT preview FROM messages WHERE id=?", (message_id,)).fetchone()
         return row[0] if row else None
 
+    def member_photo_id(self, member, source, quote, selected=None):
+        # A selected picture can come from an earlier turn. Originals belong to their sender.
+        with self.connection() as db:
+            row = db.execute('''SELECT id FROM messages WHERE member=? AND photo IS NOT NULL
+                AND id IN (?,?) ORDER BY id DESC LIMIT 1''',
+                (member, selected or source, selected or quote)).fetchone()
+        return row['id'] if row else None
+
+    def action_photo(self, action, member, source, quote):
+        if action['kind']=='training' or action.get('field')=='avatar':
+            photo_id = action.get('photo_id') if 'photo_id' in action else self.member_photo_id(member,source,quote)
+            if photo_id:
+                return self.photo(photo_id,member)
+
     def training_source(self, reply, member):
         with self.connection() as db:
             row = db.execute("""SELECT q.token,r.kind,r.body,r.agent_data FROM messages r JOIN messages q ON q.id=r.reply_to
@@ -273,8 +283,8 @@ class ChatQueue:
     def last_member_reply(self, member, before):
         with self.connection() as db:
             row = db.execute("""SELECT q.token,m.agent_data FROM messages m JOIN messages q ON q.id=m.reply_to
-                WHERE q.member=? AND m.id<? AND m.agent_data IS NOT NULL
-                ORDER BY m.id DESC LIMIT 1""",(member,before)).fetchone()
+                WHERE q.member=? AND q.id<? AND m.agent_data IS NOT NULL
+                ORDER BY q.id DESC LIMIT 1""",(member,before)).fetchone()
         return (row[0],json.loads(row[1])) if row else None
 
     def claim(self):
@@ -288,11 +298,11 @@ class ChatQueue:
 
     def respond(self, job, model):
         with self.connection() as db:
-            previous = db.execute("""SELECT m.member,m.name,m.body,m.kind,m.sticker,m.sticker_caption,m.photo IS NOT NULL AS picture,w.facts
+            previous = db.execute("""SELECT m.id,m.member,m.name,m.body,m.kind,m.sticker,m.sticker_caption,m.photo IS NOT NULL AS picture,w.facts
                                      FROM messages m LEFT JOIN room_post_sources w ON w.message_id=m.id
                                      WHERE m.id<? AND m.id IS NOT ? AND m.kind<>'error'
                                      ORDER BY m.id DESC LIMIT 12""", (job["id"],job['quoted_id'])).fetchall()
-            quote = db.execute('''SELECT m.member,m.name,m.kind,m.body,m.sticker,m.sticker_caption,w.facts FROM messages m LEFT JOIN room_post_sources w
+            quote = db.execute('''SELECT m.id,m.member,m.name,m.kind,m.body,m.sticker,m.sticker_caption,m.photo IS NOT NULL AS picture,w.facts FROM messages m LEFT JOIN room_post_sources w
                 ON w.message_id=m.id WHERE m.id=?''', (job['quoted_id'],)).fetchone() if job['quoted_id'] else None
         history = []
         for row in reversed(previous):
@@ -303,12 +313,20 @@ class ChatQueue:
                 history.append({"role":"assistant","content":content})
             else:
                 body = row["body"] + ("〔附图〕" if row["picture"] else "")
+                if self.agent and row["picture"] and row["member"]==job["member"]:
+                    body += '〔本人图片消息编号 '+str(row['id'])+'〕'
                 history.append({"role":"user","content":row["name"]+"："+body})
+                if self.agent:
+                    history[-1]['member_id'] = row['member']
         if quote:
             content = '当前提问引用的群消息：'+quote['name']+'「'+(for_context(quote['body'],quote['sticker'],quote['sticker_caption']) or '图片')+'」'
+            if self.agent and quote['picture'] and quote['member']==job['member']:
+                content += '〔本人图片消息编号 '+str(quote['id'])+'〕'
             if quote['facts']:
                 content += '\n发周报时可见的球队记录：'+' '.join(f['text'] for f in json.loads(quote['facts']).values())
             history.append({'role':'assistant' if quote['member'] is None else 'user','content':content})
+            if self.agent and quote['member'] is not None:
+                history[-1]['member_id'] = quote['member']
         try:
             question = addressed_question(job["body"]) or job['body']
             reply = self.agent.reply(self,job,history,question) if self.agent else None
@@ -336,11 +354,6 @@ class ChatQueue:
             answer, kind, sticker, caption, payload = "这次回复中断了。可以再 @影帝 提问。", "error", None, None, None
         with self.connection() as db:
             self.append_reply(db, job["id"], answer, kind, sticker, caption, payload)
-            for slot, action in enumerate((payload or {}).get('actions',())):
-                save_plan = action['kind']=='workout' and (action['mode']=='append' or
-                            (action['mode']=='replace' and not action['has_plan']))
-                if save_plan or action.get('direct'):
-                    db.execute("INSERT INTO member_submissions VALUES(?,?)",(job['id'],slot))
             db.execute("DELETE FROM calls WHERE source=?", (job["id"],))
 
     def submit_prepared_action(self):
@@ -353,9 +366,11 @@ class ChatQueue:
         if not row:
             return False
         # A restart between the two commits retries the same club-side receipt.
-        self.agent.submit_member_action(self,row['member'],row['token'],row['slot'],
+        result = self.agent.submit_member_action(self,row['member'],row['token'],row['slot'],
             json.loads(row['agent_data'])['actions'][row['slot']],row['source'],row['quoted_id'])
         with self.connection() as db:
+            db.execute('UPDATE messages SET agent_data=json_set(agent_data,?,json(?)) WHERE reply_to=?',
+                       (f"$.actions[{row['slot']}].outcome",json.dumps(result,ensure_ascii=False),row['source']))
             db.execute('DELETE FROM member_submissions WHERE source=? AND slot=?',(row['source'],row['slot']))
         return True
 
