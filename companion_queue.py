@@ -354,9 +354,6 @@ class ChatQueue:
             answer, kind, sticker, caption, payload = "这次回复中断了。可以再 @影帝 提问。", "error", None, None, None
         with self.connection() as db:
             self.append_reply(db, job["id"], answer, kind, sticker, caption, payload)
-            for slot, action in enumerate((payload or {}).get('actions',())):
-                if action.get('direct'):
-                    db.execute("INSERT INTO member_submissions VALUES(?,?)",(job['id'],slot))
             db.execute("DELETE FROM calls WHERE source=?", (job["id"],))
 
     def submit_prepared_action(self):

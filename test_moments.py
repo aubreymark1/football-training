@@ -286,7 +286,7 @@ class MomentsTests(unittest.TestCase):
         ticket = m.group_training_signer().dumps([self.ids['alice'], 'group-source'])
         def submit(client):
             return client.post('/free', data={'csrf':'token', 'moments_notice':'1', 'sport':'点球', 'minutes':'25',
-                'effort':'5', 'group_ticket':ticket, 'note':'练了十次点球', 'image':(self.image(), 'practice.png')})
+                'effort':'5', 'group_ticket':ticket, 'confirm':'1', 'note':'练了十次点球', 'image':(self.image(), 'practice.png')})
         with patch('image_forensics.inspect_upload', return_value=(0, '')):
             self.assertEqual(submit(self.bob).status_code, 403)
             self.assertEqual(submit(self.alice).status_code, 302)

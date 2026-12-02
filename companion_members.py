@@ -237,7 +237,7 @@ class MemberTurn:
                 mode = 'session' if base['items'] else 'replace'
             if mode=='append' and len(base['items'])+len(plan['items'])>40:
                 raise ValueError('加入后将超过每课 40 个动作。')
-            action = dict(plan=plan,mode=mode,revision=self.requested_revision,has_plan=bool(base['items']),direct=mode in ('append','replace'),
+            action = dict(plan=plan,mode=mode,revision=self.requested_revision,has_plan=bool(base['items']),direct=False,
                           open_now=args.get('open_now',False),
                           rows=[dose_description(item) for item in plan['items']])
         elif kind == 'training':
@@ -283,35 +283,31 @@ class MemberTurn:
         else:
             raise ValueError('未知操作。')
         if kind in ('training','profile','moment'):
-            delivery = args.get('delivery','apply')
+            delivery = args.get('delivery','review')
             if delivery not in ('apply','review'):
                 raise ValueError('未知的提交方式。')
-            ready = True
             if kind=='training' or action.get('field')=='avatar':
                 selected = args.get('photo_message')
                 if selected is not None:
                     selected = integer(selected,1,self.source['id'],'图片消息')
                 photo_id = self.room.member_photo_id(self.uid, self.source['id'], self.source['quoted_id'], selected)
                 action['photo_id'] = photo_id
-                ready = photo_id is not None
-            if kind=='training':
-                ready = ready and all(action.get(key) for key in ('sport','minutes','effort'))
-            action['delivery'] = delivery
-            action['direct'] = delivery=='apply' and ready
+            action['delivery'] = 'review'
+            action['direct'] = False
         self.private = True
         if kind=='moment':
             for existing in self.actions:
-                if existing['kind']=='moment' and existing['post']==action['post'] and existing['delivery']==delivery:
+                if existing['kind']=='moment' and existing['post']==action['post']:
                     if 'comment' not in existing or 'comment' not in action or existing['comment']==action['comment']:
                         existing.update(action)
                         return '已合并同一条动态上的操作。'
         self.actions.append(dict(kind=kind,**action))
-        if action.get('direct'):
-            return '官网会直接执行，回执随本条回复发给队员。'
-        if kind=='training' and action['delivery']=='apply':
-            return {'待补':[label for key,label in (('sport','项目'),('minutes','分钟'),('effort','用力'),('photo_id','截图')) if not action.get(key)],
-                    '说明':'缺项已显示在这条回复里。'}
-        return '已为当前队员准备好操作；实际结果以官网回执为准。'
+        if kind=='training':
+            missing = [label for key,label in (('sport','项目'),('minutes','分钟'),('effort','用力'),('photo_id','截图'))
+                       if not action.get(key)]
+            if missing:
+                return {'待补':missing,'说明':'请在卡片补齐后确认提交。'}
+        return '已准备好，等队员在卡片确认。'
 
     def show_link(self, key):
         entry = self.management.get(key)

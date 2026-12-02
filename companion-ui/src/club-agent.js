@@ -126,19 +126,7 @@ function clubPractice(text, supplied=null, target, slot) {
   }
   form.dataset.source=drawingTurn.id;
   if(window.clubChat){
-    const ready=window.clubChat.prepareTraining(form,drawingTurn.id,supplied?.task_id);
-    if(supplied?.delivery==='apply' && sport && minutes && effort && !supplied.photo_id){
-      const button=form.querySelector('[type="submit"]');
-      const label=form.querySelector('.practice-picker span');
-      label.textContent='选截图并提交';
-      button.hidden=true;
-      form.elements.image.addEventListener('change',async()=>{
-        await ready;
-        if(form.dataset.completed || !form.elements.image.files.length)return;
-        button.hidden=false;
-        if(!button.disabled && form.reportValidity())form.requestSubmit();
-      });
-    }
+    void window.clubChat.prepareTraining(form,drawingTurn.id,supplied?.task_id);
   }
   else {
     const button=form.querySelector('[type="submit"]');button.disabled=true;
