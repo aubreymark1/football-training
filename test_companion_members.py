@@ -112,6 +112,18 @@ class MemberActions(unittest.TestCase):
         guest = club.app.test_client().get('/club-agent/', environ_overrides=mount)
         self.assertEqual(guest.location, '/football/login')
 
+    def test_opening_renders_mascot_emphasis_and_escapes_html(self):
+        reply = self.propose('@影帝 怎么热身？', text='**热身和*慢跑***，再***拉伸***。**<b>按需调整</b>**')
+        self.room.post(self.uid, '测试队员', str(uuid.uuid4()), '队员发言 **照原样显示**')
+        html = self.me.get('/club-agent/').get_data(as_text=True)
+        opening = html.split('id="room-opening"', 1)[1].split('</section>', 1)[0]
+        self.assertIn(f'data-opening-id="{reply["id"]}"', opening)
+        self.assertIn('<strong>热身和<em>慢跑</em></strong>', opening)
+        self.assertIn('<em><strong>拉伸</strong></em>', opening)
+        self.assertIn('<strong>&lt;b&gt;按需调整&lt;/b&gt;</strong>', opening)
+        self.assertIn('队员发言 **照原样显示**', opening)
+        self.assertNotIn('<b>按需调整</b>', opening)
+
     def test_room_html_and_history_respect_the_current_account(self):
         private = '仅本人能读的积分答复'
         reply = self.propose('@影帝 我的积分？', call('my_data', section='permissions'), text=private)

@@ -1,6 +1,7 @@
 """Authenticated HTTP entry for the team's shared room."""
 import io
 import json
+import re
 import secrets
 import sqlite3
 import threading
@@ -10,6 +11,7 @@ from operator import itemgetter
 from uuid import UUID
 
 from flask import Blueprint, Response, abort, jsonify, render_template, request, send_from_directory, session, url_for
+from markupsafe import Markup, escape
 from PIL import Image, ImageOps, UnidentifiedImageError
 from werkzeug.exceptions import NotFound
 
@@ -28,6 +30,55 @@ from companion_art import MomentPublisher
 
 
 ROOM_PAGE_SIZE = 24
+EMPHASIS_TOKENS = re.compile(r"\\([\\*_\x60])|(\x60+)(?=[^\x60\r\n])[^\r\n]*?\2(?!\x60)|\*+|_+|\r?\n")
+
+
+def opening_emphasis(text):
+    """Match the client emphasis rules and escape every piece of message text."""
+    stack = [('', [])]
+    end = 0
+
+    def close(matched):
+        marker, parts = stack.pop()
+        output = stack[-1][1]
+        if matched:
+            tag = 'em' if len(marker) == 1 else 'strong'
+            output.append(Markup(f'<{tag}>') + Markup('').join(parts) + Markup(f'</{tag}>'))
+        else:
+            output.append(escape(marker))
+            output.extend(parts)
+
+    for token in EMPHASIS_TOKENS.finditer(text):
+        start = token.start()
+        stack[-1][1].append(escape(text[end:start]))
+        end = token.end()
+        marker = token[0]
+        if marker.endswith('\n'):
+            while len(stack) > 1:
+                close(False)
+        if token[1] or token[2] or marker.endswith('\n'):
+            stack[-1][1].append(escape(token[1] or marker))
+            continue
+        char = marker[0]
+        before = text[start - 1] if start else ' '
+        after = text[end] if end < len(text) else ' '
+        if len(marker) > 3 or (char == '_' and before.isalnum() and after.isalnum()):
+            stack[-1][1].append(escape(marker))
+            continue
+        remaining = len(marker)
+        if not before.isspace():
+            while len(stack) > 1 and stack[-1][0][0] == char and remaining >= len(stack[-1][0]):
+                remaining -= len(stack[-1][0])
+                close(True)
+        if remaining and after.isspace():
+            stack[-1][1].append(escape(char * remaining))
+        elif remaining:
+            for size in ((1, 2) if remaining == 3 else (remaining,)):
+                stack.append((char * size, []))
+    stack[-1][1].append(escape(text[end:]))
+    while len(stack) > 1:
+        close(False)
+    return Markup('').join(stack[0][1])
 
 
 def valid_id(value):
@@ -111,6 +162,7 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         groups = [(sender, list(items)) for sender, items in groupby(recent["messages"][-8:], itemgetter("member"))]
         return render_template("agent.html", opening={"session": identity, "feed": recent},
                                opening_groups=groups, portraits={m["id"]: m["avatar"] for m in identity["members"]},
+                               opening_emphasis=opening_emphasis,
                                room_clock=lambda ms: datetime.fromtimestamp(ms / 1000, club.TZ).strftime("%H:%M"))
 
     @api.get("/pet-assets/<name>")

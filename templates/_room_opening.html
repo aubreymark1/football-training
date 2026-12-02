@@ -16,7 +16,7 @@
             {% if loop.first and not mine %}<span class="sender-name">{{ item.name }}</span>{% endif %}
             {% if item.private %}<small class="message-context">仅你可见</small>{% endif %}
             {% if item.hasPhoto %}<span class="chat-photo"><img loading="lazy" decoding="async" src="{{ url_for('club_companion.image', message_id=item.id) }}" alt="{{ item.name }}发的群聊图片"></span>{% endif %}
-            <p class="chat-caption" data-time="{{ clock }}">{{ item.body or item.stickerCaption or ('[表情]' if item.sticker else '') }}</p>
+            <p class="chat-caption" data-time="{{ clock }}">{% if sender is none and item.body %}{{ opening_emphasis(item.body) }}{% else %}{{ item.body or item.stickerCaption or ('[表情]' if item.sticker else '') }}{% endif %}</p>
             <time class="bubble-time">{{ clock }}</time>
           </div>
         </article>
