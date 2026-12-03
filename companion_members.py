@@ -227,10 +227,11 @@ class MemberTurn:
         raise ValueError('未知的个人资料。')
 
     def training_drafts(self, args):
-        selected = args.get('photo_message',self.photo_id)
-        if selected is not None:
-            selected = integer(selected,1,self.source['id'],'图片消息')
-        photo = self.room.member_photo_id(self.uid,self.source['id'],self.source['quoted_id'],selected)
+        photo = args.get('photo_message',self.photo_id)
+        if photo is not None:
+            photo = integer(photo,1,self.source['id'],'图片消息')
+            if not self.room.member_photo_id(self.uid,self.source['id'],None,photo):
+                raise ValueError('没有找到这张本人图片。')
         if args.get('delivery','review') not in ('review','apply'):
             raise ValueError('未知的提交方式。')
         sessions = args.get('sessions')
@@ -261,12 +262,9 @@ class MemberTurn:
                 if 'trained_on' in row:
                     action['trained_on'] = self.club.training_date(row['trained_on'])
                 if 'log_id' in row:
-                    log = workouts.own_log(c,string(row['log_id'],36,'本人手记编号'),self.uid)
-                    action['log_id'] = row['log_id']
-                    if not photo and log['seconds']>=60:
-                        action.setdefault('minutes',(log['seconds']+59)//60)
-                    if not photo and not action.get('sport'):
-                        action['sport'] = log['title'][:40]
+                    log_id = string(row['log_id'],36,'本人手记编号')
+                    workouts.own_log(c,log_id,self.uid)
+                    action['log_id'] = log_id
                 if action not in prior and action not in prepared:
                     prepared.append(action)
         for index,action in enumerate(prepared,start=len(prior)):

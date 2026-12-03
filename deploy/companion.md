@@ -67,6 +67,8 @@
 4. 将 `deploy/nginx-example.conf` 的两个 `/football/club-agent` 匹配段合入现有站点。通过 `nginx -t` 后重载 Nginx。
 5. 用两个测试账号进入「岭足车友会」。分别核对本人计划、群中生成的课和正式手记。由教练修改一场近期队练的场地，在两端查看影帝通知与来源。针对群聊、正式训练场、主动通知和动态，可分别运行 `python -m unittest test_companion_queue`、`python -m unittest test_workouts`、`python -m unittest test_companion_weekly` 和 `python -m unittest test_moments`。测试使用临时数据库。
 
+调整群聊提示词后，可在已配置模型密钥的环境运行 `TEAM_RUN_PROMPT_EVAL=1 python -m unittest test_companion_members.MemberActions.test_live_training_conversation`。它用临时账号和生成的手表截图向配置的模型发起真实请求，核对影帝能否从前文选对凭证、读出时长、准备昨天的草稿，也核对只聊移动时间时是否保留在对话里。
+
 ### 首次填入或更换 DeepSeek Key
 
 官网和影帝群聊都由 systemd 从 `/etc/football-training.env` 读取配置。两个服务已安装后，维护同学登录服务器，运行下面这一行。编辑器保存退出后，两项服务会重新载入配置。

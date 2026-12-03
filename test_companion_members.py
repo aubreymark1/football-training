@@ -10,13 +10,13 @@ import unittest
 import uuid
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 os.environ['TEAM_DATA_DIR'] = tempfile.mkdtemp(prefix='football-member-tools-')
 os.environ['TEAM_SECRET'] = 'temporary-member-integration'
 import app as club
 from companion_agent import RoomAgent
-from companion_provider import photo_parts
+from companion_provider import completion, photo_parts, provider_ready
 from companion_queue import ChatQueue
 from companion_service import create_app
 
@@ -26,9 +26,9 @@ def call(name, **args):
             'tool_calls':[{'type':'function','id':str(uuid.uuid4()),'function':{'name':name,'arguments':json.dumps(args)}}]}
 
 
-def picture():
+def picture(color='#225533'):
     output=io.BytesIO()
-    Image.new('RGB',(30,20),'#225533').save(output,'PNG')
+    Image.new('RGB',(30,20),color).save(output,'PNG')
     return output.getvalue()
 
 
@@ -61,13 +61,16 @@ class MemberActions(unittest.TestCase):
         return client
 
     def propose(self, message, *steps, photo=None, quote=None, text='已准备好。', who=None, before_save=None):
+        self.responses.extend([*steps,{'role':'assistant','content':text}])
+        return self.ask_room(message,photo=photo,quote=quote,who=who,before_save=before_save)
+
+    def ask_room(self, message, *, photo=None, quote=None, who=None, before_save=None):
         client=who or self.me
         fields=dict(csrf='test',token=str(uuid.uuid4()),message=message)
         if photo:fields['image']=(io.BytesIO(photo),'训练.png')
         if quote:fields['quote']=str(quote)
         sent=client.post('/club-agent/group/messages',data=fields)
         self.assertEqual(sent.status_code,201,sent.data)
-        self.responses.extend([*steps,{'role':'assistant','content':text}])
         job=self.room.claim()
         self.assertIsNotNone(job)
         self.room.respond(job,None)
@@ -283,10 +286,15 @@ class MemberActions(unittest.TestCase):
         finished=self.me.post('/workouts/logs',data=dict(csrf='test',payload=json.dumps({
             'title':'力量课','items':[entry],'token':log_id,'seconds':641})))
         self.assertEqual(finished.status_code,200)
-        draft=self.propose('@影帝 把刚才的训练打卡，用力6',call('my_data',section='logs'),
-                           call('training_checkin',effort=6,log_id=log_id))
+        draft=self.propose('@影帝 刚才力量课全程开着计时，帮我打卡，用力6',call('my_data',section='logs'),
+                           call('training_checkin',sport='力量课',minutes=11,effort=6,log_id=log_id))
+        logs=json.loads(self.provider_calls[1][0][-1]['content'])
+        self.assertEqual((logs[0]['id'],logs[0]['seconds'],logs[0]['计时来源']),(log_id,641,'训练场页面计时'))
         action=draft['actions'][0]
         self.assertEqual((action['minutes'],action['sport'],action['log_id']),(11,'力量课',log_id))
+        corrected=self.propose('刚想起来，我是中途才开表的，先把时长空着吧。',
+                               call('training_checkin',sport='力量课',effort=6,log_id=log_id),quote=draft['id'])
+        self.assertNotIn('minutes',corrected['actions'][0])
         read=f"/club-agent/group/messages/{draft['id']}/training"
         ticket=self.me.get(read).json['ticket']
         self.me.post('/free',data=dict(csrf='test',confirm='1',group_ticket=ticket,workout_id=action['log_id'],
@@ -337,6 +345,70 @@ class MemberActions(unittest.TestCase):
         self.propose('@影帝 找到我之前发的跑步记录',call('read_member_photo',photo_message=first['replyTo']))
         self.assertEqual(self.provider_calls[-1][0][-1]['content'][1]['image_url']['url'],
                          'data:image/png;base64,'+base64.b64encode(original).decode())
+
+    def test_queued_request_keeps_the_day_the_member_said_yesterday(self):
+        sent=dt.datetime(2025,6,11,23,59,tzinfo=club.TZ)
+        source=self.room.post(self.uid,'本人',str(uuid.uuid4()),'@影帝 昨天那趟跑了多久？')
+        with self.room.connection() as db:
+            db.execute('UPDATE messages SET sent_at=? WHERE id=?',(int(sent.timestamp()*1000),source))
+        self.responses.append({'role':'assistant','content':'我查一下记录。'})
+        self.room.respond(self.room.claim(),None)
+        self.assertIn(sent.isoformat(timespec='minutes'),self.provider_calls[0][0][0]['content'])
+
+    def test_model_can_choose_an_earlier_photo_from_conversation(self):
+        watch=picture()
+        riverside=self.room.post(self.uid,'本人',str(uuid.uuid4()),'河堤那趟的手表记录',watch,watch)
+        self.propose('@影帝 那张图先放着，我想聊聊怎么热身。',text='可以，先慢跑几分钟。')
+        current=json.loads(self.provider_calls[0][0][1]['content'])
+        self.assertIsNone(current['本次图片消息编号'])
+        latest=current['群聊参考'][-1]
+        self.assertEqual((latest['发言账号'],latest['本人图片消息编号']),(self.uid,riverside))
+        self.assertIn('河堤那趟',latest['内容'])
+        self.assertIsNotNone(dt.datetime.fromisoformat(latest['发言时间']).utcoffset())
+
+        other=picture('#1144bb')
+        gym=self.room.post(self.uid,'本人',str(uuid.uuid4()),'力量课',other,other)
+        teammate=self.room.post(self.other_uid,'队友',str(uuid.uuid4()),'我也刚从河堤回来',other,other)
+        first_call=len(self.provider_calls)
+        card=self.propose('@影帝 河堤那趟也给我记上。',call('read_member_photo',photo_message=riverside),
+                          call('training_checkin',sport='跑步',minutes=37))
+        choices=json.loads(self.provider_calls[first_call][0][1]['content'])
+        self.assertIsNone(choices['本次图片消息编号'])
+        owned={row['本人图片消息编号'] for row in choices['群聊参考'] if '本人图片消息编号' in row}
+        self.assertEqual(owned,{riverside,gym})
+        self.assertNotIn(teammate,owned)
+        attachment=self.provider_calls[first_call+1][0][-1]['content'][1]['image_url']['url']
+        self.assertEqual(base64.b64decode(attachment.split(',',1)[1]),watch)
+        self.assertEqual(card['actions'][0]['photo_id'],riverside)
+        changed=self.propose('那份凭证是另一场的，先留空吧。',call('training_checkin',sport='跑步',photo_message=None),
+                             quote=card['id'])
+        self.assertIsNone(changed['actions'][0]['photo_id'])
+        self.assertEqual(self.apply(changed,sport='跑步',minutes=37,effort=5).status_code,400)
+
+    @unittest.skipUnless(os.environ.get('TEAM_RUN_PROMPT_EVAL')=='1','需显式启用真实模型评估')
+    def test_live_training_conversation(self):
+        self.assertTrue(provider_ready(),'请为评估配置模型服务和 TEAM_AI_KEY')
+        watch=Image.new('RGB',(150,48),'white')
+        ImageDraw.Draw(watch).multiline_text((6,5),'RIVERSIDE RUN\nACTIVE TIME: 37 MIN',fill='black',spacing=5)
+        output=io.BytesIO()
+        watch.resize((600,192),Image.Resampling.NEAREST).save(output,'PNG')
+        raw=output.getvalue()
+        proof=self.room.post(self.uid,'本人',str(uuid.uuid4()),'这是昨天沿河堤跑的。',raw,raw)
+        gym=picture()
+        self.room.post(self.uid,'本人',str(uuid.uuid4()),'今天力量课的。',gym,gym)
+        with patch.object(self.room.agent,'provider',completion):
+            reply=self.ask_room('@影帝 河堤那趟也算进昨天吧。训练场我是到家才打开的，手表全程戴着。')
+            drafts=[a for a in reply.get('actions',[]) if a['kind']=='training']
+            self.assertEqual(len(drafts),1,reply['body'])
+            with self.room.connection() as db:
+                stamp=db.execute('SELECT sent_at FROM messages WHERE id=?',(reply['replyTo'],)).fetchone()[0]
+            yesterday=dt.datetime.fromtimestamp(stamp/1000,club.TZ).date()-dt.timedelta(days=1)
+            self.assertEqual((drafts[0]['photo_id'],drafts[0].get('minutes'),drafts[0].get('trained_on')),
+                             (proof,37,yesterday.isoformat()))
+            self.assertNotIn('effort',drafts[0])
+            explanation=self.ask_room('@影帝 那张图先放着，我只想知道手表上的移动时间指什么，晚点再决定记不记。')
+            self.assertFalse(any(a['kind']=='training' for a in explanation.get('actions',[])))
+            self.assertTrue(explanation['body'].strip())
 
     def test_long_screenshot_keeps_detail_and_checkins_have_separate_dates_and_receipts(self):
         out=io.BytesIO()
