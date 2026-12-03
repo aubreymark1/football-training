@@ -312,6 +312,30 @@ class MomentsTests(unittest.TestCase):
         page=self.bob.get('/moments').get_data(as_text=True)
         self.assertIn('data-remote="comment"',page);self.assertIn('异步评论',page)
 
+    def test_reply_to_a_reply_on_training_and_art_moments(self):
+        self.submit(self.alice)
+        training=str(self.latest())
+        art_id,_=MomentPublisher(ChatQueue(m.DATA),m.db,m.now).publish('test/replies','横梁挂号')
+        headers={'X-Requested-With':'fetch'}
+        def comment(client,rid,body,target=''):
+            return client.post(f'/moments/{rid}/comment',headers=headers,
+                               data={'csrf':'token','content':body,'reply_to':target})
+        for rid in (training,f'art-{art_id}'):
+            with self.subTest(post=rid):
+                first=comment(self.bob,rid,'我带球').get_json()['comment_id']
+                second=comment(self.alice,rid,'几点集合？',first).get_json()['comment_id']
+                last=comment(self.bob,rid,'六点',second).get_json()
+                self.assertIn('<strong>alice</strong> 回复 <strong>bob</strong>：几点集合？',last['html'])
+                self.assertIn('<strong>bob</strong> 回复 <strong>alice</strong>：六点',self.alice.get('/moments').text)
+                self.post(self.bob,f'/moments/{rid}/comment/{first}/delete')
+                self.assertEqual(comment(self.alice,rid,'旧草稿',first).status_code,409)
+                self.assertIn('几点集合？',self.bob.get('/moments/'+rid).text)
+        actor=comment(self.bob,training,'我记下了','actor')
+        self.assertIn('回复 <strong>禁区影帝</strong>',actor.get_json()['html'])
+        self.assertEqual(comment(self.bob,f'art-{art_id}','错的目标','actor').status_code,409)
+        self.submit(self.alice,free=True)
+        self.assertEqual(comment(self.bob,self.latest(),'另一条动态',second).status_code,409)
+
     def test_new_submissions_shared_old_records_private_and_image_rules(self):
         self.assertEqual(m.app.test_client().get('/moments').status_code,302)
         self.assertEqual(self.bob.get('/moments/%s/image'%self.old_id).status_code,404)

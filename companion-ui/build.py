@@ -99,7 +99,7 @@ def preview_navigation(room):
 def template(room, hosted, strips, transport):
     html = (SRC / 'science-coach-site.html.in').read_text()
     scripts = ('aling-motion', 'club-agent', 'room-workouts', 'chat-interactions',
-               'group-reactions', 'member-actions', 'team-room', 'science-coach')
+               'group-reactions', 'member-actions', 'team-room', 'room-mentions', 'science-coach')
     js = '\n'.join((SRC / (name+'.js')).read_text() for name in scripts)
     for key, value in {
         'MASCOT_NAME': ACTOR,
@@ -130,7 +130,8 @@ def template(room, hosted, strips, transport):
     if hosted:
         html = re.sub(r'<main class="wide" id="training-view"[^>]*>.*?</main>', '<main id="training-view" hidden></main>', html, count=1, flags=re.S)
         html = re.sub(r'<main id="preview-moments".*?</main>', '', html, count=1, flags=re.S)
-        html = html.replace('<body class="has-shell', f'<body data-club-live data-card-runtime="assets/{VENDOR.name}/runtime.js" class="has-shell', 1)
+        native_insets = '{% if is_android_app() %} data-native-insets{% endif %}'
+        html = html.replace('<body class="has-shell', f'<body{native_insets} data-club-live data-card-runtime="assets/{VENDOR.name}/runtime.js" class="has-shell', 1)
         html = html.replace('href="https://lingnanunited.site/football/', 'href="../')
         head, styles = html.split('<style>', 1)
         styles, body = styles.split('</style>', 1)
@@ -149,7 +150,8 @@ def template(room, hosted, strips, transport):
         styles = styles.replace('fonts/'+font, data_url(STATIC / 'fonts' / font, 'font/woff2'))
     html = html.replace('__BASE_STYLES__', styles)
     runtime = re.sub(r'</script', lambda match: r'<\/' + match[0][2:], (VENDOR / 'runtime.js').read_text(), flags=re.I)
-    html = html.replace('__ROOM_SCRIPTS__', '\n'.join('<script>\n'+part+'\n</script>' for part in (runtime,transport,js)))
+    moment_controls = (STATIC / 'moments.js').read_text()
+    html = html.replace('__ROOM_SCRIPTS__', '\n'.join('<script>\n'+part+'\n</script>' for part in (runtime,transport,moment_controls,js)))
     for title, files in [('Embedded font licenses', [STATIC / 'fonts' / name for name in ('google-sans-OFL.txt','noto-sans-sc-OFL.txt')]),
                          ('DSH GenUI runtime and third-party notices', [VENDOR / name for name in ('LICENSE','THIRD_PARTY_NOTICES.md')])]:
         notices = '\n\n'.join(path.read_text() for path in files)

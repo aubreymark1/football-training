@@ -29,9 +29,27 @@ class QuoteNotFound(Exception):
     pass
 
 
-def addressed_question(body):
-    if PATTERNS["mention"].search(body):
-        return PATTERNS["mention"].sub("", body).strip(" ，,、") or "在吗？"
+def member_tag_pattern(names):
+    choices = '|'.join(re.escape(name) for name in sorted(names,key=len,reverse=True))
+    return rf'(?<![A-Za-z0-9_.+@＠-])[@＠]({choices})(?!\w)'
+
+
+def resolve_member_mentions(body, roster):
+    names = {row['name']:row['id'] for row in roster if row['name'] not in (AGENT,'影帝')
+             and ('@'+row['name'] in body or '＠'+row['name'] in body)}
+    if not names:
+        return []
+    matches = re.finditer(member_tag_pattern(names),body)
+    return [{'name':name,'id':names[name]} for name in dict.fromkeys(match[1] for match in matches)]
+
+
+def addressed_question(body, mentions=()):
+    actor = PATTERNS["mention"]
+    if mentions:
+        # A teammate's nickname may start with the mascot's nickname.
+        actor = re.compile(f'(?!{member_tag_pattern(p["name"] for p in mentions)}){actor.pattern}',actor.flags)
+    if actor.search(body):
+        return actor.sub("", body).strip(" ，,、") or "在吗？"
     return None
 
 
@@ -93,6 +111,8 @@ class ChatQueue:
                 db.execute('ALTER TABLE messages ADD COLUMN sticker TEXT')
             if 'sticker_caption' not in columns:
                 db.execute('ALTER TABLE messages ADD COLUMN sticker_caption TEXT')
+            if 'mentions' not in columns:
+                db.execute('ALTER TABLE messages ADD COLUMN mentions TEXT')
             db.execute('CREATE INDEX IF NOT EXISTS sticker_history ON messages(sticker,id) WHERE sticker IS NOT NULL')
 
     @contextmanager
@@ -111,8 +131,8 @@ class ChatQueue:
                       VALUES(NULL,?,?,?,?,?,?,?,?)""", (AGENT, body, int(time.time()*1000), kind, source, sticker, caption,
                       json.dumps(agent_data,ensure_ascii=False) if agent_data else None))
 
-    def post(self, member, name, token, body, photo=None, preview=None, model_ready=True, quote=None):
-        question = addressed_question(body)
+    def post(self, member, name, token, body, photo=None, preview=None, model_ready=True, quote=None, mentions=None):
+        question = addressed_question(body,mentions)
         digest = hashlib.sha256(photo).hexdigest() if photo else None
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -156,9 +176,10 @@ class ChatQueue:
                 show_card = question is not None and uses_card(question) and (source_kind not in ('weekly','notice') or bool(re.search(WEEKLY_RULES['create'],question)) or PATTERNS['workout'].search(question))
                 sticker_reply = authored_reply(question, quoted_sticker, quoted_text, db) if direct is None and not art_request else None
             use_model = question is not None and not art_request and direct is None and not sticker_reply and not show_card and model_ready
-            row = db.execute("""INSERT INTO messages(member,name,body,sent_at,kind,token,photo,preview,digest,quoted_id)
-                                VALUES(?,?,?,?,'text',?,?,?,?,?)""",
-                             (member, name, body, sent_at, token, photo, preview, digest,quote))
+            row = db.execute("""INSERT INTO messages(member,name,body,sent_at,kind,token,photo,preview,digest,quoted_id,mentions)
+                                VALUES(?,?,?,?,'text',?,?,?,?,?,?)""",
+                             (member, name, body, sent_at, token, photo, preview, digest,quote,
+                              json.dumps(mentions,ensure_ascii=False) if mentions is not None else None))
             source = row.lastrowid
             if question is not None:
                 if art_request:
@@ -221,7 +242,7 @@ class ChatQueue:
                 if following:
                     ceiling = following[0] + 1
             rows = db.execute("""SELECT m.id,m.member,m.name,m.body,m.sent_at AS sentAt,m.kind,m.sticker,m.sticker_caption AS stickerCaption,
-                            m.photo IS NOT NULL AS hasPhoto,m.reply_to AS replyTo,m.quoted_id AS quote,q.member AS requester,
+                            m.photo IS NOT NULL AS hasPhoto,m.reply_to AS replyTo,m.quoted_id AS quote,q.member AS requester,m.mentions,
                             w.week,w.facts,a.post_id AS momentId,
                             CASE WHEN q.member=? OR json_extract(m.agent_data,'$.private')=0 THEN m.agent_data END AS payload
                          FROM messages m LEFT JOIN messages q ON q.id=m.reply_to
@@ -248,6 +269,9 @@ class ChatQueue:
         messages = []
         for row in (page if latest is None else reversed(page)):
             item = dict(row)
+            mentions = item.pop('mentions')
+            if mentions is not None:
+                item['mentions'] = json.loads(mentions)
             payload = item.pop('payload')
             if payload:
                 item.update(json.loads(payload))
@@ -330,7 +354,7 @@ class ChatQueue:
     def claim(self):
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            job = db.execute("""SELECT m.id,m.member,m.token,m.name,m.body,m.quoted_id,m.sent_at,m.photo IS NOT NULL AS picture FROM calls c JOIN messages m ON m.id=c.source
+            job = db.execute("""SELECT m.id,m.member,m.token,m.name,m.body,m.quoted_id,m.sent_at,m.mentions,m.photo IS NOT NULL AS picture FROM calls c JOIN messages m ON m.id=c.source
                                 WHERE c.status='queued' ORDER BY c.source LIMIT 1""").fetchone()
             if job:
                 db.execute("UPDATE calls SET status='running' WHERE source=?", (job["id"],))
@@ -368,7 +392,7 @@ class ChatQueue:
             if self.agent and quote['member'] is not None:
                 history[-1]['member_id'] = quote['member']
         try:
-            question = addressed_question(job["body"]) or job['body']
+            question = addressed_question(job["body"],json.loads(job['mentions'] or '[]')) or job['body']
             reply = self.agent.reply(self,job,history,question) if self.agent else None
             if reply and reply.publication:
                 topic, day = reply.publication

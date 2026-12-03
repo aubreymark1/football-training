@@ -1162,30 +1162,36 @@ function bindMessageReactions(node,text,id) {
   trigger.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8.5 8.5 0 1 1-8-8.5M17.5 5h5m-2.5-2.5v5M8.5 14c1.6 2 4.3 2.4 6.5.1"/><path d="M8.8 9.5h.1m4.8 0h.1" stroke-width="2.6"/></svg>';
   trigger.onclick=()=>openReactionPicker(id,text,trigger);
   node.append(trigger);
-  let hold=0,origin=null,consumed=false;
-  const cancel=()=>{clearTimeout(hold);origin=null;};
-  text.addEventListener('pointerdown',event=>{
-    cancel();consumed=false;
-    if(event.pointerType==='mouse' || !event.isPrimary) return;
-    origin=[event.clientX,event.clientY];
-    hold=setTimeout(()=>{consumed=true;openReactionPicker(id,text,text);},460);
-  });
-  text.addEventListener('pointermove',event=>{
-    if(origin && Math.hypot(event.clientX-origin[0],event.clientY-origin[1])>9) cancel();
-  });
-  for(const name of ['pointerup','pointercancel','pointerleave']) text.addEventListener(name,cancel);
-  text.addEventListener('contextmenu',event=>{
-    event.preventDefault();cancel();consumed=true;
-    if(picking?.id!==id) openReactionPicker(id,text,text);
-  });
-  text.addEventListener('click',event=>{
-    if(consumed){consumed=false;event.preventDefault();event.stopImmediatePropagation();}
-  },true);
+  bindChatHold(text,()=>openReactionPicker(id,text,text));
   text.addEventListener('keydown',event=>{
     if(event.key==='ContextMenu'||(event.shiftKey && event.key==='F10')){
       event.preventDefault();openReactionPicker(id,text,text);
     }
   });
+}
+function bindChatHold(element,activate) {
+  let hold=0,origin=null,consumed=false;
+  const cancel=()=>{clearTimeout(hold);origin=null;};
+  const fire=()=>{
+    if(consumed || !element.isConnected) return;
+    consumed=true;activate();
+  };
+  element.addEventListener('pointerdown',event=>{
+    cancel();consumed=false;
+    if(event.pointerType==='mouse' || !event.isPrimary) return;
+    origin=[event.clientX,event.clientY];
+    hold=setTimeout(fire,460);
+  });
+  element.addEventListener('pointermove',event=>{
+    if(origin && Math.hypot(event.clientX-origin[0],event.clientY-origin[1])>9) cancel();
+  });
+  for(const name of ['pointerup','pointercancel','pointerleave']) element.addEventListener(name,cancel);
+  element.addEventListener('contextmenu',event=>{
+    event.preventDefault();cancel();fire();
+  });
+  element.addEventListener('click',event=>{
+    if(consumed){consumed=false;event.preventDefault();event.stopImmediatePropagation();}
+  },true);
 }
 document.addEventListener('pointerdown',e=>{
   if(picking && !picker.contains(e.target) && !picking.opener.contains(e.target)) closeReactionPicker();
@@ -1392,7 +1398,15 @@ window.addEventListener('pagehide',()=>{
 });
 function groupQuestion(text) {
   if(!groupPatterns.mention.test(text)) return null;
-  return text.replace(groupPatterns.mention,'').replace(/^[\s，,、]+|[\s，,、]+$/g,'') || '在吗？';
+  let addressed=false,offset=0,question='';
+  const actor=new RegExp(groupPatterns.mention.source,'gi');
+  const strip=part=>part.replace(actor,()=>{addressed=true;return '';});
+  for(const tag of roomTags(text)){
+    if(tag.person.id==='actor') continue;
+    question+=strip(text.slice(offset,tag.start))+text.slice(tag.start,tag.end);offset=tag.end;
+  }
+  question+=strip(text.slice(offset));
+  return addressed?(question.replace(/^[\s，,、]+|[\s，,、]+$/g,'') || '在吗？'):null;
 }
 function quoteText(item) {
   const node=group.turns.get(item.id)?.node;
@@ -1404,7 +1418,7 @@ function quoteMessage(item) {
   document.getElementById('reply-draft').hidden=!item;
   document.getElementById('quote-author').textContent=item?'回复 '+item.name:'';
   document.getElementById('quote-excerpt').textContent=item?quoteText(item):'';
-  chat.placeholder=item?'回复'+item.name+'…':'发群消息，@影帝 提问…';
+  chat.placeholder=item?'回复'+item.name+'…':defaultChatPlaceholder;
   syncComposer();
 }
 document.getElementById('cancel-quote').onclick=()=>{quoteMessage(null);chat.focus({preventScroll:true});};
@@ -1473,13 +1487,15 @@ function memberState(owner) {
   return group.states.get(owner);
 }
 function updateSenderAvatar(avatar,person) {
+  avatar.setAttribute('aria-label','提及'+person.name);
+  avatar.title='长按提及'+person.name;
   const initials=Array.from(person.name.trim())[0] || '队';
   if(avatar.dataset.initial!==initials) avatar.dataset.initial=initials;
   const current=avatar.firstElementChild;
   if(current?.getAttribute('src')===person.avatar) return;
   if(!person.avatar) {avatar.replaceChildren();return;}
   const image=new Image(32,32);
-  image.alt='';image.loading='lazy';image.decoding='async';
+  image.alt='';image.loading='lazy';image.decoding='async';image.draggable=false;
   image.onload=()=>image.classList.add('loaded');
   image.src=person.avatar;
   avatar.replaceChildren(image);
@@ -1491,10 +1507,15 @@ function roomSenderGroup(item) {
   if(previous?.dataset.sender===sender) return previous;
   const section=document.createElement('div');section.className='sender-group';section.dataset.sender=sender;
   if(sender!==String(group.me.id)) {
-    const track=document.createElement('div');track.className='avatar-track';track.setAttribute('aria-hidden','true');
-    const avatar=document.createElement('span');avatar.className='sender-avatar';
-    updateSenderAvatar(avatar,item.member===null?{name:mascotName,avatar:'../static/companion-moments/actor.webp?v=6a05fba97792'}:
+    const track=document.createElement('div');track.className='avatar-track';
+    const avatar=document.createElement('button');avatar.type='button';avatar.className='sender-avatar';
+    updateSenderAvatar(avatar,item.member===null?actorMention:
       group.members.get(sender) || {name:item.name});
+    const mention=()=>insertMention(group.members.get(sender)?.name || (item.member===null?mascotName:item.name));
+    bindChatHold(avatar,mention);
+    avatar.addEventListener('click',event=>{
+      if(!event.detail || !touchInput.matches || event.pointerType==='mouse') mention();
+    });
     track.append(avatar);section.append(track);section.classList.add('incoming');
   }
   container.append(section);
@@ -1707,7 +1728,7 @@ function renderGroupTurn(item) {
     const bubble=document.createElement('div');bubble.className='room-bubble';
     if(item.hasPhoto) addSentPhoto(bubble,{src:group.transport.imageUrl(item.id),label:item.name+'发的群聊图片'});
     if(item.body) {
-      const text=document.createElement('p');text.className='chat-caption';text.textContent=item.body;bubble.append(text);
+      const text=document.createElement('p');text.className='chat-caption';appendMentionText(text,item);bubble.append(text);
     }
     node.append(bubble);roomSenderGroup(item).append(node);
     if(!historyContainer && mine && item.hasPhoto && !item.body) {
@@ -1750,6 +1771,7 @@ function applyGroupIdentity(info) {
     }
   }
   group.me=info.me;group.members=members;group.scope=info.scope || '球队成员可见';
+  if(changedSenders.size) updateMention();
   updateAccountInNav(info.me.name,members.get(String(info.me.id))?.avatar);
   if(changedSenders.size && companionPanel.open && companionPanel.dataset.mode==='profile' && !panelContent.querySelector('.preview-nick:focus-within')) {
     const expanded=panelContent.querySelector('.group-roster')?.open;renderProfile();
@@ -1760,7 +1782,7 @@ function clearGroup() {
   setOlderBefore(null);resumeUntil=0;forwardRequested=false;
   if(newerButton)newerButton.hidden=true;
   document.getElementById('room-opening')?.remove();
-  closeReactionPicker();readingPosition=null;group.reactionCursor=0;group.reactions.clear();
+  closeReactionPicker();closeMentions();readingPosition=null;group.reactionCursor=0;group.reactions.clear();
   visibleCards.disconnect();artifactQueue.clear();
   messages.replaceChildren();sentPhotos.clear();group.turns.clear();group.states.clear();group.members.clear();group.cursor=0;group.hydrated=false;
   updateAccountInNav('队员',null);
@@ -1795,9 +1817,16 @@ async function syncGroup(refreshIdentity=false) {
           scrollBeforeInsert=chatScroller().scrollTop;
           follow=atEndOfChat() || !group.hydrated;
         }
+        const animateLatest=group.hydrated && follow && !resumeUntil && !alingReduceMotion.matches;
         for(const item of chunk.messages) {
+          const fresh=!group.turns.has(item.id);
           renderGroupTurn(item);
-          firstNew??=group.turns.get(item.id).node;
+          const node=group.turns.get(item.id).node;
+          firstNew??=node;
+          if(fresh && animateLatest && item===chunk.messages.at(-1)){
+            node.firstElementChild?.animate([{opacity:.4,transform:'translateY(5px)'},{opacity:1,transform:'none'}],
+              {duration:180,easing:'cubic-bezier(.2,.7,.3,1)'});
+          }
           if(item.member===null) newReply=true;
           else if(group.hydrated && !group.members.has(String(item.member))) group.refreshAgain=true;
         }
@@ -1885,26 +1914,14 @@ async function sendToGroup(text,photo,fromCard=false) {
     return false;
   } finally {group.sending=false;syncComposer();}
 }
-function updateMention() {
-  const control=document.getElementById('mention-pick');
-  control.hidden=!/[@＠](?:禁区|影)?$/.test(chat.value);
-}
-function mentionActor() {
-  const start=chat.selectionStart,end=chat.selectionEnd;
-  const before=chat.value.slice(0,start).replace(/[@＠](?:禁区|影)?$/,'');
-  const inserted=before+(before && !/\s$/.test(before)?' ':'')+'@影帝 ';
-  chat.value=inserted+chat.value.slice(end);
-  chat.focus({preventScroll:true});chat.setSelectionRange(inserted.length,inserted.length);
-  chat.dispatchEvent(new Event('input',{bubbles:true}));
-}
 function groupRoster() {
   const list=document.createElement('details');list.className='group-roster';
   const summary=document.createElement('summary');summary.textContent='群成员 · '+(group.members.size+1);list.append(summary);
-  for(const person of group.members.values()) {
-    const row=document.createElement('p');row.textContent=person.name+(String(person.id)===String(group.me?.id)?'（我）':'');list.append(row);
+  for(const person of [actorMention,...group.members.values()]) {
+    const row=document.createElement('button');row.type='button';row.className='mention-member';
+    row.textContent='@'+person.name+(String(person.id)===String(group.me?.id)?'（我）':'');
+    row.onclick=()=>closeCompanionPanel(()=>insertMention(person.name));list.append(row);
   }
-  const actor=document.createElement('button');actor.type='button';actor.className='mention-member';
-  actor.textContent='@'+mascotName;actor.onclick=()=>closeCompanionPanel(mentionActor);list.append(actor);
   panelContent.append(list);
   if(group.transport?.rename) {
     const profile=document.createElement('form');profile.className='preview-nick';profile.innerHTML='<label>预览昵称<input name="nick" required maxlength="40" autocomplete="off"></label><button class="outline" type="submit">保存</button>';
@@ -1912,6 +1929,120 @@ function groupRoster() {
     profile.onsubmit=async e=>{e.preventDefault();const name=profile.elements.nick.value.trim();if(!name)return;applyGroupIdentity(await group.transport.rename(name));renderProfile();};
     list.append(profile);
   }
+}
+
+const actorMention={id:'actor',name:mascotName,avatar:'../static/companion-moments/actor.webp?v=6a05fba97792'};
+const mentionList=document.getElementById('mention-pick');
+let selectedMention=-1;
+
+function mentionQuery() {
+  if(chat.selectionStart!==chat.selectionEnd) return null;
+  const before=chat.value.slice(0,chat.selectionStart);
+  const match=/(?:^|[^a-z0-9_.+@＠-])([@＠]([^@＠\n]{0,40}))$/iu.exec(before);
+  if(!match || /\s$/.test(match[2])) return null;
+  return {start:before.length-match[1].length,query:match[2].toLocaleLowerCase()};
+}
+function closeMentions() {
+  mentionList.hidden=true;
+  mentionList.replaceChildren();
+  selectedMention=-1;
+  chat.removeAttribute('aria-activedescendant');
+}
+function insertMention(name,fromList=false) {
+  const query=mentionQuery();
+  const start=query && (fromList || !mentionList.hidden || !query.query)?query.start:chat.selectionStart;
+  let end=chat.selectionEnd;
+  if(chat.value[end]===' ') end++;
+  const gap=start && !/\s/u.test(chat.value[start-1])?' ':'';
+  chat.setRangeText(gap+'@'+name+' ',start,end,'end');
+  closeMentions();
+  chat.focus({preventScroll:true});
+  chat.dispatchEvent(new Event('input',{bubbles:true}));
+}
+function selectMention(index) {
+  const options=mentionList.children;
+  options[selectedMention]?.setAttribute('aria-selected','false');
+  selectedMention=(index+options.length)%options.length;
+  const option=options[selectedMention];
+  option.setAttribute('aria-selected','true');
+  chat.setAttribute('aria-activedescendant',option.id);
+  // Only scroll the list; scrollIntoView would also move the chat history.
+  if(option.offsetTop<mentionList.scrollTop) mentionList.scrollTop=option.offsetTop;
+  else if(option.offsetTop+option.offsetHeight>mentionList.scrollTop+mentionList.clientHeight)
+    mentionList.scrollTop=option.offsetTop+option.offsetHeight-mentionList.clientHeight;
+}
+function updateMention() {
+  const token=mentionQuery();
+  if(document.activeElement!==chat || composing || !token){closeMentions();return;}
+  const people=[actorMention,...group.members.values()].filter(p=>p.name.toLocaleLowerCase().includes(token.query));
+  if(!people.length){closeMentions();return;}
+  const fragment=document.createDocumentFragment();
+  for(const person of people){
+    const option=document.createElement('button');
+    option.type='button';option.tabIndex=-1;option.setAttribute('role','option');
+    option.id='mention-option-'+person.id;option.dataset.name=person.name;
+    option.setAttribute('aria-selected','false');
+    const face=document.createElement('span');face.className='mention-face';face.setAttribute('aria-hidden','true');
+    if(person.avatar){
+      const img=new Image(24,24);img.alt='';img.loading='lazy';
+      img.onerror=()=>{face.textContent=Array.from(person.name)[0] || '';};
+      img.src=person.avatar;face.append(img);
+    }else face.textContent=Array.from(person.name)[0] || '';
+    option.append(face,person.name);fragment.append(option);
+  }
+  mentionList.replaceChildren(fragment);mentionList.hidden=false;
+  selectedMention=-1;selectMention(0);
+}
+function handleMentionKey(event) {
+  if(mentionList.hidden || composing || event.isComposing || event.keyCode===229) return false;
+  switch(event.key){
+    case 'ArrowDown': selectMention(selectedMention+1);break;
+    case 'ArrowUp': selectMention(selectedMention-1);break;
+    case 'Enter':
+      if(event.shiftKey) return false;
+      insertMention(mentionList.children[selectedMention].dataset.name,true);break;
+    case 'Escape': closeMentions();break;
+    default:return false;
+  }
+  event.preventDefault();return true;
+}
+function bindRoomMentions() {
+  mentionList.addEventListener('mousedown',event=>event.preventDefault());
+  mentionList.addEventListener('click',event=>{
+    const option=event.target.closest('[role=option]');
+    if(option) insertMention(option.dataset.name,true);
+  });
+  chat.addEventListener('click',updateMention);
+  chat.addEventListener('keyup',event=>{
+    if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) updateMention();
+  });
+  chat.addEventListener('focus',updateMention);
+  chat.addEventListener('blur',closeMentions);
+  chat.addEventListener('compositionstart',closeMentions);
+  chat.addEventListener('compositionend',updateMention);
+  bindChatHold(document.querySelector('[data-aling-header]'),()=>insertMention(mascotName));
+}
+function roomTags(body,members=group.members.values()) {
+  if(!/[@＠]/u.test(body))return [];
+  const people=[actorMention,{id:'actor',name:'影帝'},...members].sort((a,b)=>b.name.length-a.name.length);
+  const tags=[];
+  for(const at of body.matchAll(/[@＠]/gu)){
+    if(at.index<(tags.at(-1)?.end || 0) || (at.index && /[\w.+@＠-]/u.test(body[at.index-1])))continue;
+    const tail=body.slice(at.index+1);
+    const person=people.find(p=>tail.startsWith(p.name) && !/^[\p{L}\p{N}_]/u.test(tail.slice(p.name.length)));
+    if(person)tags.push({person,start:at.index,end:at.index+1+person.name.length});
+  }
+  return tags;
+}
+function appendMentionText(paragraph,item) {
+  let offset=0;
+  for(const {person,start,end} of roomTags(item.body,item.mentions)){
+    const mark=document.createElement('span');mark.className='chat-mention';
+    if(String(person.id)===String(group.me?.id))mark.classList.add('mentions-me');
+    mark.textContent=item.body.slice(start,end);
+    paragraph.append(item.body.slice(offset,start),mark);offset=end;
+  }
+  paragraph.append(item.body.slice(offset));
 }
 
 const messages = document.getElementById('messages');
@@ -2370,6 +2501,7 @@ function handle(text,photo=null) {
   bot('你想练哪项？');
 }
 const composer=document.getElementById('composer');
+const defaultChatPlaceholder=chat.placeholder;
 const sendButton=composer.querySelector('.send-message');
 const agentNav=document.getElementById('agent-nav');
 const trainingNav=document.getElementById('guide-nav-home');
@@ -2378,6 +2510,7 @@ const agentTitle=document.getElementById('agent-title');
 const touchInput=matchMedia('(pointer:coarse)');
 const mobileRoom=matchMedia('(max-width:959px)');
 const keyboardViewport=window.visualViewport;
+let restingViewportHeight=0,restingViewportWidth=0;
 let composing=false;
 let trainingScroll=0;
 let conversationScroll=0;
@@ -2412,7 +2545,14 @@ function syncViewport(){
   document.body.style.setProperty('--agent-viewport',Math.floor(height)+'px');
   const inset=Math.max(0,innerHeight-height-(keyboardViewport?.offsetTop || 0));
   document.body.style.setProperty('--keyboard-inset',Math.round(inset)+'px');
-  document.body.classList.toggle('chat-keyboard',touchInput.matches && document.activeElement===chat);
+  const typing=touchInput.matches && document.activeElement===chat;
+  if(!typing || restingViewportWidth!==innerWidth || !restingViewportHeight){
+    restingViewportWidth=innerWidth;restingViewportHeight=height;
+  }
+  // Native WebView resizes its layout for the IME. Safari can resize just the visual viewport.
+  const obscured=Math.max(inset,restingViewportHeight-height);
+  const keyboardOpen=typing && obscured>Math.max(90,restingViewportHeight*.15);
+  document.body.classList.toggle('chat-keyboard',keyboardOpen);
   if(nearEnd && !atEndOfChat()) chatScroller().scrollTop=chatScroller().scrollHeight;
 }
 new ResizeObserver(()=>{
@@ -2531,6 +2671,7 @@ const retire=form=>{
   form.querySelectorAll('input,select,textarea,button').forEach(element=>element.disabled=true);
 };
 chat.addEventListener('keydown',event=>{
+  if(handleMentionKey(event)) return;
   if(event.key==='Enter'&&!touchInput.matches&&!event.shiftKey&&!event.isComposing&&!composing&&event.keyCode!==229){
     event.preventDefault();
     if(!sendButton.disabled) composer.requestSubmit();
@@ -2607,6 +2748,6 @@ function activateGroupCard(button) {
     case 'review-to-plan': beginPlan('排一周计划');break;
   }
 }
-document.getElementById('mention-pick').onclick=mentionActor;
+bindRoomMentions();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden && group.started) void syncGroup(true);});
 window.addEventListener('online',()=>{if(group.started) void syncGroup(true);});

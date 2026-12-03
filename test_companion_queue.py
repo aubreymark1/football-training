@@ -18,7 +18,7 @@ from pathlib import Path
 from flask import Flask
 from PIL import Image
 
-from companion_queue import ChatQueue, RequestConflict
+from companion_queue import ChatQueue, RequestConflict, resolve_member_mentions
 
 
 ROOT = Path(__file__).resolve().parent
@@ -72,6 +72,20 @@ def wait_until(condition, timeout=15):
 
 
 class QueueSemantics(unittest.TestCase):
+    def test_member_mentions_survive_reopen_and_do_not_summon_the_actor(self):
+        roster=[{'name':'影帝球迷','id':2},{'name':'阿远','id':3}]
+        body='@影帝球迷 ＠阿远 看一下，@阿远 明天见'
+        mentions=resolve_member_mentions(body,roster)
+        self.assertEqual(mentions,roster)
+        with tempfile.TemporaryDirectory() as directory:
+            room=ChatQueue(Path(directory))
+            first=room.post(1,'小林','mention',body,mentions=mentions)
+            self.assertEqual(first,room.post(1,'小林','mention',body,mentions=[]))
+            messages=ChatQueue(Path(directory)).feed(0)['messages']
+            self.assertEqual(len(messages),1)
+            self.assertEqual(messages[0]['mentions'],roster)
+            self.assertFalse(room.feed(0)['working'])
+
     def test_tail_backfill_restore_and_live_updates_have_independent_cursors(self):
         with tempfile.TemporaryDirectory() as directory:
             room = ChatQueue(Path(directory))

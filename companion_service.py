@@ -21,7 +21,7 @@ from companion_agent import MANAGER_VOICE, RoomAgent
 from companion_members import apply_action, training_result
 from companion_provider import completion
 import workouts
-from companion_queue import ChatQueue, QuoteNotFound, RequestConflict
+from companion_queue import ChatQueue, QuoteNotFound, RequestConflict, resolve_member_mentions
 from companion_comments import MomentCommenter, provider_ready
 from companion_weekly import WeeklyReporter
 from companion_stickers import STICKERS
@@ -249,8 +249,12 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
             return jsonify(error="引用的群消息无效。"), 400
         photo, preview = group_photo(request.files.get("image"))
         ready = bool(queue.agent or model or provider_ready())
+        mentions = None
+        if '@' in body or '＠' in body:
+            with club.db() as db:
+                mentions = resolve_member_mentions(body, db.execute('SELECT id,name FROM users WHERE active=1 AND deleted=0'))
         try:
-            message_id = queue.post(user["id"], user["name"], token, body, photo, preview, ready, int(quote) if quote else None)
+            message_id = queue.post(user["id"], user["name"], token, body, photo, preview, ready, int(quote) if quote else None, mentions)
         except QuoteNotFound:
             return jsonify(error="找不到引用的群消息。"), 404
         except RequestConflict:
