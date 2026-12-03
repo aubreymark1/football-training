@@ -1008,7 +1008,7 @@ button.sender-avatar::before{display:grid;place-items:center;background:var(--bg
 @media (max-width:959px){
   .sender-avatar{bottom:calc(var(--room-nav) + var(--chat-bottom-inset,56px) + var(--keyboard-inset,0px) + 4px)}
 }
-.group-human{align-self:flex-start;display:grid;justify-items:start;min-width:0;max-width:min(82%,34rem);gap:3px}
+.group-human{align-self:flex-start;display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;min-width:0;max-width:min(82%,34rem);gap:3px}
 .group-human.is-mine{align-self:flex-end;justify-items:end}
 .sender-name{display:block;width:fit-content;max-width:100%;margin:0 0 2px;color:var(--text-2);font-size:12px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
 .bot .sender-name{color:color-mix(in srgb,var(--accent) 62%,var(--text-1))}
@@ -1024,14 +1024,14 @@ button.sender-avatar::before{display:grid;place-items:center;background:var(--bg
 .message-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px}
 .reply-source{font:inherit;font-weight:400;color:var(--text-2);background:none;border:0;padding:2px 0;text-underline-offset:2px}
 .reply-source:hover{text-decoration:underline}
-.room-bubble{position:relative;width:fit-content;max-width:100%;padding:8px 12px;border-radius:17px;background:var(--bg-raised);color:var(--text-1);font-size:15px;line-height:1.55}
+.room-bubble{position:relative;width:fit-content;min-width:0;max-width:100%;padding:8px 12px;border-radius:17px;background:var(--bg-raised);color:var(--text-1);font-size:15px;line-height:1.55}
 .sender-group.incoming>.message:has(+.message)>.room-bubble{border-end-start-radius:6px}
 .sender-group.incoming>.message+.message>.room-bubble{border-start-start-radius:6px}
 .is-mine:has(+.message)>.room-bubble{border-end-end-radius:6px}
 .is-mine+.is-mine>.room-bubble{border-start-end-radius:6px}
 .room-bubble .chat-caption{margin:0;white-space:pre-wrap;color:inherit}
 .is-mine .room-bubble{background:color-mix(in srgb,var(--accent) 14%,var(--bg-raised))}
-.room-bubble:has(.chat-photo){display:grid;gap:3px;padding:4px}
+.room-bubble:has(.chat-photo){display:grid;grid-template-columns:minmax(0,1fr);gap:3px;padding:4px}
 .room-bubble:has(.chat-photo) .chat-caption{padding:5px 9px}
 .room-bubble:has(.chat-photo)>:is(.sender-name,.message-context){margin:3px 8px 0}
 .room-bubble>.message-footer{position:absolute;inset:auto 8px 8px;pointer-events:none}
@@ -1063,7 +1063,7 @@ button.sender-avatar::before{display:grid;place-items:center;background:var(--bg
 .quotable:focus-visible,.stamp-reply:focus-visible,.quoted-source:focus-visible,.week-sources :is(a,button,summary):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .stamp-reply{border:0;background:transparent;color:var(--text-2);font:inherit;font-size:16px;line-height:1;padding:4px 8px;cursor:pointer}
 .quoted-source{display:inline-flex;align-items:baseline;gap:5px;max-width:100%;min-width:0;padding:2px 6px;border:0;border-inline-start:2px solid var(--text-3);background:transparent;color:var(--text-2);font:inherit;text-align:start;cursor:pointer}
-.quoted-source>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.quoted-source>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .reply-draft{position:relative;z-index:2;display:flex;align-items:center;gap:8px;flex:1 0 calc(100% - 12px);min-width:0;margin:3px 5px 2px;padding:4px 4px 4px 10px;border-radius:12px;background:var(--glass-button);cursor:default}
 .reply-draft>div{flex:1;min-width:0}.reply-draft :is(strong,span){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.45}
 .reply-draft strong{font-size:12px;font-weight:600}.reply-draft span{font-size:12px;color:var(--text-2)}
@@ -3641,6 +3641,11 @@ function clubPractice(text, supplied=null, target, slot) {
     <p class="practice-error" data-practice-error role="status" hidden></p>
   </form>`),'filing',target);
   const form=message.querySelector('form');
+  if(supplied){
+    const label=document.createElement('label');label.className='field';label.textContent='训练日期';
+    const date=document.createElement('input');date.type='date';date.name='trained_on';date.value=supplied.trained_on || '';
+    label.append(date);form.prepend(label);
+  }
   if(slot!==undefined)form.dataset.slot=slot;
   if(supplied?.photo_id){
     form.dataset.photoId=supplied.photo_id;
@@ -3654,6 +3659,7 @@ function clubPractice(text, supplied=null, target, slot) {
     details.append(summary);
     const taskField=form.elements.task.closest('label');
     taskField.before(details);details.append(taskField);
+    if(!supplied.trained_on)details.append(form.elements.trained_on.closest('label'));
     const doseRow=form.querySelector('.record-row');
     for(const input of doseRow.querySelectorAll('input')){
       if(input.value)details.append(input.closest('label'));
@@ -3774,7 +3780,7 @@ async function submitClubPractice(form) {
 function showGroupReceipt(form,record) {
   form.dataset.completed='true';
   const receipt=document.createElement('div');receipt.className='practice-receipt';
-  const text=document.createElement('p');text.textContent=record.sport+' · '+record.minutes+' 分钟';
+  const text=document.createElement('p');text.textContent=[record.trained_on,record.sport,record.minutes+' 分钟'].filter(Boolean).join(' · ');
   const status=document.createElement('span');status.className='status status-'+record.status;status.textContent=record.label;
   receipt.append(text,status);
   const link=document.createElement('a');link.className='section-link';link.textContent='查看我的训练记录';

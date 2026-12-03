@@ -174,12 +174,12 @@ def register(app, *, db, current, login_required, now, data):
                 conditions.append('(f.created,f.is_art,f.sequence)<(?,?,?)')
                 params.extend(pivot)
             if feed_week:
-                conditions.append('NOT f.is_art AND f.created>=? AND f.created<?')
+                conditions.append('NOT f.is_art AND coalesce(training.trained_on,substr(f.created,1,10))>=? AND coalesce(training.trained_on,substr(f.created,1,10))<?')
                 params.extend([start,end])
-            posts=c.execute('''SELECT f.*,
+            posts=c.execute('''SELECT f.*,training.trained_on,
                 EXISTS(SELECT 1 FROM moment_companion q WHERE NOT f.is_art AND q.record_id=f.sequence AND q.state IN ('queued','working')) AS companion_pending,
                 EXISTS(SELECT 1 FROM feed_likes l WHERE l.post=f.id AND l.user_id=?) AS liked
-                FROM moment_feed f WHERE '''+' AND '.join(conditions)+' ORDER BY f.created DESC,f.is_art DESC,f.sequence DESC LIMIT 21',params).fetchall()
+                FROM moment_feed f LEFT JOIN records training ON NOT f.is_art AND training.id=f.sequence WHERE '''+' AND '.join(conditions)+' ORDER BY f.created DESC,f.is_art DESC,f.sequence DESC LIMIT 21',params).fetchall()
             more=len(posts)>20; posts=posts[:20]
             comments={row['id']:[] for row in posts}
             like_names={row['id']:[] for row in posts}

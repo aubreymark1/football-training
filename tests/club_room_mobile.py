@@ -34,6 +34,8 @@ with room.connection() as db:
                    ((i, peer if i % 4 else uid, '小周' if i % 4 else '小林',
                      f'球场集合 {i}', 1796112000000 + i * 30000) for i in range(1,1001)))
     db.execute('UPDATE messages SET quoted_id=321 WHERE id=997')
+    db.execute('UPDATE messages SET body=? WHERE id=995',('昨天手记里有一条胸肌力量，计时 17 秒。请按截图看看每次实际训练的日期、时长和组数。'*4,))
+    db.execute('UPDATE messages SET quoted_id=995 WHERE id=996')
 with club.app.test_request_context('/', headers={'User-Agent': UA}):
     club.start_login(uid, 0)
     signed = club.app.session_interface.get_signing_serializer(club.app).dumps(dict(club.session))
@@ -126,6 +128,18 @@ async def verify(browser_type, device):
     await chat.evaluate('(input)=>input.setSelectionRange(2,2)')
     if mobile:
         assert (await live.locator('.agent-heading').bounding_box())['y'] <= 8
+        await live.locator('[data-group-id="995"] .chat-caption').tap()
+        await live.locator('#reply-draft').wait_for(state='visible')
+        assert await live.evaluate("""() => {
+          const width=document.documentElement.clientWidth;
+          return document.documentElement.scrollWidth===width &&
+            ['[data-group-id="996"] .quoted-source','#composer','#cancel-quote','.send-message'].every(s=>{
+              const r=document.querySelector(s).getBoundingClientRect();
+              return r.width>0 && r.left>=0 && r.right<=width+1;
+            });
+        }""")
+        await live.locator('#cancel-quote').tap()
+        await chat.evaluate('(input)=>input.setSelectionRange(2,2)')
         down={'pointerType':'touch','isPrimary':True,'clientX':32,'clientY':300}
         await avatar.dispatch_event('pointerdown',down)
         await avatar.dispatch_event('pointermove',{**down,'clientY':325})

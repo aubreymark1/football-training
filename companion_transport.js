@@ -50,7 +50,9 @@
     const button=form.querySelector('[type="submit"]');
     button.disabled=true;
     try {
-      const [{tasks,csrf},draft]=await Promise.all([sessionInfo(),api('group/messages/'+id+'/training')]);
+      const slot=form.dataset.slot;
+      const draftPath='group/messages/'+id+'/training'+(slot===undefined?'':'?slot='+encodeURIComponent(slot));
+      const [{tasks,csrf},draft]=await Promise.all([sessionInfo(),api(draftPath)]);
       if(draft.record) {showGroupReceipt(form,draft.record);return;}
       form.dataset.source=id;
       const select=form.elements.task;

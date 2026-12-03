@@ -18,7 +18,7 @@ from werkzeug.exceptions import NotFound
 import app as club
 import avatars
 from companion_agent import MANAGER_VOICE, RoomAgent
-from companion_members import apply_action, training_result
+from companion_members import apply_action, training_result, training_source_key
 from companion_provider import completion
 import workouts
 from companion_queue import ChatQueue, QuoteNotFound, RequestConflict, resolve_member_mentions
@@ -97,8 +97,8 @@ def club_reply(history, question):
         "不要逢回必贴。同一张已经发过就换个角度。可用编号及画面为 "
         + "，".join(key+"="+entry[1] for key,entry in STICKERS.items()) + "。"
         "不同队员的发言前有昵称。用本次提问之前可见的群消息作上下文，分清谁说了什么。"
-        "只在信息充分时给出个人训练建议，遇到伤病建议找专业人员评估。你能看到附图标记，"
-        "不能读取图像数据、其他聊天或私人训练档案。不要声称已经替队员提交记录。"
+        "只在信息充分时给出个人训练建议，遇到伤病建议找专业人员评估。"
+        "依据本轮实际收到的资料回答。队员确认后才正式登记。"
     )
     answer = club.ai_call([{"role": "system", "content": role}, *history, {"role": "user", "content": question}])
     return club.AI_REFUSAL if club.restricted_ai_output(answer) else answer
@@ -274,7 +274,14 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
     @api.get("/group/messages/<int:message_id>/training")
     def training_draft(message_id):
         uid = member()["id"]
-        source = queue.training_source(message_id, uid)
+        if 'slot' in request.args:
+            slot = request.args.get('slot',type=int)
+            proposal = queue.member_actions(message_id,uid)
+            if not proposal or slot is None or not 0<=slot<len(proposal['actions']) or proposal['actions'][slot]['kind']!='training':
+                abort(404)
+            source = training_source_key(proposal['source'],proposal['actions'][slot])
+        else:
+            source = queue.training_source(message_id, uid)
         if source is None:
             abort(404)
         receipt = club.group_training_receipt(uid,source)
@@ -302,7 +309,7 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         results = {row['slot']:json.loads(row['result']) for row in rows}
         for slot, action in enumerate(proposal['actions']):
             if action['kind']=='training':
-                record = club.group_training_receipt(uid,proposal['source'])
+                record = club.group_training_receipt(uid,training_source_key(proposal['source'],action))
                 if record:
                     results[slot] = training_result(record)
         return jsonify(results)
@@ -321,6 +328,8 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
             action.update(sport=club.textfield('sport',40),minutes=club.positive('minutes',1,1440),
                           effort=club.positive('effort',1,10),note=club.textfield('note'),
                           task_id=None if task=='free' else club.positive('task',1,2**53-1))
+            if 'trained_on' in request.form:
+                action['trained_on'] = request.form['trained_on'] or None
             if 'photo_message' in request.form:
                 action['photo_id'] = club.positive('photo_message',1,2**63-1)
             upload = request.files.get('image')

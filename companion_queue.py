@@ -311,12 +311,29 @@ class ChatQueue:
         return row[0] if row else None
 
     def member_photo_id(self, member, source, quote, selected=None):
-        # A selected picture can come from an earlier turn. Originals belong to their sender.
         with self.connection() as db:
-            row = db.execute('''SELECT id FROM messages WHERE member=? AND photo IS NOT NULL
-                AND id IN (?,?) ORDER BY id DESC LIMIT 1''',
-                (member, selected or source, selected or quote)).fetchone()
-        return row['id'] if row else None
+            row = db.execute('SELECT id FROM messages WHERE id=? AND id<=? AND member=? AND photo IS NOT NULL',
+                             (selected or source,source,member)).fetchone()
+            if row or selected is not None:
+                return row['id'] if row else None
+            # Follow only this member's quote/reply chain. The decreasing ids also bound old or malformed links.
+            previous = source
+            while quote and quote < previous:
+                row = db.execute('''SELECT m.member,m.quoted_id,m.reply_to,m.photo IS NOT NULL AS picture,
+                    origin.member AS requester,json_extract(m.agent_data,'$.photo_id') AS seen_photo
+                    FROM messages m LEFT JOIN messages origin ON origin.id=m.reply_to WHERE m.id=?''',(quote,)).fetchone()
+                if not row:
+                    break
+                previous = quote
+                if row['member'] == member:
+                    if row['picture']:
+                        return quote
+                    quote = row['quoted_id']
+                elif row['member'] is None and row['requester'] == member:
+                    quote = row['seen_photo'] or row['reply_to']
+                else:
+                    break
+        return None
 
     def action_photo(self, action, member, source, quote):
         if action['kind']=='training' or action.get('field')=='avatar':
@@ -361,13 +378,19 @@ class ChatQueue:
             return job
 
     def respond(self, job, model):
+        private_recipient = job['member'] if self.agent else None
         with self.connection() as db:
             previous = db.execute("""SELECT m.id,m.member,m.name,m.body,m.kind,m.sticker,m.sticker_caption,m.photo IS NOT NULL AS picture,w.facts
                                      FROM messages m LEFT JOIN room_post_sources w ON w.message_id=m.id
                                      WHERE m.id<? AND m.id IS NOT ? AND m.kind<>'error'
                                      ORDER BY m.id DESC LIMIT 12""", (job["id"],job['quoted_id'])).fetchall()
-            quote = db.execute('''SELECT m.id,m.member,m.name,m.kind,m.body,m.sticker,m.sticker_caption,m.photo IS NOT NULL AS picture,w.facts FROM messages m LEFT JOIN room_post_sources w
-                ON w.message_id=m.id WHERE m.id=?''', (job['quoted_id'],)).fetchone() if job['quoted_id'] else None
+            quote = db.execute('''SELECT m.id,m.member,m.name,m.kind,m.sticker,m.sticker_caption,m.photo IS NOT NULL AS picture,w.facts,
+                coalesce(CASE WHEN q.member=? THEN json_extract(m.agent_data,'$.body') END,m.body) AS body,
+                CASE WHEN q.member=? THEN q.body END AS request,
+                CASE WHEN q.member=? THEN json_extract(m.agent_data,'$.private') END AS private_context
+                FROM messages m LEFT JOIN room_post_sources w ON w.message_id=m.id
+                LEFT JOIN messages q ON q.id=m.reply_to WHERE m.id=?''',
+                (private_recipient,private_recipient,private_recipient,job['quoted_id'])).fetchone() if job['quoted_id'] else None
         history = []
         for row in reversed(previous):
             if row["member"] is None:
@@ -382,13 +405,19 @@ class ChatQueue:
                 history.append({"role":"user","content":row["name"]+"："+body})
                 if self.agent:
                     history[-1]['member_id'] = row['member']
+                    if row['picture'] and row['member']==job['member']:
+                        history[-1]['photo_id'] = row['id']
         if quote:
             content = '当前提问引用的群消息：'+quote['name']+'「'+(for_context(quote['body'],quote['sticker'],quote['sticker_caption']) or '图片')+'」'
+            if quote['request']:
+                content += '。当时本人的请求：'+quote['request']
             if self.agent and quote['picture'] and quote['member']==job['member']:
                 content += '〔本人图片消息编号 '+str(quote['id'])+'〕'
             if quote['facts']:
                 content += '\n发周报时可见的球队记录：'+' '.join(f['text'] for f in json.loads(quote['facts']).values())
             history.append({'role':'assistant' if quote['member'] is None else 'user','content':content})
+            if self.agent and quote['private_context']:
+                history[-1]['private'] = True
             if self.agent and quote['member'] is not None:
                 history[-1]['member_id'] = quote['member']
         try:
@@ -404,9 +433,11 @@ class ChatQueue:
             answer = reply.text if reply else model(history, job["name"]+"："+question)
             answer, sticker, caption = read_model_reply(answer, question)
             payload = None
-            if reply and (reply.actions or reply.private):
+            if reply and (reply.actions or reply.private or reply.photo_id):
                 kind = 'agent'
                 payload = dict(private=reply.private,actions=reply.actions,body=answer)
+                if reply.photo_id:
+                    payload['photo_id'] = reply.photo_id
                 if reply.private:
                     answer,sticker,caption = '我把结果放在你的消息下了，仅你可见。',None,None
             else:

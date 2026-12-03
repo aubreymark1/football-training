@@ -1,4 +1,6 @@
 """Exercise a member's conversation, the shared feed and the actual website mutations."""
+import base64
+import datetime as dt
 import io
 import json
 import os
@@ -14,6 +16,7 @@ os.environ['TEAM_DATA_DIR'] = tempfile.mkdtemp(prefix='football-member-tools-')
 os.environ['TEAM_SECRET'] = 'temporary-member-integration'
 import app as club
 from companion_agent import RoomAgent
+from companion_provider import photo_parts
 from companion_queue import ChatQueue
 from companion_service import create_app
 
@@ -311,6 +314,70 @@ class MemberActions(unittest.TestCase):
         self.assertEqual(self.apply(missing,self.other,photo_message=proof,**fields).status_code,400)
         done=self.apply(missing,self.other,image=(io.BytesIO(picture()),'proof.png'),**fields).json
         self.assertEqual(done['record']['sport'],'跑步')
+
+    def test_image_file_reaches_model_again_when_quoting_a_private_answer(self):
+        original = picture()
+        first = self.propose('@影帝 昨天的训练，帮我上传一下呗',call('training_checkin',sport='跑步',minutes=38),photo=original)
+        def sent_image():
+            content = self.provider_calls[-1][0][1]['content']
+            self.assertEqual(content[1]['image_url']['detail'],'high')
+            prefix,encoded = content[1]['image_url']['url'].split(',',1)
+            self.assertEqual(prefix,'data:image/png;base64')
+            return base64.b64decode(encoded)
+        self.assertEqual(sent_image(),original)
+        self.assertNotIn('effort',first['actions'][0])
+        second = self.propose('你自己看着这张图改',call('training_checkin',sport='跑步',minutes=38),quote=first['id'])
+        self.assertEqual(sent_image(),original)
+        self.assertEqual(second['actions'][0]['photo_id'],first['replyTo'])
+        self.propose('请解释这条回复',quote=second['id'],who=self.other)
+        self.assertIsInstance(self.provider_calls[-1][0][1]['content'],str)
+        self.propose('@影帝 读这张旧图',call('read_member_photo',photo_message=first['replyTo']),who=self.other)
+        self.assertIn('error',json.loads(self.provider_calls[-1][0][-1]['content']))
+        self.assertNotIn('data:image',json.dumps(self.provider_calls[-1][0]))
+        self.propose('@影帝 找到我之前发的跑步记录',call('read_member_photo',photo_message=first['replyTo']))
+        self.assertEqual(self.provider_calls[-1][0][-1]['content'][1]['image_url']['url'],
+                         'data:image/png;base64,'+base64.b64encode(original).decode())
+
+    def test_long_screenshot_keeps_detail_and_checkins_have_separate_dates_and_receipts(self):
+        out=io.BytesIO()
+        Image.new('RGB',(640,6000),'white').save(out,'PNG')
+        parts=photo_parts(out.getvalue())
+        sizes=[]
+        for part in parts:
+            with Image.open(io.BytesIO(base64.b64decode(part['image_url']['url'].split(',')[1]))) as im:
+                sizes.append(im.size)
+        self.assertEqual(sizes,[(640,2000),(640,2048),(640,2048)])
+        yesterday=dt.date.fromisoformat(club.now()[:10])-dt.timedelta(days=1)
+        sessions=[dict(trained_on=(yesterday-dt.timedelta(days=i)).isoformat(),sport='跑步',minutes=30+i) for i in range(12)]
+        draft=self.propose('@影帝 按这张图补登这十二天',call('training_checkin',sessions=sessions),photo=out.getvalue())
+        self.assertEqual(len(draft['actions']),12)
+        self.assertTrue(all(a['photo_id']==draft['replyTo'] and 'effort' not in a for a in draft['actions']))
+        path=f"/club-agent/group/messages/{draft['id']}/training?slot="
+        self.assertNotEqual(self.me.get(path+'0').json['ticket'],self.me.get(path+'11').json['ticket'])
+        self.assertEqual(self.other.get(path+'11').status_code,404)
+        results={}
+        for slot in (11,0):
+            fields={**sessions[slot],'effort':6}
+            result=self.apply(draft,slot=slot,**fields).json
+            self.assertEqual(self.apply(draft,slot=slot,**fields).json,result)
+            results[slot]=result['record']['id']
+            self.assertEqual(result['record']['trained_on'],fields['trained_on'])
+            self.assertEqual(self.me.get(path+str(slot)).json['record']['id'],results[slot])
+            self.assertIn(fields['trained_on'],self.me.get('/moments/'+str(results[slot])).get_data(as_text=True))
+        self.assertNotEqual(results[0],results[11])
+        self.assertIsNone(self.me.get(path+'1').json['record'])
+        records=self.me.get(f"/club-agent/group/messages/{draft['id']}/actions").json
+        self.assertEqual(set(records),{'0','11'})
+
+    def test_screenshot_duration_wins_over_early_workout_timer(self):
+        log_id=str(uuid.uuid4())
+        self.me.post('/workouts/logs',data=dict(csrf='test',payload=json.dumps({'title':'胸肌力量','token':log_id,
+            'seconds':17,'items':[dict(id='squat',sets=1,target=8,rest=30,done=[dict(target=8,kg=0)])]})))
+        draft=self.propose('@影帝 用截图登记昨天的训练',call('training_checkin',log_id=log_id,minutes=46),photo=picture())
+        self.assertEqual(draft['actions'][0]['minutes'],46)
+        missing=self.propose('按截图重填',call('training_checkin',log_id=log_id),quote=draft['id'])
+        self.assertNotIn('minutes',missing['actions'][0])
+        self.assertNotIn('sport',missing['actions'][0])
 
     def test_explicit_draft_with_complete_data_stays_editable_until_sent(self):
         draft=self.propose('@影帝 先给我看看这条打卡草稿',

@@ -312,7 +312,7 @@ def register(app, *, db, current, login_required, now, week):
                               (week(),)).fetchall() if row['user_id']==user['id'] and not row['record_id'] else []
         summary = summarize(json.loads(row['items']))
         return render_template('workout_log.html', log=row, summary=summary, dimensions=CATALOG['dimensions'],
-                               body_parts=CATALOG['bodyParts'], tasks=tasks, minutes=max(1, math.ceil(row['seconds']/60)))
+                               body_parts=CATALOG['bodyParts'], tasks=tasks, minutes=math.ceil(row['seconds']/60) if row['seconds']>=60 else '')
 
     @app.get('/team/anthem')
     @login_required

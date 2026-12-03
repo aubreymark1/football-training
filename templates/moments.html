@@ -24,7 +24,7 @@
               <span class="moment-author">{{ mascot if post.is_art else post.author }}</span>
               <time datetime="{{ post.created }}">{{ post.created[5:16]|replace('T',' ') }}</time>
             </div>
-            {% if not post.is_art %}<p class="moment-training"><strong>{{ post.title }}</strong> <span class="moment-meta-tag">{{ post.sport }} · {{ post.minutes }} min</span></p>{% endif %}
+            {% if not post.is_art %}<p class="moment-training"><strong>{{ post.title }}</strong> <span class="moment-meta-tag">{% if post.trained_on %}{{ post.trained_on }} · {% endif %}{{ post.sport }} · {{ post.minutes }} min</span></p>{% endif %}
             {% if post.note %}
               <p class="moment-note">{{ post.note }}</p>
             {% endif %}

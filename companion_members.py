@@ -89,6 +89,7 @@ class MemberTurn:
     actions: list = field(default_factory=list)
     links: dict = field(default_factory=dict)
     plan: dict | None = None
+    photo_id: int | None = None
 
     @property
     def uid(self):
@@ -197,10 +198,13 @@ class MemberTurn:
                 receipts = c.execute('SELECT slot,result FROM companion_member_receipts WHERE user_id=? AND source=?',
                                      (self.uid,source))
                 reply['receipts'] = {str(r['slot']):json.loads(r['result']) for r in receipts}
-                record = c.execute('SELECT record_id FROM group_training_receipts WHERE user_id=? AND source=?',
-                                   (self.uid,source)).fetchone()
-                if record:
-                    reply['training_record'] = record['record_id']
+                for slot,action in enumerate(reply.get('actions',[])):
+                    if action['kind']=='training':
+                        record = c.execute('SELECT record_id FROM group_training_receipts WHERE user_id=? AND source=?',
+                                           (self.uid,training_source_key(source,action))).fetchone()
+                        if record:
+                            reply['receipts'][str(slot)] = {'training_record':record['record_id']}
+                            reply.setdefault('training_record',record['record_id'])
             return reply
         with self.club.db() as c:
             if section == 'plan':
@@ -208,7 +212,7 @@ class MemberTurn:
                     self.plan = workouts.plan_for(c,self.uid)
                 return self.plan
             if section == 'checkins':
-                rows = c.execute('''SELECT r.sport,r.minutes,r.effort,r.status,r.created,coalesce(t.title,'自主训练') AS title
+                rows = c.execute('''SELECT r.sport,r.minutes,r.effort,r.status,r.created,r.trained_on,coalesce(t.title,'自主训练') AS title
                     FROM records r LEFT JOIN tasks t ON t.id=r.task_id WHERE r.user_id=? ORDER BY r.id DESC LIMIT 20''',(self.uid,))
                 return [dict(row) for row in rows]
             if section in ('logs','week_logs'):
@@ -217,12 +221,62 @@ class MemberTurn:
                     LEFT JOIN records r ON r.id=w.record_id WHERE w.user_id=? AND w.created>=? ORDER BY w.created DESC,w.rowid DESC'''
                 rows = c.execute(sql + (' LIMIT 20' if not since else ''),(self.uid,since))
                 return [{'id':r['id'],'title':r['title'],'created':r['created'],'seconds':r['seconds'],
-                         'effort':r['effort'],'load':r['minutes']*r['effort'] if r['effort'] is not None else None,
+                         '登记分钟':r['minutes'],'计时来源':'训练场页面计时','effort':r['effort'],'load':r['minutes']*r['effort'] if r['effort'] is not None else None,
                          'sets':sum(len(item['done']) for item in json.loads(r['items'])),
                          'source':self.link('log/'+r['id'],r['title'],'../workouts/logs/'+r['id'])} for r in rows]
         raise ValueError('未知的个人资料。')
 
+    def training_drafts(self, args):
+        selected = args.get('photo_message',self.photo_id)
+        if selected is not None:
+            selected = integer(selected,1,self.source['id'],'图片消息')
+        photo = self.room.member_photo_id(self.uid,self.source['id'],self.source['quoted_id'],selected)
+        if args.get('delivery','review') not in ('review','apply'):
+            raise ValueError('未知的提交方式。')
+        sessions = args.get('sessions')
+        fields = {'sport','minutes','effort','note','trained_on'}
+        if sessions is None:
+            sessions = [{k:v for k,v in args.items() if k in fields or k=='log_id'}]
+        elif (not isinstance(sessions,list) or not sessions or (fields | {'log_id'}) & args.keys()
+              or any(not isinstance(row,dict) or 'trained_on' not in row or row.keys()-fields for row in sessions)):
+            raise ValueError('多次训练请在 sessions 内分别填写日期和各自的内容。')
+        prepared = []
+        prior = [{k:v for k,v in a.items() if k!='training_index'} for a in self.actions if a['kind']=='training']
+        with self.club.db() as c:
+            task = args.get('task_id')
+            if task is not None:
+                integer(task,1,2**53-1,'任务')
+                if not c.execute('SELECT 1 FROM tasks WHERE id=? AND week=? AND deleted=0',(task,self.club.week())).fetchone():
+                    raise ValueError('没有这项本周任务。')
+            for row in sessions:
+                action = dict(kind='training',photo_id=photo,delivery='review',direct=False)
+                if task:
+                    action['task_id'] = task
+                for key,limit in [('sport',40),('note',500)]:
+                    if key in row:
+                        action[key] = string(row[key],limit,key,optional=True)
+                for key,limit in [('minutes',1440),('effort',10)]:
+                    if key in row:
+                        action[key] = integer(row[key],1,limit,key)
+                if 'trained_on' in row:
+                    action['trained_on'] = self.club.training_date(row['trained_on'])
+                if 'log_id' in row:
+                    log = workouts.own_log(c,string(row['log_id'],36,'本人手记编号'),self.uid)
+                    action['log_id'] = row['log_id']
+                    if not photo and log['seconds']>=60:
+                        action.setdefault('minutes',(log['seconds']+59)//60)
+                    if not photo and not action.get('sport'):
+                        action['sport'] = log['title'][:40]
+                if action not in prior and action not in prepared:
+                    prepared.append(action)
+        for index,action in enumerate(prepared,start=len(prior)):
+            self.actions.append({**action,'training_index':index})
+        self.private = True
+        return {'已准备的训练草稿':len(prior)+len(prepared),'说明':'队员可直接在卡片中核对、补空项并确认。'}
+
     def stage(self, kind, args):
+        if kind=='training':
+            return self.training_drafts(args)
         if kind!='moment' and any(a['kind']==kind and (kind!='profile' or a['field']==args.get('field')) for a in self.actions):
             raise ValueError('这项操作已准备好。')
         if kind == 'workout':
@@ -240,24 +294,6 @@ class MemberTurn:
             action = dict(plan=plan,mode=mode,revision=self.requested_revision,has_plan=bool(base['items']),direct=False,
                           open_now=args.get('open_now',False),
                           rows=[dose_description(item) for item in plan['items']])
-        elif kind == 'training':
-            action = {k:string(args[k],n,k,optional=True) for k,n in [('sport',40),('note',500)] if k in args}
-            for key, high in [('minutes',1440),('effort',10),('task_id',2**53-1)]:
-                if key in args:
-                    action[key] = integer(args[key],1,high,key)
-            if 'log_id' in args:
-                log_id = string(args['log_id'],36,'本人手记编号')
-                with self.club.db() as c:
-                    log = workouts.own_log(c,log_id,self.uid)
-                action['log_id'] = log_id
-                action.setdefault('minutes',max(1,(log['seconds']+59)//60))
-                if not action.get('sport'):
-                    action['sport'] = log['title'][:40]
-            if 'task_id' in action:
-                with self.club.db() as c:
-                    if not c.execute('SELECT 1 FROM tasks WHERE id=? AND week=? AND deleted=0',
-                                     (action['task_id'],self.club.week())).fetchone():
-                        raise ValueError('没有这项本周任务。')
         elif kind == 'profile':
             name = args['field']
             if name not in ('nickname','real_name','avatar'):
@@ -282,11 +318,11 @@ class MemberTurn:
                 raise ValueError('请指定对这条动态的操作。')
         else:
             raise ValueError('未知操作。')
-        if kind in ('training','profile','moment'):
+        if kind in ('profile','moment'):
             delivery = args.get('delivery','review')
             if delivery not in ('apply','review'):
                 raise ValueError('未知的提交方式。')
-            if kind=='training' or action.get('field')=='avatar':
+            if action.get('field')=='avatar':
                 selected = args.get('photo_message')
                 if selected is not None:
                     selected = integer(selected,1,self.source['id'],'图片消息')
@@ -302,11 +338,6 @@ class MemberTurn:
                         existing.update(action)
                         return '已合并同一条动态上的操作。'
         self.actions.append(dict(kind=kind,**action))
-        if kind=='training':
-            missing = [label for key,label in (('sport','项目'),('minutes','分钟'),('effort','用力'),('photo_id','截图'))
-                       if not action.get(key)]
-            if missing:
-                return {'待补':missing,'说明':'请在卡片补齐后确认提交。'}
         return '已准备好，等队员在卡片确认。'
 
     def show_link(self, key):
@@ -329,15 +360,21 @@ def training_result(record):
                 label='查看这条训练动态',href='../moments/'+str(record['id']),record=record)
 
 
+def training_source_key(source, action):
+    index = action.get('training_index',0)
+    return f'{source}/training/{index}' if index else source
+
+
 def apply_action(club, uid, source, slot, action, raw_photo=None):
     """The receipt and its effects commit together, including a like + comment."""
     if action['kind']=='training':
+        source = training_source_key(source,action)
         record = club.group_training_receipt(uid,source)
         if not record:
             if not raw_photo or not all(action.get(key) for key in ('sport','minutes','effort')):
                 raise ValueError('请补齐本次训练信息和截图。')
             club.save_training(uid,action['sport'],action['minutes'],action['effort'],action.get('note',''),raw_photo,
-                               current_task=action.get('task_id'),log_id=action.get('log_id'),source=source)
+                               current_task=action.get('task_id'),log_id=action.get('log_id'),source=source,trained_on=action.get('trained_on'))
             record = club.group_training_receipt(uid,source)
         return training_result(record)
     receipt_sql = 'SELECT result FROM companion_member_receipts WHERE user_id=? AND source=? AND slot=?'
