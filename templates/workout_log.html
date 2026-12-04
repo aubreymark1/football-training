@@ -14,8 +14,9 @@
 <div class="log-layout"><section><div class="studio-heading"><h2>逐组记录</h2></div><ol class="log-list">{% for x in summary.detail %}
 <li><h3>{{ x.name }}</h3>
 <table class="set-log"><thead><tr><th scope="col">组</th><th scope="col">计划</th><th scope="col">实做</th></tr></thead><tbody>
-{% for step in x.planned %}<tr><th scope="row">{{ loop.index }}</th><td>{{ step.target }} {{ x.unit }}{% if step.kg %} · {{ step.kg }} kg{% endif %}</td>
-<td>{% set actual=x.by_set.get(loop.index) %}{% if actual %}{{ actual.target }} {{ x.unit }}{% if actual.kg %} · {{ actual.kg }} kg{% endif %}{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></li>{% endfor %}</ol></section>
+{% macro dose(part,unit) -%}{{ part.target }} {{ unit }}{% if part.assist_kg is defined %} · 助力 {{ part.assist_kg }} kg{% elif part.kg %} · {{ part.kg }} kg{% endif %}{%- endmacro %}
+{% for step in x.planned %}<tr><th scope="row">{{ loop.index }}</th><td>{{ dose(step,x.unit) }}</td>
+<td>{% set actual=x.by_set.get(loop.index) %}{% if actual and actual.segments %}共 {{ actual.target }} {{ x.unit }}{% for segment in actual.segments %}<small class="logged-segment">{{ dose(segment,x.unit) }}</small>{% endfor %}{% elif actual %}{{ dose(actual,x.unit) }}{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></li>{% endfor %}</ol></section>
 </div>
 {% if not log.record_id %}<section id="proof"><div class="studio-heading"><h2>照片打卡</h2></div><p class="proof-hint">提交后管理员可查看逐组记录。</p>
 {% set action_url=url_for('free_training') %}{% set submit_label='提交球队审核' %}{% include '_record_form.html' %}</section>

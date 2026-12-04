@@ -1,7 +1,8 @@
-import {root, $, spec, units, artwork, setDose, configureTarget, localRead, localWrite, postData} from './moves.js';
+import {root, $, spec, units, artwork, setDose, configureTarget, weightField, weightText, localRead, localWrite, postData} from './moves.js';
 import {clearMedia, showMedia} from './move-media.js';
 import {openLesson, restoreRun, draftFor, resultFor, firstPending, elapsedMs, pauseClock,
-  selectSet, beginSet, nextPending, finishSet, closeExercise, endRest, endRun} from './run-session.js';
+  selectSet, beginSet, nextPending, finishSet, closeExercise, endRest, endRun, startedSet,
+  changeSetWeight, recordWeightChange, undoWeightChange} from './run-session.js';
 
 const clock = seconds => String(Math.floor(seconds / 60)).padStart(2,'0') + ':' + String(seconds % 60).padStart(2,'0');
 const isTimed = unit => unit === 'sec' || unit === 'min';
@@ -10,6 +11,7 @@ export function setupRunner() {
   const key = 'lu:workout:run:' + root.dataset.user;
   const dialog = $('runner'), dial = dialog.querySelector('.run-dial');
   const exercises = $('run-exercises'), sets = $('run-sets');
+  const weightInput=$('actual-weight'), changePanel=$('weight-change');
   function read() {
     const saved = localRead(key);
     if (!saved) return [];
@@ -116,7 +118,7 @@ export function setupRunner() {
     for (const b of sets.children) {
       const number=Number(b.dataset.index)+1;
       const done=!!resultFor(item,number), active=number===run.set && run.phase==='work' && run.since!==null;
-      const held=!active && !!draftFor(run,run.index,number);
+      const held=!active && startedSet(run,run.index,number);
       const label=done?'已完成':active?'进行中':held?'已暂停':'待练';
       b.dataset.state=done?'done':active?'active':held?'held':'pending';
       b.firstChild.textContent=String(number);
@@ -146,32 +148,49 @@ export function setupRunner() {
 
     const showDose=!end && !rest && (!work || !timed);
     dial.classList.toggle('has-dose',showDose);
-    $('run-clock').hidden=!end && !rest && !work && !draft;
+    const started=startedSet(run);
+    $('run-clock').hidden=!end && !rest && !work && !started;
     $('run-dose').hidden=!showDose;
     if (showDose) $('run-dose').textContent=(recorded?.target ?? dose.target)+' '+units[info.unit];
     $('run-phase').textContent=end?'本次训练用时':rest?(paused?'休息已暂停':'休息倒计时'):
-      recorded?'本组已完成':work?(paused?'本组已暂停':timed?'本组倒计时':'本组用时'):draft?'本组已暂停':'本组目标';
-    const kg=recorded?.kg ?? dose.kg;
-    $('run-next').textContent=end?'':rest?'下一组 '+dose.target+' '+units[info.unit]+(kg?' · '+kg+' kg':''):
-      [kg?kg+' kg':'',work && dose.rest?'组后休息 '+dose.rest+' 秒':''].filter(Boolean).join(' · ');
+      recorded?'本组已完成':work?(paused?'本组已暂停':timed?'本组倒计时':'本组用时'):started?'本组已暂停':'本组目标';
+    const load=weightField(item), kind=load==='assist_kg'?'助力':'负重';
+    $('run-next').textContent=end?'':rest?'下一组 '+dose.target+' '+units[info.unit]:
+      recorded?(recorded.segments || [recorded]).map(part=>weightText(item,part[load])+' × '+part.target+units[info.unit]).join('，'):
+      work && dose.rest?'组后休息 '+dose.rest+' 秒':'';
     $('run-next').hidden=!$('run-next').textContent;
 
     const actual=$('actual-target');
-    $('run-actual').hidden=!work;
+    $('run-actual').hidden=!!recorded || end;
+    $('actual-target-field').hidden=!work;
+    const segments=draft?.segments || [], used=segments.reduce((sum,part)=>sum+part.target,0);
+    if (!recorded && !end) {
+      $('weight-label').textContent=(rest?'下一组':used?'本段':'本组')+kind+'（kg）';
+      weightInput.value=draft?.kg ?? dose[load] ?? 0;
+      updateStepper();
+    }
     if (work) {
       configureTarget(actual,info.unit); actual.required=!timed;
       if (info.unit==='min') { actual.min=actual.step='0.001'; actual.inputMode='decimal'; }
-      $('actual-label').textContent='实做（'+units[info.unit]+'）';
+      if (used) {actual.min='0';actual.max=2000-used;}
+      $('actual-label').textContent=(used?'本段实做':'实做')+'（'+units[info.unit]+'）';
       actual.placeholder=timed?'按计时':'';
       actual.value=draft.target ?? (timed?'':dose.target);
-      $('actual-weight').value=draft.kg ?? dose.kg;
     }
+    const setKey=[run.token,run.index,run.set].join('/');
+    changePanel.hidden=!work || info.unit!=='reps';
+    if (changePanel.hidden || changePanel.dataset.set!==setKey) changePanel.open=false;
+    changePanel.dataset.set=setKey;
+    $('segment-weight-label').textContent='下一段'+kind+'（kg）';
+    $('segment-reps').max=2000-used;
+    $('segment-history').hidden=!work || !used;
+    $('segment-summary').textContent=segments.map(part=>weightText(item,part.kg)+' × '+part.target+' 次').join('，');
     const main=$('run-main');
     main.textContent=busy?'保存中…':end?(count?'保存训练手记':'结束计时'):
       recorded?(nextPending(run)?'选择下一待练组':'保存训练手记'):
       rest?(paused?'继续休息':'提前开始本组'):work?(paused?'继续本组':'完成本组'):
-      run.closed.includes(run.index)?'继续此动作':draft?'继续本组':'开始本组';
-    main.disabled=busy;
+      run.closed.includes(run.index)?'继续此动作':started?'继续本组':'开始本组';
+    main.disabled=busy || changePanel.open;
     const pause=$('run-pause');
     pause.hidden=!work && !rest;
     pause.textContent=paused?(work?'完成本组':'现在开始本组'):'暂停';
@@ -211,7 +230,7 @@ export function setupRunner() {
     if (!b || !run || busy) return;
     const index=Number(b.dataset.index), item=run.items[index];
     if (index===run.index && run.phase!=='end') return;
-    const held=Array.from({length:item.sets},(_,i)=>i+1).find(set=>draftFor(run,index,set));
+    const held=Array.from({length:item.sets},(_,i)=>i+1).find(set=>startedSet(run,index,set));
     selectSet(run,index,held || firstPending(item) || 1,Date.now()); changed();
   };
   sets.onclick=event=>{
@@ -274,9 +293,49 @@ export function setupRunner() {
     if (!run || run.phase!=='rest') return;
     run.rest=Math.min(900,run.rest+15); changed();
   };
-  for (const [id,field] of [['actual-target','target'],['actual-weight','kg']]) {
-    $(id).addEventListener('input',()=>{ if (run?.phase==='work') { draftFor(run)[field]=$(id).value; persist(); } });
+  $('actual-target').oninput=()=>{
+    if (run?.phase==='work') { draftFor(run).target=$('actual-target').value; persist(); }
+  };
+  function updateStepper() {
+    $('weight-less').disabled=weightInput.valueAsNumber<=0;
+    $('weight-more').disabled=weightInput.valueAsNumber>=1000;
   }
+  function storeWeight() {
+    if (run && weightInput.validity.valid && changeSetWeight(run,weightInput.valueAsNumber)) {
+      persist(); updateStepper();
+      if (changePanel.open) $('segment-reps-label').textContent=weightText(row(),weightInput.valueAsNumber)+' 已做（次）';
+    }
+  }
+  weightInput.oninput=storeWeight;
+  weightInput.onblur=()=>{
+    if (!run || weightInput.validity.valid) return;
+    const item=row();
+    weightInput.value=draftFor(run)?.kg ?? setDose(item,run.set-1)[weightField(item)] ?? 0;
+    $('run-message').textContent='重量可填 0 到 1000 kg，最多三位小数。'; updateStepper();
+  };
+  for (const [id,delta] of [['weight-less',-2.5],['weight-more',2.5]]) {
+    $(id).onclick=()=>{
+      const next=(weightInput.valueAsNumber || 0)+delta;
+      weightInput.value=Number(Math.max(0,Math.min(1000,next)).toFixed(3)); storeWeight();
+    };
+  }
+  changePanel.ontoggle=()=>{
+    $('run-main').disabled=busy || changePanel.open;
+  };
+  changePanel.querySelector('summary').onclick=()=>{
+    if (changePanel.open || run?.phase!=='work') return;
+    $('segment-reps-label').textContent=weightText(row(),weightInput.valueAsNumber)+' 已做（次）';
+    $('segment-reps').value=draftFor(run).target || '';
+    $('segment-weight').value='';
+  };
+  $('segment-form').onsubmit=event=>{
+    event.preventDefault();
+    if (!run || busy || !weightInput.reportValidity()) return;
+    if (recordWeightChange(run,$('segment-reps').valueAsNumber,weightInput.valueAsNumber,$('segment-weight').valueAsNumber)) {
+      changePanel.open=false; changed(); $('actual-target').focus(); $('actual-target').select();
+    }
+  };
+  $('undo-segment').onclick=()=>{ if (run?.phase==='work' && undoWeightChange(run)) changed(); };
   $('end-exercise').onclick=()=>{
     if (!run || busy) return;
     const item=row();
@@ -291,9 +350,19 @@ export function setupRunner() {
   };
   $('run-demo').addEventListener('toggle',()=>{
     const demo=$('run-demo'), img=$('run-demo-image');
-    if (demo.open && artwork[demo.dataset.move]) showMedia(img,demo.dataset.move,!matchMedia('(prefers-reduced-motion: reduce)').matches);
+    $('run-demo-play').setAttribute('aria-pressed','false'); $('run-demo-play').textContent='播放示范';
+    if (demo.open && artwork[demo.dataset.move]) showMedia(img,demo.dataset.move,false);
     else clearMedia(img);
   });
+  $('run-demo-play').onclick=async()=>{
+    const demo=$('run-demo'), toggle=$('run-demo-play'), id=demo.dataset.move;
+    const play=toggle.getAttribute('aria-pressed')==='false';
+    toggle.setAttribute('aria-pressed',String(play));
+    const shown=await showMedia($('run-demo-image'),id,play);
+    if (!demo.open || demo.dataset.move!==id || toggle.getAttribute('aria-pressed')!==String(play)) return;
+    toggle.setAttribute('aria-pressed',String(play && shown));
+    toggle.textContent=play && shown?'查看静态图':'播放示范';
+  };
   $('fold-run').onclick=()=>dialog.close();
   dialog.addEventListener('close',()=>{
     clearInterval(tickId); $('run-demo').open=false; clearMedia($('run-demo-image')); wakeLock?.release().catch(()=>{}); refresh();

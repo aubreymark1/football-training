@@ -53,14 +53,16 @@ def exercises(terms):
         word = string(term, 40, '动作关键词').casefold()
         ranked = []
         for ex in workouts.EXERCISES.values():
-            names = (ex['id'].casefold(), ex['name'].casefold())
+            names = [name.casefold() for name in (ex['id'], ex['name'], *ex.get('aliases', []))]
             detail = [ex['gear'], workouts.CATALOG['groups'][ex['group']], *ex['muscles'],
-                      *(workouts.CATALOG['bodyParts'][p] for p in ex['parts']), *ex.get('aliases', [])]
+                      *(workouts.CATALOG['bodyParts'][p] for p in ex['parts'])]
             score = 3 if word in names else 2 if any(word in n for n in names) else int(any(word in str(n).casefold() for n in detail))
             if score:
                 ranked.append((score, ex))
         for _, ex in sorted(ranked, key=lambda pair: -pair[0])[:5]:
             result[ex['id']] = {k: ex[k] for k in ('id','name','unit','sets','target','rest','gear')}
+            if ex.get('assisted'):
+                result[ex['id']]['assist_kg'] = 0
             result[ex['id']]['units'] = list(dict.fromkeys([ex['unit'], *ex.get('paces', {})]))
     return list(result.values())
 
@@ -70,7 +72,9 @@ def dose_description(item):
     exercise = workouts.EXERCISES.get(item['id'],item)
     unit = workouts.UNITS[item.get('unit') or exercise['unit']]
     text = f"{exercise['name']} · {item['sets']} 组 × {item['target']} {unit}"
-    if item['kg']:
+    if item.get('assist_kg'):
+        text += f" · 助力 {item['assist_kg']} kg"
+    elif item['kg']:
         text += f" · {item['kg']} kg"
     text += f" · 休息 {item['rest']} 秒"
     if item.get('per_set'):

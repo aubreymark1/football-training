@@ -1,4 +1,4 @@
-import {el, moves, units, limits, spec, setDose, configureTarget} from './moves.js';
+import {el, moves, units, limits, spec, setDose, configureTarget, weightField} from './moves.js';
 
 const labels = {sets:'组数', target:'每组', kg:'负重 kg', rest:'休息 秒'};
 const picks = {
@@ -29,6 +29,7 @@ export function buildSetEditor(row, onChange) {
   const details=el('details',undefined,'set-details'), summary=el('summary','逐组设置');
   const lines=el('div',undefined,'set-lines');
   const unit=()=>spec(row).unit;
+  const load=weightField(row);
   presets.hidden=true;
   function clearPicks() {
     if(openPicks?.presets===presets) openPicks=null;
@@ -66,8 +67,9 @@ export function buildSetEditor(row, onChange) {
   }
   function numberField(key, index=null) {
     const base=index===null, field=el('label',undefined,'number-field');
-    const display=key==='target'?units[unit()]+'/组':labels[key];
-    const caption=el('span',base?display:key==='target'?units[unit()]:labels[key]);
+    const property=key==='kg'?load:key;
+    const display=key==='target'?units[unit()]+'/组':property==='assist_kg'?'助力 kg':labels[key];
+    const caption=el('span',!base && key==='target'?units[unit()]:display);
     const name=spec(row).name+(base?'':' 第 '+(index+1)+' 组')+' '+display;
     const input=el('input');
     input.type='number'; input.required=true; input.setAttribute('aria-label',name);
@@ -76,7 +78,7 @@ export function buildSetEditor(row, onChange) {
       input.min=key==='sets'?1:0; input.max={sets:50,kg:1000,rest:900}[key];
       input.step=key==='kg'?'0.001':'1'; input.inputMode=key==='kg'?'decimal':'numeric';
     }
-    const getValue=()=>base?row[key]:setDose(row,index)[key];
+    const getValue=()=>base?row[property]:setDose(row,index)[property];
     input.value=getValue();
     let originalOverrides;
     function commit() {
@@ -87,11 +89,11 @@ export function buildSetEditor(row, onChange) {
       if(value===getValue())return;
       if(base) {
         if(originalOverrides!==undefined) row.per_set=JSON.parse(originalOverrides);
-        row[key]=value;
+        row[property]=value;
       }
       else {
         row.per_set ||= {};
-        (row.per_set[index+1] ||= {})[key]=value;
+        (row.per_set[index+1] ||= {})[property]=value;
       }
       cleanOverrides(row);
       if(base && details.open)buildSets();

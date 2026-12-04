@@ -41,15 +41,20 @@ export function spec(row) {
     pace: {reps: 3, sec: 1, min: 60, m: 0.4, km: 400}[row.unit]};
 }
 export function defaults(id) {
-  const {sets, target, rest} = moves[id];
-  return {id, sets, target, rest, kg: 0};
+  const {sets, target, rest, assisted} = moves[id];
+  return {id, sets, target, rest, kg: 0, ...(assisted ? {assist_kg:0} : {})};
+}
+export const weightField = row => row.assist_kg === undefined ? 'kg' : 'assist_kg';
+export function weightText(row, value) {
+  return (weightField(row)==='assist_kg' ? '助力 ' : '') + value + ' kg';
 }
 export function prescription(row) {
+  const weight = row[weightField(row)];
   return row.sets + ' 组 × ' + row.target + ' ' + units[spec(row).unit] +
-    (row.kg ? ' · ' + row.kg + ' kg' : '') + (row.rest ? ' · 休 ' + row.rest + ' 秒' : '');
+    (weight ? ' · ' + weightText(row,weight) : '') + (row.rest ? ' · 休 ' + row.rest + ' 秒' : '');
 }
 export function setDose(row, index) {
-  return {target: row.target, kg: row.kg, rest: row.rest, ...row.per_set?.[index + 1]};
+  return {target:row.target, [weightField(row)]:row[weightField(row)], rest:row.rest, ...row.per_set?.[index + 1]};
 }
 export function estimate(items) {
   let seconds = 0, lastRest = 0;
@@ -101,25 +106,40 @@ const aliases = {
   '绕桩带球':'cone-dribble','热身':'dynamic-warmup','滑步':'lateral-shuffle','pull up':'pull-up',
   'pull-up':'pull-up','push-up':'push-up','squat':'squat','run':'easy-run','cycling':'cycle'
 };
-const names = [...catalog.exercises.flatMap(x=>[[x.name,x.id],[x.id,x.id]]), ...Object.entries(aliases)]
+const names = [...catalog.exercises.flatMap(x=>[x.name,x.id,...(x.aliases || [])].map(name=>[name,x.id])), ...Object.entries(aliases)]
   .map(([name,id]) => [name.normalize('NFKC').toLowerCase(),id])
   .sort((a,b)=>b[0].length-a[0].length);
 
 const searchNames = {'守门员':'门将','脚踝':'足踝','有氧':'耐力','心肺':'耐力','冲刺跑':'加速','冲刺':'加速','灵敏':'变向','灵活性':'活动度'};
 const normalizeSearch = text => text.normalize('NFKC').toLowerCase().replace(/[\s_-]+/g, '');
-const searchIndex = new Map();
-export function matchesSearch(move, query) {
-  const terms = normalizeSearch(query);
-  if (!terms) return true;
-  if (!searchIndex.has(move.id)) {
-    const words = [move.name, move.id, move.gear, move.cue, move.purpose, catalog.groups[move.group], ...move.muscles,
-      ...Object.keys(move.parts || {}).map(key => catalog.bodyParts[key]), ...move.regions.map(key => regions[key]),
-      ...move.focus.map(key => catalog.dimensions[key]), ...move.equipment.map(key => catalog.equipment[key].label),
-      ...Object.keys(aliases).filter(name => aliases[name] === move.id)];
-    searchIndex.set(move.id, words.filter(Boolean).map(normalizeSearch).join('\n'));
+export const familyOf = new Map();
+for (const families of Object.values(catalog.families)) {
+  for (const [family, ids] of Object.entries(families)) {
+    for (const id of ids) familyOf.set(id,family);
   }
-  const words = searchIndex.get(move.id);
-  return words.includes(terms) || words.includes(terms.replace(/守门员|脚踝|有氧|心肺|冲刺跑?|灵敏|灵活性/g, word => searchNames[word]));
+}
+const searchIndex = new Map(catalog.exercises.map(move => {
+  const labels = [move.name,move.id,...(move.aliases || []),...Object.keys(aliases).filter(name=>aliases[name]===move.id)].map(normalizeSearch);
+  const tags = [move.gear, familyOf.get(move.id), catalog.groups[move.group], ...move.muscles,
+    ...Object.keys(move.parts).map(key=>catalog.bodyParts[key]), ...move.regions.map(key=>regions[key]),
+    ...move.focus.map(key=>catalog.dimensions[key]), ...move.equipment.map(key=>catalog.equipment[key].label)];
+  const fields = [...labels,...tags.map(normalizeSearch)].join('\n');
+  return [move.id,{labels,fields,all:fields+'\n'+normalizeSearch(move.cue)+'\n'+normalizeSearch(move.purpose)}];
+}));
+export function searchRanker(query) {
+  const compact = normalizeSearch(query);
+  const terms = query.normalize('NFKC').trim().toLowerCase().split(/\s+/).map(normalizeSearch);
+  function contains(field,term) {
+    return field.includes(term) || field.includes(term.replace(/守门员|脚踝|有氧|心肺|冲刺跑?|灵敏|灵活性/g,word=>searchNames[word]));
+  }
+  return move => {
+    const {labels,fields,all} = searchIndex.get(move.id);
+    if (labels[0]===compact) return 0;
+    if (labels.includes(compact)) return 1;
+    if (terms.every(term=>labels.some(label=>contains(label,term)))) return 2;
+    if (terms.every(term=>contains(fields,term))) return 3;
+    return terms.every(term=>contains(all,term)) ? 4 : Infinity;
+  };
 }
 
 export function writtenPlan(text) {
@@ -135,8 +155,12 @@ export function writtenPlan(text) {
     words=words.replace(name,'');
     const rest=words.match(/(?:组间休息|组后休息|休息|组间歇|rest)\s*(\d+)\s*(分钟|分|秒钟|秒|s|min)?/);
     if(rest){row.rest=Number(rest[1])*(/分|min/.test(rest[2]||'')?60:1);words=words.replace(rest[0],'');}
-    const weight=words.match(/(\d+(?:\.\d+)?)\s*(kg|公斤|千克)/);
-    if(weight){row.kg=Number(weight[1]);words=words.replace(weight[0],'');}
+    const weight=words.match(/(助力|配重|负重)?\s*(\d+(?:\.\d+)?)\s*(kg|公斤|千克)/);
+    if(weight){
+      if (weight[1]==='助力' && !ex.assisted) fail('此动作没有可记录的器械助力。');
+      if (weight[1]==='负重' && ex.assisted) fail('请用「助力」填写辅助器械的配重。');
+      row[weightField(row)]=Number(weight[2]);words=words.replace(weight[0],'');
+    }
     const splitTotal=/分(?:成)?\s*\d+\s*组/.test(words);
     const sets=words.match(/(?:分成|分|做)?\s*(\d+)\s*(?:组|sets?)/);
     if(sets){row.sets=Number(sets[1]);words=words.replace(sets[0],'');}
@@ -154,7 +178,7 @@ export function writtenPlan(text) {
       row.target=amount;words=words.replace(dose[0],'');
     }
     if(!dose&&!sets)fail('请写明本次的次数、组数、时长或距离。');
-    if(row.sets<1||row.sets>50||row.rest>900||row.kg>1000)fail('请检查组数、重量或休息时间。');
+    if(row.sets<1||row.sets>50||row.rest>900||row[weightField(row)]>1000)fail('请检查组数、重量或休息时间。');
     if(words.replace(/每组|负重|组间|目标|做|练|×|[x*,，。:\s]/g,'').length)fail('有未识别的内容，请每行写一个动作，并注明单位。');
     return row;
   });

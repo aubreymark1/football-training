@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createRun, openLesson, restoreRun, draftFor, resultFor, firstPending, elapsedMs, pauseClock,
-  selectSet, beginSet, finishSet, closeExercise, endRest, endRun} from './static/workout/run-session.js';
+  selectSet, beginSet, finishSet, closeExercise, endRest, endRun, changeSetWeight,
+  recordWeightChange, undoWeightChange, startedSet} from './static/workout/run-session.js';
 
 const plan = {title:'交替练习',items:[
   {id:'squat',sets:3,target:8,rest:15,kg:20,per_set:{3:{kg:35}}},
@@ -97,4 +98,39 @@ test('rest can be paused or ended early without stealing time from the next set'
   assert.equal(run.bankedMs,6000);
   endRun(run,113000);
   assert.equal(run.bankedMs,9000);
+});
+
+test('changing a weight before work or during a rest persists without starting or altering other sets', () => {
+  let run=createRun(plan,'weight');
+  assert.ok(changeSetWeight(run,32.5));
+  assert.equal(startedSet(run),false);
+  selectSet(run,0,2,0); selectSet(run,0,1,0);
+  assert.equal(run.phase,'ready'); beginSet(run,100);
+  assert.equal(draftFor(run).kg,32.5);
+  finishSet(run,{kg:32.5,target:6},15,1100);
+  assert.ok(changeSetWeight(run,0));
+  selectSet(run,0,3,3000);
+  assert.equal(draftFor(run),undefined);
+  selectSet(run,0,2,5000);
+  run=restoreRun(JSON.parse(JSON.stringify(run)),()=>false);
+  endRest(run,30000);
+  assert.equal(run.phase,'ready'); assert.equal(draftFor(run).kg,0);
+  assert.equal(run.bankedMs,16000);
+  assert.equal(run.items[0].kg,plan.items[0].kg);
+  assert.equal(run.items[0].done[0].kg,32.5);
+});
+
+test('in-set weight changes, undo and resume retain all segments under one set number', () => {
+  let run=createRun({title:'助力引体',items:[{id:'machine-assisted-pull-up',sets:1,target:10,rest:20,kg:0,assist_kg:30}]},'assistance');
+  beginSet(run,100);
+  assert.ok(recordWeightChange(run,6,30,20));
+  assert.equal(draftFor(run).target,4);
+  assert.ok(undoWeightChange(run));
+  assert.equal(draftFor(run).kg,30);
+  assert.ok(recordWeightChange(run,6,30,20));
+  run=restoreRun(JSON.parse(JSON.stringify(run)),()=>false);
+  assert.ok(finishSet(run,{target:4,kg:20},20,1100));
+  assert.deepEqual(run.items[0].done,[{set:1,target:10,kg:0,assist_kg:20,
+    segments:[{target:6,kg:0,assist_kg:30},{target:4,kg:0,assist_kg:20}]}]);
+  assert.equal(run.phase,'end');
 });

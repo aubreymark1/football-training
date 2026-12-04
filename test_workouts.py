@@ -258,3 +258,52 @@ class Workouts(unittest.TestCase):
         self.assertEqual(rows,[{'sets':2,'focus':['speed'],'parts':{'feet':2}}])
         row['part']='unknown'
         self.assertEqual(self.post(self.member,'/workouts/plan',revision=0,payload=json.dumps(payload)).status_code,400)
+
+    def test_families_and_static_guides_cover_each_move_once(self):
+        catalog = self.member.get('/workouts/catalog').json
+        moves = {move['id']:move for move in catalog['exercises']}
+        seen = []
+        for group, families in catalog['families'].items():
+            for ids in families.values():
+                self.assertTrue(ids)
+                self.assertTrue(all(moves[key]['group']==group for key in ids))
+                seen.extend(ids)
+        self.assertCountEqual(seen, moves.keys())
+        self.assertIn('band-assisted-pull-up', catalog['families']['strength']['引体与悬垂'])
+        paths = [move['art']['image'] for move in moves.values()]
+        self.assertEqual(len(paths), len(set(paths)))
+        for rel in paths:
+            path = Path(__file__).parent / 'static/workout' / rel
+            if path.suffix == '.webp':
+                with Image.open(path) as img:
+                    img.load()
+                    self.assertGreaterEqual(min(img.size), 150, rel)
+
+    def test_assistance_and_drop_sets_keep_each_actual_load(self):
+        aid = dict(id='machine-assisted-pull-up',sets=2,target=6,kg=0,assist_kg=30,rest=60,
+                   per_set={'2':{'assist_kg':25}},
+                   done=[dict(set=2,target=6,kg=0,assist_kg=20,
+                              segments=[dict(target=4,assist_kg=25),dict(target=2,assist_kg=20)])])
+        bench = dict(id='barbell-bench-press',sets=1,target=10,kg=40,rest=90,
+                     done=[dict(set=1,target=10,kg=30,segments=[dict(target=6,kg=40),dict(target=4,kg=30)])])
+        legacy = dict(id='assisted-dip',sets=1,target=2,kg=5,rest=60,done=[dict(target=2,kg=5)])
+        payload = dict(title='逐段重量',items=[aid,bench,legacy],seconds=80,token=str(uuid.uuid4()))
+        def post():
+            return self.post(self.member,'/workouts/logs',payload=json.dumps(payload))
+        response = post()
+        self.assertEqual(response.status_code,200,response.data)
+        self.assertEqual(post().json['url'],response.json['url'])
+        log = self.member.get('/workouts/logs').json['logs'][0]
+        self.assertEqual(log['items'][0]['per_set'],aid['per_set'])
+        self.assertEqual(log['items'][0]['done'][0]['assist_kg'],20)
+        self.assertEqual((log['totals']['sets'],log['totals']['reps'],log['totals']['kg']), (3,18,370))
+        html = self.member.get(response.json['url']).get_data(as_text=True)
+        for text in ('6 次 · 助力 25 kg','2 次 · 助力 20 kg','6 次 · 40 kg','4 次 · 30 kg','2 次 · 5 kg'):
+            self.assertIn(text,html)
+        for changes in ({'target':11},{'kg':29},{'segments':[]},{'segments':[dict(target=10,kg=-1)]}):
+            original=bench['done'][0]
+            bench['done'][0]=original | changes
+            self.assertEqual(post().status_code,400)
+            bench['done'][0]=original
+        bench['assist_kg']=12
+        self.assertEqual(post().status_code,400)

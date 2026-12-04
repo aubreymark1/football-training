@@ -87,7 +87,8 @@ function showPersonalWorkout(text){
         const units={reps:'次',sec:'秒',min:'分钟',m:'米',km:'公里'};
         for(const row of result.plan.items){
           const ex=result.moves.get(row.id)||row,li=document.createElement('li');
-          li.textContent=(ex.name||row.id)+' · '+row.sets+' 组'+(row.per_set?'，逐组设置':' × '+row.target+' '+units[row.unit||ex.unit]+(row.kg?' · '+row.kg+' kg':''));
+          const weight=row.assist_kg!==undefined?' · 助力 '+row.assist_kg+' kg':row.kg?' · '+row.kg+' kg':'';
+          li.textContent=(ex.name||row.id)+' · '+row.sets+' 组'+(row.per_set?'，逐组设置':' × '+row.target+' '+units[row.unit||ex.unit]+weight);
           list.append(li);
         }
       }

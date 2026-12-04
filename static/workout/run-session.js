@@ -11,12 +11,12 @@ export function createRun(plan, token) {
 
 function sameLesson(run, plan) {
   if (run.title !== plan.title || run.items.length !== plan.items.length) return false;
-  const fields = ['id','name','focus','part','unit','sets','target','kg','rest'];
+  const fields = ['id','name','focus','part','unit','sets','target','kg','assist_kg','rest'];
   return run.items.every((row,i) => {
     const next = plan.items[i];
     if (!fields.every(key => row[key] === next[key])) return false;
     for (let set=1; set<=row.sets; set++) {
-      if (!['target','kg','rest'].every(key => row.per_set?.[set]?.[key] === next.per_set?.[set]?.[key])) return false;
+      if (!['target','kg','assist_kg','rest'].every(key => row.per_set?.[set]?.[key] === next.per_set?.[set]?.[key])) return false;
     }
     return true;
   });
@@ -41,6 +41,38 @@ const entryKey = (index, set) => index + '/' + set;
 
 export function draftFor(run, index = run.index, set = run.set) {
   return run.drafts[entryKey(index,set)];
+}
+export function startedSet(run, index = run.index, set = run.set) {
+  return draftFor(run,index,set)?.ms !== undefined;
+}
+function validWeight(value) {
+  return Number.isFinite(value) && value >= 0 && value <= 1000;
+}
+// A weight entered during a rest belongs to the selected set, independently of its clock.
+export function changeSetWeight(run, weight) {
+  if (!validWeight(weight) || run.phase==='end' || resultFor(run.items[run.index],run.set)) return false;
+  const draft = run.drafts[entryKey(run.index,run.set)] ??= {};
+  draft.kg = weight;
+  return true;
+}
+export function recordWeightChange(run, reps, currentWeight, nextWeight) {
+  if (run.phase!=='work' || !Number.isInteger(reps) || reps<1 || !validWeight(currentWeight) || !validWeight(nextWeight)) return false;
+  const draft = draftFor(run), row = run.items[run.index];
+  const segments = draft.segments || [];
+  const recorded = segments.reduce((sum,part)=>sum+part.target,0)+reps;
+  if (recorded>2000) return false;
+  segments.push({target:reps,kg:currentWeight});
+  draft.segments = segments;
+  draft.kg = nextWeight;
+  draft.target = Math.max(0,(row.per_set?.[run.set]?.target ?? row.target)-recorded);
+  return true;
+}
+export function undoWeightChange(run) {
+  const draft=draftFor(run), previous=draft?.segments?.pop();
+  if (!previous) return false;
+  draft.kg=previous.kg; draft.target=previous.target;
+  if (!draft.segments.length) delete draft.segments;
+  return true;
 }
 
 export function resultFor(row, set) {
@@ -102,7 +134,7 @@ export function selectSet(run, index, set, now) {
   // set during a rest only changes which one is next.
   if (run.phase !== 'rest' || resultFor(row,set)) {
     pauseClock(run,now);
-    run.phase = draftFor(run,index,set) ? 'work' : 'ready';
+    run.phase = startedSet(run,index,set) ? 'work' : 'ready';
   }
   run.index = index; run.set = set;
 }
@@ -111,7 +143,8 @@ export function beginSet(run, now) {
   if (resultFor(run.items[run.index],run.set)) return false;
   pauseClock(run,now);
   run.closed = run.closed.filter(index => index !== run.index);
-  run.drafts[entryKey(run.index,run.set)] ??= {ms:0, bell:false};
+  const draft = run.drafts[entryKey(run.index,run.set)] ??= {};
+  draft.ms ??= 0; draft.bell ??= false;
   run.phase = 'work'; run.since = now;
   return true;
 }
@@ -130,15 +163,26 @@ function advance(run, rest, now) {
   const next = nextPending(run);
   if (!next) { run.phase = 'end'; return; }
   run.index = next.index; run.set = next.set; run.rest = rest; run.restHeldMs = 0;
-  run.phase = rest ? 'rest' : draftFor(run) ? 'work' : 'ready';
+  run.phase = rest ? 'rest' : startedSet(run) ? 'work' : 'ready';
   run.since = rest ? now : null;
 }
 
 export function finishSet(run, actual, rest, now) {
   const row = run.items[run.index];
   if (run.phase !== 'work' || resultFor(row,run.set)) return false;
+  const weight = row.assist_kg === undefined ? 'kg' : 'assist_kg';
+  const dose = part => ({target:part.target, kg:0, [weight]:part.kg});
+  const segments = (draftFor(run).segments || []).map(dose);
+  if (actual.target>0) segments.push(dose(actual));
+  if (!segments.length) return false;
+  const result = {...segments.at(-1),set:run.set};
+  if (segments.length>1) {
+    result.target=segments.reduce((sum,part)=>sum+part.target,0);
+    if (result.target>2000) return false;
+    result.segments=segments;
+  }
   pauseClock(run,now);
-  row.done.push({set:run.set, target:actual.target, kg:actual.kg});
+  row.done.push(result);
   delete run.drafts[entryKey(run.index,run.set)];
   advance(run,rest,now);
   return true;
@@ -153,7 +197,7 @@ export function closeExercise(run, now) {
 export function endRest(run, now) {
   if (run.phase !== 'rest') return;
   pauseClock(run,now);
-  run.phase = draftFor(run) ? 'work' : 'ready';
+  run.phase = startedSet(run) ? 'work' : 'ready';
 }
 
 export function endRun(run, now) {

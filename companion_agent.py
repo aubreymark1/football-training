@@ -20,8 +20,9 @@ def choice(*values):
 
 STR, INT, BOOL = {'type':'string'}, {'type':'integer'}, {'type':'boolean'}
 DOSE = obj({'id':STR,'sets':INT,'target':{'type':'number'},'rest':INT,'kg':{'type':'number'},
+            'assist_kg':{'type':'number','description':'辅助引体机或辅助双杠机的向上助力，单位 kg。'},
             'unit':choice('reps','min','sec','m','km'),'name':STR,'focus':STR,'part':STR,
-            'per_set':{'type':'object','description':'可选，按组号分别指定 target、kg、rest。'}},
+            'per_set':{'type':'object','description':'可按组号分别指定 target、kg（助力器械用 assist_kg）、rest。'}},
            ('id','sets','target','rest'))
 
 DECLARATIONS = [

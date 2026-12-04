@@ -13,7 +13,8 @@ ILLUSTRATIONS = json.loads(Path(__file__).with_name('workout_illustrations.json'
 CATALOG['bodyOrder'] = list(CATALOG['bodyParts'])
 for exercise in CATALOG['exercises']:
     exercise['primaryPart'] = next(iter(exercise['parts']))
-    exercise['art'] = {**ILLUSTRATIONS.get(exercise['id'], {'alt': exercise['name'] + '动作示范'}),
+    guide = {'image': f"guides/{exercise['id']}.webp", 'alt': exercise['name'] + '的两阶段动作图解'}
+    exercise['art'] = {**ILLUSTRATIONS.get(exercise['id'], guide),
                        'motion': 'gym' if exercise['group'] in ('strength', 'mobility') else 'field'}
 EXERCISES = {item['id']: item for item in CATALOG['exercises']}
 CATALOG_BYTES = json.dumps(CATALOG, ensure_ascii=False, separators=(',', ':')).encode()
@@ -76,12 +77,24 @@ def normalize(payload, *, completed=False):
                 entry['unit'] = unit
         else:
             raise ValueError('动作不在当前动作库中')
+        # Older assisted-dip records used kg for external weight. New picks store
+        # counterweight separately so historical training volume keeps its meaning.
+        assisted = 'assist_kg' in raw or key == 'machine-assisted-pull-up'
+        if assisted and not EXERCISES.get(key, {}).get('assisted'):
+            raise ValueError('只有助力器械动作可以记录助力重量')
+        weight_key = 'assist_kg' if assisted else 'kg'
+
         def target_value(value, *, actual=False):
             fractional = unit == 'km' or (actual and unit == 'min')
             return number(value, 0.001 if fractional else 1, LIMITS[unit], whole=not fractional)
         def dose(data, *, actual=False):
-            return {'target': target_value(data.get('target'), actual=actual),
-                    'kg': number(data.get('kg', 0), 0, 1000)}
+            result = {'target': target_value(data.get('target'), actual=actual),
+                      'kg': number(data.get('kg', 0), 0, 1000)}
+            if (assisted and result['kg'] != 0) or (not assisted and 'assist_kg' in data):
+                raise ValueError('请分别填写外加负重或器械助力')
+            if assisted:
+                result['assist_kg'] = number(data.get('assist_kg', 0), 0, 1000)
+            return result
         entry.update(dose(raw))
         entry.update(sets=number(raw.get('sets'), 1, 50, whole=True),
                      rest=number(raw.get('rest'), 0, 900, whole=True))
@@ -92,13 +105,13 @@ def normalize(payload, *, completed=False):
             fields = overrides[position]
             if not isinstance(position, str) or not position.isascii() or not position.isdigit() or len(position)>2 or str(int(position))!=position or not 1<=int(position)<=entry['sets']:
                 raise ValueError('逐组安排的组号有误')
-            if not isinstance(fields, dict) or fields.keys() - {'target','kg','rest'}:
+            if not isinstance(fields, dict) or fields.keys() - {'target',weight_key,'rest'}:
                 raise ValueError('逐组安排仅支持目标、重量和休息')
             values = {}
             if 'target' in fields:
                 values['target'] = target_value(fields['target'])
-            if 'kg' in fields:
-                values['kg'] = number(fields['kg'], 0, 1000)
+            if weight_key in fields:
+                values[weight_key] = number(fields[weight_key], 0, 1000)
             if 'rest' in fields:
                 values['rest'] = number(fields['rest'], 0, 900, whole=True)
             differences = {key:value for key,value in values.items() if value != entry[key]}
@@ -116,6 +129,16 @@ def normalize(payload, *, completed=False):
                     raise ValueError('同一组不能重复记录')
                 numbered.add(position)
                 result = dose(actual, actual=True)
+                if 'segments' in actual:
+                    segments = actual['segments']
+                    if (unit != 'reps' or not isinstance(segments, list) or
+                            not 2 <= len(segments) <= result['target'] or
+                            any(not isinstance(part, dict) for part in segments)):
+                        raise ValueError('请检查本组各段的次数和重量')
+                    parts = [dose(part, actual=True) for part in segments]
+                    if sum(part['target'] for part in parts) != result['target'] or parts[-1][weight_key] != result[weight_key]:
+                        raise ValueError('本组总次数和最后重量须与分段记录相符')
+                    result['segments'] = parts
                 if 'set' in actual:
                     result['set'] = position
                 entry['done'].append(result)
@@ -146,12 +169,13 @@ def summarize(items):
             target = s['target']
             if unit == 'reps':
                 totals['reps'] += target
-                totals['kg'] += target * s['kg']
+                totals['kg'] += sum(part['target'] * part['kg'] for part in s.get('segments', [s]))
             elif unit in ('m', 'km'):
                 totals['meters'] += target * (1000 if unit == 'km' else 1)
             else:
                 totals['timed'] += target * (60 if unit == 'min' else 1)
-        planned = [dict(target=row['target'], kg=row['kg'], rest=row['rest']) |
+        base = {key:row[key] for key in ('target', 'kg', 'assist_kg', 'rest') if key in row}
+        planned = [base |
                    row.get('per_set', {}).get(str(i), {}) for i in range(1, row['sets']+1)]
         by_set = {actual.get('set', index): actual for index, actual in enumerate(sets, 1)}
         detail.append(dict(name=ex['name'], sets=row['sets'], target=row['target'], kg=row['kg'],

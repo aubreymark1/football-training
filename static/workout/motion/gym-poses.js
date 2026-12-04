@@ -386,6 +386,80 @@ simple('wrist-rock-quadruped','四点撑手腕前后移重',box,edit(box,{sh:[14
 simple('supine-pelvic-tilt','仰卧骨盆前后倾',edit(sup,{h:[110,120]}),edit(sup,{h:[107,126],kn:[136,103],kf:[128,102]}),mat);
 const wallHeel=edit(supLong,{kn:[130,104],an:[145,79],kf:[127,120],af:[140,127]},{shoen:-1.4});
 simple('heel-slide-wall','仰卧脚跟靠墙滑动',wallHeel,edit(wallHeel,{kn:[120,100],an:[145,109]}),[...mat,['wall',148,57]]);
+// Keep the point of support and the direction of resistance visible for each progression.
+const kneelingHang = edit(hang,{kn:[129,106],kf:[112,106],an:[114,112],af:[97,112]});
+const kneelingPull = edit(hangingHigh,{kn:[129,83],kf:[112,83],an:[114,89],af:[97,89]});
+simple('machine-assisted-pull-up','器械辅助引体向上',kneelingHang,kneelingPull,
+  [...bar,tower(76,20)], [line([76,25],[88,25]),cable([88,25],'knees:-17:5'),['pad','knees:0:5',19,3]]);
+simple('band-assisted-pull-up','弹力带辅助引体向上',kneelingHang,kneelingPull,bar,
+  [band([119,19],'kn:3:3'),band([123,19],'kn:-1:3')]);
+const boxHang = edit(hang,{kn:[139,99],kf:[118,99],an:[138,115],af:[116,115]});
+const boxPull = edit(hangingHigh,{kn:[135,89],kf:[116,89],an:[138,115],af:[116,115]});
+simple('foot-assisted-pull-up','脚踏辅助引体向上',boxHang,boxPull,[...bar,['step',104,120,48]]);
+put('eccentric-pull-up','离心引体向上',[boxPull,hangingHigh,hang,boxHang],
+  [...bar,['step',135,120,27]],[],{duration:6});
+simple('chin-up','反握引体向上',edit(hang,{wn:[131,19],wf:[109,19]}),
+  edit(hangingHigh,{en:[135,41],ef:[105,41],wn:[131,19],wf:[109,19]}),bar,[],{frontFace:true});
+simple('neutral-grip-pull-up','对握引体向上',edit(hang,{wn:[132,22],wf:[108,22]}),
+  edit(hangingHigh,{en:[135,42],ef:[104,42],wn:[132,22],wf:[108,22]}),
+  [...bar,line([132,17],[132,25],3),line([108,17],[108,25],3)]);
+const belt = [line('hip:-6:1','hip:0:16'),line('hip:6:1','hip:0:16'),['plate','hip:0:19',5]];
+simple('weighted-pull-up','负重引体向上',hang,hangingHigh,bar,belt);
+simple('active-hang','主动悬垂',hang,edit(hang,{sh:[120,53],h:[120,83]}),bar,[],{duration:4});
+const wallPress = pose('130,56 117,86 148,58 166,60 145,56 165,57 106,108 96,129 100,105 90,128');
+simple('wall-push-up','靠墙俯卧撑',wallPress,edit(wallPress,{sh:[152,66],h:[130,90],en:[149,78],ef:[145,76],kn:[112,110],kf:[106,108]}),wallRight);
+const raisedHands = pose('143,58 118,82 147,78 152,95 141,77 146,95 97,105 78,129 92,105 73,128');
+simple('incline-push-up','上斜俯卧撑',raisedHands,edit(raisedHands,{sh:[151,82],h:[120,99],en:[132,91],ef:[127,90],kn:[99,113],kf:[94,112]}),[['bench',135,97,35]]);
+const kneesDown = {kn:[94,129],an:[73,119],kf:[90,127],af:[69,117]};
+simple('knee-push-up','跪姿俯卧撑',edit(high,kneesDown),edit(pushLow,kneesDown),mat);
+const feetRaised = {an:[65,103],af:[61,102]};
+simple('decline-push-up','下斜俯卧撑',edit(high,{...feetRaised,h:[112,92],kn:[87,98],kf:[83,97]}),
+  edit(pushLow,{...feetRaised,h:[113,109],kn:[88,106],kf:[83,105]}),[['step',44,108,32]]);
+simple('close-grip-push-up','窄距俯卧撑',edit(high,{wn:[141,130],wf:[139,130]}),
+  edit(pushLow,{en:[123,119],wn:[141,130],wf:[139,130]}),mat);
+const dipLow = actions['assisted-dip'].poses[1], dipBars = [['crossbar',103,87,139]];
+simple('parallel-bar-dip','自重双杠臂屈伸',dipTall,dipLow,dipBars);
+simple('weighted-dip','负重双杠臂屈伸',dipTall,dipLow,dipBars,belt);
+const pressStart = both(seated,[95,81],[115,68]), pressEnd = stiffArms(seated);
+const pressMachine = [...chair,tower(76,31),['pad',[97,77],3,17]];
+simple('machine-chest-press','器械坐姿推胸',pressStart,pressEnd,pressMachine,
+  [line([83,40],'wn',2.8),line('wn','wf',3.5)]);
+simple('pec-deck-fly','蝴蝶机夹胸',reverseFlyB,reverseFlyA,[...chairFront,tower(120,18)],
+  [line([120,25],'wn',2.3),line([120,25],'wf',2.3)],{frontFace:true});
+simple('incline-barbell-press','上斜杠铃卧推',incline,pressUp(incline),actions['incline-dumbbell-press'].scene,[['bar','hand',52,-2.8]]);
+const rowFinish = both(longSeat,[78,105],[99,105]);
+simple('seated-band-row','坐姿弹力带划船',stiffArms(longSeat),rowFinish,[...mat,['wall',175,100]],[band([175,115],'wn'),band([175,115],'wf')]);
+simple('machine-row','器械坐姿划船',pressEnd,pressStart,[...chair,tower(159,37),['pad',[114,72],3,13]],[line([154,50],'wn',3)]);
+simple('neutral-grip-pulldown','窄距对握高位下拉',arms(seatF,[130,43],[125,29],[110,43],[115,29]),
+  arms(seatF,[135,73],[125,62],[105,73],[115,62]),actions['lat-pulldown'].scene,
+  [cable([120,19],'hand:0:-4'),['ropehandle','wn','hand:0:-4','wf']]);
+put('cable-face-pull','绳索面拉',actions['band-face-pull'].poses,[tower(174,30,53)],
+  [cable([174,53],'hand:7:0'),['ropehandle','wn','hand:7:0','wf']]);
+simple('goblet-squat','高脚杯深蹲',chestHands(S),chestHands(deep),[],[['db','hand',10,4]]);
+simple('smith-squat','史密斯深蹲',barOnBack(F),barOnBack(wide),[...rack,line([100,20],[100,133]),line([140,20],[140,133])],[['bar','sh:0:-1',55,0]]);
+const freeLeg = {kf:[119,115],af:[121,131]};
+simple('single-leg-press','单腿腿举',edit(legPressA,freeLeg),edit(legPressB,freeLeg),actions['leg-press'].scene,actions['leg-press'].props);
+simple('split-squat','原地分腿蹲',hipsHands(split),hipsHands(lunge));
+put('walking-lunge','行进弓步蹲',[hipsHands(shift(lunge,-22,0)),hipsHands(S),
+  hipsHands(edit(shift(lunge,22,0),{kn:[122,124],an:[98,128],kf:[167,102],af:[171,129]}))]);
+const sumoBase = front(pose('120,81 119,104 131,99 131,119 109,98 109,119 149,109 153,129 91,109 87,129'));
+simple('sumo-deadlift','相扑硬拉',sumoBase,edit(F,{kn:[141,106],an:[153,129],kf:[99,106],af:[87,129],wn:[131,90],wf:[109,90]}),[],[['bar','hand',65,0]]);
+simple('dumbbell-rdl','哑铃罗马尼亚硬拉',S,rdl,[],dbl);
+simple('single-leg-glute-bridge','单腿臀桥',edit(sup,{kf:[119,102],af:[140,90]}),edit(bridge,{kf:[129,83],af:[150,70]}),mat);
+const proneCurl = shift(prone,0,-33);
+simple('prone-leg-curl','俯卧腿弯举',proneCurl,edit(proneCurl,{an:[73,65],af:[69,64]}),
+  [['bench',70,99,80],tower(55,62)],[line([76,94],'an',3),['pad','an:1:-3',5,3]]);
+const raisedFoot = {kf:[103,104],af:[93,109]};
+simple('single-leg-calf-raise','扶墙单腿提踵',edit(actions['standing-calf-raise'].poses[0],raisedFoot),
+  edit(actions['standing-calf-raise'].poses[1],{kf:[103,99],af:[93,104]}),actions['standing-calf-raise'].scene);
+const longLever = {kf:[144,102],af:[170,101]};
+simple('long-copenhagen','长杠杆哥本哈根侧桥',edit(sideLow,longLever),
+  edit(sideUp,{...longLever,kn:[145,105],an:[169,107]}),[...mat,['bench',157,105,29]],[],{topLeg:true});
+const shortLever = {kn:[141,129],an:[126,131],kf:[139,126],af:[124,128]};
+simple('knee-side-plank','屈膝侧桥',edit(sideLow,shortLever),edit(sideUp,shortLever),mat,[],{topArm:true});
+simple('high-plank','直臂平板支撑',high,breathe(high),mat,[],{duration:4});
+simple('floor-crunch','仰卧卷腹',chestHands(sup),chestHands(edit(sup,{sh:[84,112],head:[70,109]})),mat);
+simple('dumbbell-curl','站姿哑铃弯举',downF,arms(F,[136,74],[136,54],[104,74],[104,54]),[],dbl);
 // Enlarged foot and hand studies use the same timing policy as the full-body views.
 export const details={};
 function detail(id,title,view,stages,options={}){details[id]={title,view,stages,...options};}
