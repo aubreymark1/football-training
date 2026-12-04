@@ -10,6 +10,7 @@ import site_updates
 import match_center
 import training_leave
 import match_leave
+import availability
 import workouts
 import hashlib, hmac
 import time
@@ -91,6 +92,7 @@ def init():
         workouts.init_schema(c)
         training_leave.init_schema(c)
         match_leave.init_schema(c, now())
+        availability.init_schema(c)
         old=c.execute('SELECT code FROM invites ORDER BY rowid DESC LIMIT 1').fetchone()
         c.execute('INSERT OR IGNORE INTO app_settings(key,value) VALUES(?,?)',('team_invite',old['code'] if old else secrets.token_urlsafe(12)))
         cols={r['name'] for r in c.execute('PRAGMA table_info(users)')}
@@ -444,9 +446,9 @@ def join():
 @login_required
 def home():
     settle_required_penalties()
-    u=current(); w=week(); today=datetime.datetime.now(TZ).date()
-    fixtures=match_center.upcoming_matches(db, today)
+    u=current(); w=week()
     with db() as c:
+        board = availability.board_data(c, u['id'], datetime.datetime.fromisoformat(now()), request.args.get('event'))
         tasks=c.execute('''SELECT t.*, (SELECT count(*) FROM records r WHERE r.task_id=t.id AND r.user_id=? AND r.status='approved') done, (SELECT count(*) FROM records r WHERE r.task_id=t.id AND r.user_id=? AND r.status='pending') pending, EXISTS(SELECT 1 FROM exemptions e WHERE e.task_id=t.id AND e.user_id=?) exempt FROM tasks t WHERE t.deleted=0 AND week=? ORDER BY kind DESC,id''',(u['id'],u['id'],u['id'],w)).fetchall()
         records=c.execute("SELECT r.*,coalesce(l.amount,0) AS earned_points,(l.id IS NOT NULL) AS has_points_entry,coalesce(t.kind,'free') AS task_kind,coalesce(t.title,'自主训练') AS title FROM records r LEFT JOIN tasks t ON t.id=r.task_id LEFT JOIN ledger l ON l.record_id=r.id WHERE r.user_id=? ORDER BY r.id DESC LIMIT 5",(u['id'],)).fetchall()
         report=c.execute('SELECT * FROM reports WHERE user_id=? ORDER BY week DESC LIMIT 1',(u['id'],)).fetchone()
@@ -457,7 +459,7 @@ def home():
     modules=[(code,label,[t for t in tasks if t['kind']=='bonus' and (t['module'] or 'fitness')==code]) for code,label in (('fitness','体能训练'),('strength','力量训练'),('ball','有球训练'))]
     exempt_all=bool(required) and all(t['exempt'] for t in required)
     update_notice = site_updates.CURRENT if u['update_seen'] < site_updates.CURRENT['version'] else None
-    return render_template('home.html',tasks=tasks,required=required,modules=modules,has_bonus=any(items for _,_,items in modules),records=records,report=report,standing=mine,strip=strip,required_done=sum(1 for t in required if t['done'] or t['exempt']),exempt_all=exempt_all,fixtures=fixtures,update_notice=update_notice)
+    return render_template('home.html',tasks=tasks,required=required,modules=modules,has_bonus=any(items for _,_,items in modules),records=records,report=report,standing=mine,strip=strip,required_done=sum(1 for t in required if t['done'] or t['exempt']),exempt_all=exempt_all,board=board,update_notice=update_notice)
 @app.get('/matches/video-review')
 @login_required
 def matches_video_review():
@@ -1285,6 +1287,7 @@ training_leave.register(app, db=db, current=current, login_required=login_requir
                         week=week, plans_enabled=plans_enabled)
 workouts.register(app, db=db, current=current, login_required=login_required, now=now, week=week)
 match_leave.register(app, db=db, current=current, login_required=login_required, now=now)
+availability.register(app, db=db, current=current, login_required=login_required, now=now)
 if __name__=='__main__':
     import argparse
     p=argparse.ArgumentParser(); p.add_argument('command',choices=['serve','init-admin']); p.add_argument('--name'); a=p.parse_args(); init()

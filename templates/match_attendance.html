@@ -22,7 +22,7 @@
           <div>
             <strong>{{ member.real_name or member.name }}</strong>{% if member.real_name %} <small>（{{ member.name }}）</small>{% endif %}
             <p>
-              {% if member.leave_status == 'active' %}<span class="{{ 'training-ok' if member.timely else 'training-late' }}">{{ '按时请假' if member.timely else '逾期请假' }}</span> · {{ member.reason }}{% else %}<span class="hint">未请假</span>{% endif %}
+              {% if member.leave_status == 'active' %}<span class="{{ 'training-ok' if member.timely else 'training-late' }}">{{ '按时请假' if member.timely else '逾期请假' }}</span> · {{ member.reason or member.public_tag }}{% else %}<span class="hint">未请假</span>{% endif %}
             </p>
             {% if member.attendance %}
               <p>

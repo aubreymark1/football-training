@@ -1,11 +1,8 @@
 """Match leave and attendance, separate from team training leave."""
 import datetime
-from zoneinfo import ZoneInfo
 from flask import abort, flash, redirect, render_template, request, url_for
-from training_leave import leave_deadline, submitted_on_time
+from availability import PUBLIC_TAGS, match_leave_enabled_at as enabled_at, match_start, save_leave
 from team_access import leads_team
-
-TZ=ZoneInfo('Asia/Shanghai')
 
 
 def init_schema(c, timestamp):
@@ -22,15 +19,6 @@ def init_schema(c, timestamp):
     c.execute("INSERT OR IGNORE INTO app_settings(key,value) VALUES('match_leave_enabled_at',?)",(timestamp,))
 
 
-def match_start(game):
-    return datetime.datetime.combine(datetime.date.fromisoformat(game['date']),
-        datetime.time.fromisoformat(game['time'])).replace(tzinfo=TZ)
-
-
-def enabled_at(c):
-    return datetime.datetime.fromisoformat(c.execute("SELECT value FROM app_settings WHERE key='match_leave_enabled_at'").fetchone()['value'])
-
-
 def counts(c, uid):
     """有效请假次数，账号页和请假页共用。"""
     training=c.execute('''SELECT count(*) FROM training_leave_requests l JOIN training_sessions s ON s.id=l.session_id
@@ -44,11 +32,11 @@ def account_data(c, uid, stamp):
     instant=datetime.datetime.fromisoformat(stamp)
     summary=counts(c,uid)
     training_count, match_count = summary['training'], summary['match']
-    training=c.execute('''SELECT s.id,s.title,s.starts_at,s.location,l.status leave_status,l.reason,l.timely
+    training=c.execute('''SELECT s.id,s.title,s.starts_at,s.location,l.status leave_status,l.reason,l.public_tag,l.timely
         FROM training_sessions s LEFT JOIN training_leave_requests l ON l.session_id=s.id AND l.user_id=?
         WHERE s.status='open' ORDER BY CASE WHEN s.starts_at>=? THEN 0 ELSE 1 END,
         CASE WHEN s.starts_at>=? THEN s.starts_at END ASC, CASE WHEN s.starts_at<? THEN s.starts_at END DESC,s.id''',(uid,stamp,stamp,stamp)).fetchall()
-    candidates=c.execute('''SELECT m.*,l.status leave_status,l.reason,l.timely FROM matches m
+    candidates=c.execute('''SELECT m.*,l.status leave_status,l.reason,l.public_tag,l.timely FROM matches m
         LEFT JOIN match_leave_requests l ON l.match_id=m.id AND l.user_id=?
         WHERE m.status IN ('scheduled','finished') ORDER BY m.date,m.time,m.id''',(uid,)).fetchall()
     activated=enabled_at(c)
@@ -84,25 +72,16 @@ def register(app, *, db, current, login_required, now):
     @login_required
     def leave():
         with db() as c: state=account_data(c,current()['id'],now())
-        return render_template('leave.html',leave=state)
+        return render_template('leave.html',leave=state, public_tags=PUBLIC_TAGS)
 
     @app.post('/account/match-leave/<int:match_id>')
     @login_required
     def account_match_leave(match_id):
         uid=current()['id'];reason=request.form.get('reason','').strip();stamp=datetime.datetime.fromisoformat(now())
-        if not reason or len(reason)>500:abort(400)
         with db() as c:
             c.execute('BEGIN IMMEDIATE');game=get_game(c,match_id);start=match_start(game)
             if game['status']=='cancelled' or start<enabled_at(c):abort(400)
-            previous=c.execute('SELECT * FROM match_leave_requests WHERE match_id=? AND user_id=?',(match_id,uid)).fetchone()
-            if previous and previous['status']=='active':
-                c.execute('UPDATE match_leave_requests SET reason=? WHERE match_id=? AND user_id=?',(reason,match_id,uid))
-            else:
-                deadline=leave_deadline(start)
-                c.execute('''INSERT INTO match_leave_requests(match_id,user_id,reason,submitted_at,deadline_at_submission,timely,status)
-                    VALUES(?,?,?,?,?,?,'active') ON CONFLICT(match_id,user_id) DO UPDATE SET reason=excluded.reason,
-                    submitted_at=excluded.submitted_at,deadline_at_submission=excluded.deadline_at_submission,timely=excluded.timely,status='active' ''',
-                    (match_id,uid,reason,stamp.isoformat(timespec='seconds'),deadline.isoformat(timespec='seconds'),int(submitted_on_time(start,stamp))))
+            save_leave(c, 'match', match_id, uid, start, stamp, reason=reason, tag=request.form.get('tag'))
         flash('比赛请假已保存。');return back_to(match_id)
 
     @app.post('/account/match-leave/<int:match_id>/cancel')
@@ -120,7 +99,7 @@ def register(app, *, db, current, login_required, now):
         if not manager():abort(403)
         with db() as c:
             game=get_game(c,match_id)
-            roster=c.execute('''SELECT u.id,u.name,u.real_name,l.reason,l.timely,l.status leave_status,a.attendance
+            roster=c.execute('''SELECT u.id,u.name,u.real_name,l.reason,l.public_tag,l.timely,l.status leave_status,a.attendance
                 FROM users u LEFT JOIN match_leave_requests l ON l.user_id=u.id AND l.match_id=?
                 LEFT JOIN match_attendance a ON a.user_id=u.id AND a.match_id=?
                 WHERE u.active=1 AND u.deleted=0 ORDER BY u.name''',(match_id,match_id)).fetchall()
