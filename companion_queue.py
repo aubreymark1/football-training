@@ -13,7 +13,7 @@ from pathlib import Path
 import companion_art
 from companion_notices import addressed_logistics, latest_notice_facts
 from companion_weekly import RULES as WEEKLY_RULES, TZ, weekly_answer
-from companion_stickers import REACTIONS, authored_reply, for_context, read_model_reply
+from companion_stickers import REACTIONS, STICKERS, attachment, authored_reply, for_context, read_model_reply
 
 
 PATTERNS = {key: re.compile(value, re.I) for key, value in
@@ -59,8 +59,9 @@ def uses_card(question):
 
 
 class ChatQueue:
-    def __init__(self, directory: Path, agent=None):
+    def __init__(self, directory: Path, agent=None, *, submit_action=None):
         self.agent = agent
+        self.submit_action = submit_action or (agent.submit_member_action if agent else None)
         # A new store gives the shared room a clean history, including on upgrade.
         self.path = directory / "companion-team.sqlite3"
         self.wake = threading.Event()
@@ -244,12 +245,13 @@ class ChatQueue:
             rows = db.execute("""SELECT m.id,m.member,m.name,m.body,m.sent_at AS sentAt,m.kind,m.sticker,m.sticker_caption AS stickerCaption,
                             m.photo IS NOT NULL AS hasPhoto,m.reply_to AS replyTo,m.quoted_id AS quote,q.member AS requester,m.mentions,
                             w.week,w.facts,a.post_id AS momentId,
+                            CASE WHEN q.member IS NOT ? AND json_extract(m.agent_data,'$.private')=1 THEN q.name END AS privateFor,
                             CASE WHEN q.member=? OR json_extract(m.agent_data,'$.private')=0 THEN m.agent_data END AS payload
                          FROM messages m LEFT JOIN messages q ON q.id=m.reply_to
                          LEFT JOIN room_post_sources w ON w.message_id=m.id
                          LEFT JOIN moment_requests a ON a.source=m.reply_to AND m.kind='moment'
                          WHERE m.id>? AND m.id<? ORDER BY m.id """ + order + " LIMIT ?",
-                              (member, after, ceiling, page_size + 1)).fetchall()
+                              (member, member, after, ceiling, page_size + 1)).fetchall()
             page = rows[:page_size]
             working = pending or db.execute("SELECT 1 FROM calls WHERE status IN ('queued','running') LIMIT 1").fetchone()
             if latest is None:
@@ -275,6 +277,14 @@ class ChatQueue:
             payload = item.pop('payload')
             if payload:
                 item.update(json.loads(payload))
+            if item['privateFor']:
+                item['body'] = '影帝已私下回复'+item['privateFor']
+            elif item['member'] is None and item['kind'] in ('text','agent','sticker') and item['body']:
+                body, sticker, caption = read_model_reply(item['body'])
+                if sticker:
+                    item['body'] = body
+                    if not item['sticker']:
+                        item.update(sticker=sticker,stickerCaption=caption)
             facts = item.pop('facts')
             if facts:
                 item['facts'] = json.loads(facts)
@@ -296,8 +306,9 @@ class ChatQueue:
         marks = ','.join('?' for source in references)
         rows = db.execute(f'''SELECT m.id,m.member,m.name,m.kind,m.quoted_id AS quote,m.photo IS NOT NULL AS hasPhoto,
                     m.sticker,m.sticker_caption AS stickerCaption,
-                    coalesce(CASE WHEN q.member=? OR json_extract(m.agent_data,'$.private')=0
-                             THEN json_extract(m.agent_data,'$.body') END,m.body) AS body
+                    CASE WHEN q.member=? OR json_extract(m.agent_data,'$.private')=0 THEN coalesce(json_extract(m.agent_data,'$.body'),m.body)
+                         WHEN json_extract(m.agent_data,'$.private')=1 THEN '影帝已私下回复'||q.name
+                         ELSE m.body END AS body
                     FROM messages m LEFT JOIN messages q ON q.id=m.reply_to WHERE m.id IN ({marks})''', (member,*references))
         return {row['id']: dict(row) for row in rows}
 
@@ -368,6 +379,19 @@ class ChatQueue:
                 ORDER BY q.id DESC LIMIT 1""",(member,before)).fetchone()
         return (row[0],json.loads(row[1])) if row else None
 
+    def reply_chain(self, reply):
+        """Walk actual quote and reply links, including turns outside the loaded page."""
+        if not 0 < reply < 2**63:
+            return []
+        with self.connection() as db:
+            return db.execute('''WITH RECURSIVE chain(id,parent) AS (
+                SELECT id,reply_to FROM messages WHERE id=? AND reply_to IS NOT NULL
+                UNION ALL SELECT m.id,coalesce(m.reply_to,m.quoted_id) FROM messages m
+                JOIN chain ON m.id=chain.parent AND m.id<chain.id)
+                SELECT m.id,m.kind,m.sent_at,m.agent_data,q.id AS question,q.name,q.member,q.token
+                FROM chain JOIN messages m ON m.id=chain.id JOIN messages q ON q.id=m.reply_to
+                ORDER BY m.id''',(reply,)).fetchall()
+
     def claim(self):
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -384,19 +408,23 @@ class ChatQueue:
                                      FROM messages m LEFT JOIN room_post_sources w ON w.message_id=m.id
                                      WHERE m.id<? AND m.id IS NOT ? AND m.kind<>'error'
                                      ORDER BY m.id DESC LIMIT 12""", (job["id"],job['quoted_id'])).fetchall()
-            quote = db.execute('''SELECT m.id,m.member,m.name,m.kind,m.sent_at,m.sticker,m.sticker_caption,m.photo IS NOT NULL AS picture,w.facts,
-                coalesce(CASE WHEN q.member=? THEN json_extract(m.agent_data,'$.body') END,m.body) AS body,
-                CASE WHEN q.member=? THEN q.body END AS request,
-                CASE WHEN q.member=? THEN json_extract(m.agent_data,'$.private') END AS private_context
+            quote = db.execute('''SELECT m.id,m.member,m.name,m.kind,m.sent_at,m.photo IS NOT NULL AS picture,w.facts,
+                coalesce(CASE WHEN q.member=:uid THEN json_extract(m.agent_data,'$.sticker') END,m.sticker) AS sticker,
+                coalesce(CASE WHEN q.member=:uid THEN json_extract(m.agent_data,'$.stickerCaption') END,m.sticker_caption) AS sticker_caption,
+                coalesce(CASE WHEN q.member=:uid THEN json_extract(m.agent_data,'$.body') END,m.body) AS body,
+                CASE WHEN q.member=:uid THEN q.body END AS request,
+                CASE WHEN q.member=:uid THEN json_extract(m.agent_data,'$.private') END AS private_context
                 FROM messages m LEFT JOIN room_post_sources w ON w.message_id=m.id
-                LEFT JOIN messages q ON q.id=m.reply_to WHERE m.id=?''',
-                (private_recipient,private_recipient,private_recipient,job['quoted_id'])).fetchone() if job['quoted_id'] else None
+                LEFT JOIN messages q ON q.id=m.reply_to WHERE m.id=:quote''',
+                dict(uid=private_recipient,quote=job['quoted_id'])).fetchone() if job['quoted_id'] else None
         history = []
 
-        def add_reference(row, content, private=False):
+        def add_reference(row, content, sticker, caption, private=False):
             reference = {'role':'assistant' if row['member'] is None else 'user','content':content}
             if self.agent:
                 reference.update(member_id=row['member'],sent_at=row['sent_at'])
+                if sticker in STICKERS:
+                    reference['sticker'] = dict(id=sticker,name=STICKERS[sticker][1],caption=caption)
                 if row['picture'] and row['member']==job['member']:
                     reference['photo_id'] = row['id']
                 if private:
@@ -404,21 +432,26 @@ class ChatQueue:
             history.append(reference)
 
         for row in reversed(previous):
+            body, sticker, caption = attachment(row)
             if row["member"] is None:
-                content = "已在群里给出卡片，队员的请求为「"+row["body"]+"」。" if row["kind"]=="card" else for_context(row["body"],row["sticker"],row["sticker_caption"])
+                content = body if self.agent else for_context(body,sticker,caption)
+                if row["kind"]=="card":
+                    content = "已在群里给出卡片，队员的请求为「"+body+"」。"
                 if row['facts']:
                     content += '\n这条周报所据的公开记录：'+' '.join(f['text'] for f in json.loads(row['facts']).values())
             else:
                 body = row["body"] + ("〔附图〕" if row["picture"] else "")
                 content = row["name"]+"："+body
-            add_reference(row,content)
+            add_reference(row,content,sticker,caption)
         if quote:
-            content = '当前提问引用的群消息：'+quote['name']+'「'+(for_context(quote['body'],quote['sticker'],quote['sticker_caption']) or '图片')+'」'
+            body, sticker, caption = attachment(quote)
+            quote_body = body if self.agent else for_context(body,sticker,caption)
+            content = '当前提问引用的群消息：'+quote['name']+'「'+(quote_body or ('贴纸' if sticker else '图片'))+'」'
             if quote['request']:
                 content += '。当时本人的请求：'+quote['request']
             if quote['facts']:
                 content += '\n发周报时可见的球队记录：'+' '.join(f['text'] for f in json.loads(quote['facts']).values())
-            add_reference(quote,content,quote['private_context'])
+            add_reference(quote,content,sticker,caption,quote['private_context'])
         try:
             question = addressed_question(job["body"],json.loads(job['mentions'] or '[]')) or job['body']
             reply = self.agent.reply(self,job,history,question) if self.agent else None
@@ -430,7 +463,9 @@ class ChatQueue:
                     db.execute("DELETE FROM calls WHERE source=?", (job['id'],))
                 return
             answer = reply.text if reply else model(history, job["name"]+"："+question)
-            answer, sticker, caption = read_model_reply(answer, question)
+            answer, sticker, caption = read_model_reply(answer, '' if self.agent else question)
+            if reply and reply.sticker:
+                sticker, caption = reply.sticker
             payload = None
             if reply and (reply.actions or reply.private or reply.photo_id):
                 kind = 'agent'
@@ -438,7 +473,9 @@ class ChatQueue:
                 if reply.photo_id:
                     payload['photo_id'] = reply.photo_id
                 if reply.private:
-                    answer,sticker,caption = '我把结果放在你的消息下了，仅你可见。',None,None
+                    if sticker:
+                        payload.update(sticker=sticker,stickerCaption=caption)
+                    answer,sticker,caption = '影帝已私下回复'+job['name'],None,None
             else:
                 if not answer and not sticker:
                     raise ValueError("empty reply")
@@ -448,10 +485,13 @@ class ChatQueue:
             answer, kind, sticker, caption, payload = "这次回复中断了。可以再 @影帝 提问。", "error", None, None, None
         with self.connection() as db:
             self.append_reply(db, job["id"], answer, kind, sticker, caption, payload)
+            if payload:
+                db.executemany('INSERT INTO member_submissions(source,slot) VALUES(?,?)',
+                               ((job['id'],slot) for slot,a in enumerate(payload['actions']) if a.get('direct')))
             db.execute("DELETE FROM calls WHERE source=?", (job["id"],))
 
     def submit_prepared_action(self):
-        if self.agent is None:
+        if self.submit_action is None:
             return False
         with self.connection() as db:
             row = db.execute("""SELECT w.source,w.slot,q.member,q.token,q.quoted_id,m.agent_data
@@ -460,11 +500,14 @@ class ChatQueue:
         if not row:
             return False
         # A restart between the two commits retries the same club-side receipt.
-        result = self.agent.submit_member_action(self,row['member'],row['token'],row['slot'],
+        result = self.submit_action(self,row['member'],row['token'],row['slot'],
             json.loads(row['agent_data'])['actions'][row['slot']],row['source'],row['quoted_id'])
         with self.connection() as db:
             db.execute('UPDATE messages SET agent_data=json_set(agent_data,?,json(?)) WHERE reply_to=?',
                        (f"$.actions[{row['slot']}].outcome",json.dumps(result,ensure_ascii=False),row['source']))
+            if 'error' in result:
+                # Show the authoritative card error if the model anticipated success.
+                db.execute("UPDATE messages SET agent_data=json_set(agent_data,'$.body','') WHERE reply_to=?", (row['source'],))
             db.execute('DELETE FROM member_submissions WHERE source=? AND slot=?',(row['source'],row['slot']))
         return True
 

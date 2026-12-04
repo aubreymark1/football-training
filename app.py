@@ -9,6 +9,8 @@ import avatars
 import site_updates
 import match_center
 import training_leave
+import reward_shop
+from werkzeug.exceptions import BadRequest
 import match_leave
 import workouts
 import hashlib, hmac
@@ -614,21 +616,24 @@ def image(rid):
 def rewards():
     settle_required_penalties()
     with db() as c:
-        items=c.execute('SELECT * FROM rewards WHERE deleted=0 AND cost>0 ORDER BY id DESC').fetchall(); points=c.execute('SELECT coalesce(sum(amount),0) FROM ledger WHERE user_id=?',(current()['id'],)).fetchone()[0]
-        orders=c.execute('SELECT x.*,r.name FROM redemptions x JOIN rewards r ON r.id=x.reward_id WHERE x.user_id=? ORDER BY x.id DESC',(current()['id'],)).fetchall()
+        uid = current()['id']
+        items, points, orders = reward_shop.catalog(c), reward_shop.balance(c,uid), reward_shop.orders(c,uid)
     return render_template('rewards.html',items=items,points=points,orders=orders,show_orders=request.path.endswith('/orders'))
 @app.get('/rewards/orders')
 @login_required
 def reward_orders():
-    with db() as c: orders=c.execute('SELECT x.*,r.name FROM redemptions x JOIN rewards r ON r.id=x.reward_id WHERE x.user_id=? ORDER BY x.id DESC',(current()['id'],)).fetchall()
+    with db() as c: orders=reward_shop.orders(c,current()['id'])
     return render_template('rewards.html',orders=orders,show_orders=True)
 @app.post('/redeem/<int:rid>')
 @login_required
 def redeem(rid):
-    with db() as c:
-        c.execute('BEGIN IMMEDIATE'); reward=c.execute('SELECT * FROM rewards WHERE id=? AND deleted=0',(rid,)).fetchone(); points=c.execute('SELECT coalesce(sum(amount),0) FROM ledger WHERE user_id=?',(current()['id'],)).fetchone()[0]
-        if not reward or reward['cost']<1 or reward['stock']<1 or points<reward['cost']: flash('积分不足或礼品已兑完。','error'); return redirect(url_for('rewards'))
-        c.execute('UPDATE rewards SET stock=stock-1 WHERE id=?',(rid,)); c.execute('INSERT INTO redemptions(user_id,reward_id,cost,created) VALUES(?,?,?,?)',(current()['id'],rid,reward['cost'],now())); c.execute('INSERT INTO ledger(user_id,amount,note,created,category) VALUES(?,?,?,?,?)',(current()['id'],-reward['cost'],'兑换 '+reward['name'],now(),'redemption'))
+    try:
+        with db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            reward_shop.redeem(c, current()['id'], rid, now())
+    except BadRequest as error:
+        flash(error.description,'error')
+        return redirect(url_for('rewards'))
     flash('兑换申请已提交，请联系管理员领取。'); return redirect(url_for('reward_orders'))
 @app.get('/team')
 @login_required
@@ -799,9 +804,8 @@ def reward_edit(rid):
 @login_required
 def cancel_order(oid):
     with db() as c:
-        c.execute('BEGIN IMMEDIATE'); o=c.execute('SELECT * FROM redemptions WHERE id=? AND user_id=?',(oid,current()['id'])).fetchone()
-        if not o or o['status']!='pending': abort(400)
-        c.execute("UPDATE redemptions SET status='rejected' WHERE id=?",(oid,)); c.execute('UPDATE rewards SET stock=stock+1 WHERE id=?',(o['reward_id'],)); c.execute('INSERT INTO ledger(user_id,amount,note,created,category) VALUES(?,?,?,?,?)',(o['user_id'],o['cost'],'取消兑换退回',now(),'redemption'))
+        c.execute('BEGIN IMMEDIATE')
+        reward_shop.cancel(c, current()['id'], oid, now())
     flash('兑换已取消，积分已退回。'); return redirect(url_for('reward_orders'))
 @app.route('/account', methods=['GET','POST'])
 @login_required

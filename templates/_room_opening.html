@@ -11,7 +11,13 @@
       {% endif %}
       {% for item in items %}
         {% set clock = room_clock(item.sentAt) %}
-        <article class="message {{ 'bot' if sender is none else 'group-human' }}{% if mine %} is-mine{% endif %}{% if not loop.last and item.sentAt // 60000 == items[loop.index].sentAt // 60000 %} shared-minute{% endif %}" data-opening-id="{{ item.id }}">
+        <article class="message {{ 'bot' if sender is none else 'group-human' }}{% if mine %} is-mine{% endif %}{% if item.privateFor %} private-reply{% endif %}{% if not loop.last and item.sentAt // 60000 == items[loop.index].sentAt // 60000 %} shared-minute{% endif %}" data-opening-id="{{ item.id }}">
+          {% if item.privateFor %}
+          <details class="reply-trail"><summary>影帝已私下回复{{ item.privateFor }}</summary><a href="?at={{ item.replyTo }}">查看群里的原消息</a></details>
+          <time class="bubble-time">{{ clock }}</time>
+          {% else %}
+          {% set art = sticker_tiles.get(item.sticker) %}
+          {% if item.body or not art %}
           <div class="room-bubble">
             {% if loop.first and not mine %}<span class="sender-name">{{ item.name }}</span>{% endif %}
             {% if item.private %}<small class="message-context">仅你可见</small>{% endif %}
@@ -19,6 +25,15 @@
             <p class="chat-caption" data-time="{{ clock }}">{% if sender is none and item.body %}{{ opening_emphasis(item.body) }}{% else %}{{ item.body or item.stickerCaption or ('[表情]' if item.sticker else '') }}{% endif %}</p>
             <time class="bubble-time">{{ clock }}</time>
           </div>
+          {% endif %}
+          {% if art %}
+          <div class="posted-sticker{% if item.stickerCaption %} captioned-sticker{% endif %}" data-sticker="{{ item.sticker }}" role="img" aria-label="表情包「{{ art.name }}」{% if item.stickerCaption %}，配字「{{ item.stickerCaption }}」{% endif %}">
+            <span class="sticker-art art-{{ art.section }}" style="background-position:{{ art.x }}% {{ art.y }}%" aria-hidden="true"></span>
+            {% if item.stickerCaption %}<span class="meme-caption">{{ item.stickerCaption }}</span>{% endif %}
+            {% if not item.body %}<time class="bubble-time">{{ clock }}</time>{% endif %}
+          </div>
+          {% endif %}
+          {% endif %}
         </article>
       {% endfor %}
     </div>

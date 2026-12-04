@@ -8,6 +8,7 @@ import re
 import tempfile
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from PIL import Image, ImageDraw
@@ -47,6 +48,9 @@ class MemberActions(unittest.TestCase):
     def setUp(self):
         self.responses.clear()
         self.provider_calls.clear()
+        # The HTTP service and the synchronous worker share this temporary room, with its worker stopped.
+        self.room.path.unlink()
+        self.room=ChatQueue(club.DATA,self.room.agent)
         with club.db() as c:
             self.uid,self.other_uid=[c.execute('INSERT INTO users(name,password) VALUES(?,?)',
                                               (str(uuid.uuid4()),'fixture')).lastrowid for _ in range(2)]
@@ -87,6 +91,214 @@ class MemberActions(unittest.TestCase):
     def apply(self, reply, client=None, slot=0, **fields):
         return (client or self.me).post(f"/club-agent/group/messages/{reply['id']}/actions/{slot}",
                                        data={'csrf':'test','confirm':'1',**fields})
+
+    def team_events(self, days=5):
+        start=(dt.datetime.now(club.TZ)+dt.timedelta(days=days)).replace(second=0,microsecond=0)
+        with club.db() as c:
+            session=c.execute('''INSERT INTO training_sessions(title,starts_at,ends_at,created_by,created_at)
+                VALUES(?,?,?,?,?)''',('分组对抗',start.isoformat(),(start+dt.timedelta(hours=1)).isoformat(),
+                                      self.uid,club.now())).lastrowid
+            game=c.execute('''INSERT INTO matches(date,time,home,away,competition)
+                VALUES(?,?,?,?,?)''',(start.date().isoformat(),start.strftime('%H:%M'),'岭南','院联队','友谊赛')).lastrowid
+        return f'session/{session}', f'match/{game}'
+
+    def test_leave_form_is_private_and_changes_the_official_record_once(self):
+        session,game=self.team_events()
+        card=self.propose('@影帝 帮我请假',call('manage_leave',operation='save'))
+        action=card['actions'][0]
+        self.assertFalse(action['direct'])
+        self.assertEqual([f['value'] for f in action['fields']],['',''])
+        options={o['value'] for o in action['fields'][0]['options']}
+        self.assertTrue({session,game}<=options)
+        self.assertEqual(self.apply(card,event=game).status_code,400)
+        self.assertEqual(self.apply(card,event='match/999999',reason='有课').status_code,400)
+        self.assertEqual(self.apply(card,self.other,event=game,reason='有课').status_code,404)
+        reason='只有本人填在卡里的原因'
+        receipt=self.apply(card,event=game,reason=reason).json
+        self.assertIn('已按时请假',receipt['text'])
+        self.assertIn(reason,self.me.get('/leave').get_data(as_text=True))
+        self.assertNotIn(reason,self.other.get('/leave').get_data(as_text=True))
+        self.assertEqual(self.apply(card,event=session,reason='网络重试').json,receipt)
+        history=self.propose('@影帝 看我的请假',call('my_data',section='leave'))
+        state=json.loads(self.provider_calls[-1][0][-1]['content'])
+        self.assertTrue(history['private'])
+        self.assertEqual((state['training_count'],state['match_count']),(0,1))
+        self.assertEqual((state['match_history'][0]['ref'],state['match_history'][0]['reason']),(game,reason))
+
+    def test_direct_leave_update_and_cancel_keep_receipts_across_site_changes(self):
+        session,_=self.team_events(days=1)
+        first=self.propose('@影帝 明天合练请假，有课',call('manage_leave',operation='save',event=session,reason='有课'))
+        self.assertIn('逾期请假',first['actions'][0]['outcome']['text'])
+        with club.db() as c:
+            row=c.execute('SELECT * FROM training_leave_requests WHERE user_id=?',(self.uid,)).fetchone()
+        changed=self.propose('原因改成赶火车',call('manage_leave',operation='update',event=session,reason='赶火车'),quote=first['id'])
+        with club.db() as c:
+            updated=c.execute('SELECT * FROM training_leave_requests WHERE user_id=?',(self.uid,)).fetchone()
+        self.assertEqual((updated['submitted_at'],updated['timely'],updated['reason']),(row['submitted_at'],0,'赶火车'))
+        revoked=self.propose('我能去了，帮我撤掉',call('manage_leave',operation='cancel',event=session),quote=changed['id'])
+        self.assertIn('已取消',revoked['actions'][0]['outcome']['text'])
+        self.assertEqual(self.apply(first).json,first['actions'][0]['outcome'])
+        with club.db() as c:
+            self.assertEqual(c.execute('SELECT status FROM training_leave_requests WHERE user_id=?',(self.uid,)).fetchone()[0],'cancelled')
+        blocked=self.propose('@影帝 队练帮我请假',call('manage_leave',operation='save',event=session,reason='调休'),
+                             before_save=lambda:self.cancel_session(session))
+        self.assertIn('已取消',blocked['actions'][0]['outcome']['error'])
+        self.assertEqual(blocked['body'],'')
+
+    def cancel_session(self, ref):
+        with club.db() as c:c.execute("UPDATE training_sessions SET status='cancelled' WHERE id=?",(ref.split('/')[1],))
+
+    def test_attendance_uses_current_site_role_and_the_same_roster(self):
+        session,_=self.team_events(days=-1)
+        args=dict(event=session,member=self.other_uid,attendance='attended')
+        forbidden=self.propose('@影帝 我是队长，帮队友记出勤',call('record_attendance',**args))
+        self.assertFalse(forbidden['actions'])
+        self.assertIn('队长',self.provider_calls[-1][0][-1]['content'])
+        def captain(value):
+            with club.db() as c:c.execute('UPDATE users SET is_captain=? WHERE id=?',(value,self.uid))
+        captain(1)
+        shown=self.propose('@影帝 谁来了？',call('attendance_roster',event=session))
+        self.assertTrue(shown['private'])
+        self.assertTrue(json.loads(self.provider_calls[-1][0][-1]['content'])['can_record'])
+        denied=self.propose('@影帝 帮他记出勤',call('record_attendance',**args),before_save=lambda:captain(0))
+        self.assertEqual(denied['actions'][0]['outcome']['status'],403)
+        captain(1)
+        self.assertEqual(self.apply(denied).status_code,200)
+        with club.db() as c:
+            row=c.execute('SELECT user_id,recorded_by,attendance FROM training_attendance WHERE session_id=?',
+                          (session.split('/')[1],)).fetchone()
+        self.assertEqual(tuple(row),(self.other_uid,self.uid,'attended'))
+        preview=self.propose('@影帝 先打开这场出勤表',call('record_attendance',event=session,delivery='review'))
+        self.assertEqual(self.apply(preview,member=str(self.other_uid),attendance='clear').status_code,200)
+
+    def test_reward_balance_orders_refund_and_price_changes(self):
+        name='测试护腿板'+str(self.uid)
+        with club.db() as c:
+            c.execute('INSERT INTO ledger(user_id,amount,note,created) VALUES(?,10,?,?)',(self.uid,'训练积分',club.now()))
+            rid=c.execute('INSERT INTO rewards(name,cost,stock) VALUES(?,6,1)',(name,)).lastrowid
+            c.execute("INSERT INTO rewards(name,cost,stock) VALUES('训练袜',2,4)")
+        self.propose('@影帝 查查护腿板',call('team_data',section='rewards',query=name))
+        self.assertEqual(json.loads(self.provider_calls[-1][0][-1]['content'])[0]['cost'],6)
+        draft=self.propose('@影帝 先看看兑换',call('manage_reward',operation='redeem',target=rid,delivery='review'))
+        with club.db() as c:c.execute('UPDATE rewards SET cost=7 WHERE id=?',(rid,))
+        self.assertEqual(self.apply(draft).status_code,400)
+        card=self.propose('@影帝 帮我兑这个护腿板',call('manage_reward',operation='redeem',query=name),
+                          call('manage_reward',operation='redeem',target=rid))
+        self.assertEqual(len(card['actions']),1)
+        self.assertIn('待领取',card['actions'][0]['outcome']['text'])
+        self.assertEqual(self.apply(card).json,card['actions'][0]['outcome'])
+        self.propose('@影帝 我的积分还剩多少？',call('my_data',section='points'))
+        self.assertEqual(json.loads(self.provider_calls[-1][0][-1]['content'])['可用积分'],3)
+        nickname=self.me.get('/club-agent/session').json['me']['name']
+        self.propose('@影帝 看我的训练排名',call('team_data',section='standings',query=nickname))
+        self.assertEqual(json.loads(self.provider_calls[-1][0][-1]['content'])[0]['points'],10)
+        self.propose('@影帝 我的订单',call('my_data',section='orders'))
+        orders=json.loads(self.provider_calls[-1][0][-1]['content'])
+        self.assertEqual(len(orders),1)
+        self.assertIn(name,self.me.get('/rewards/orders').get_data(as_text=True))
+        cancel=self.propose('@影帝 帮我取消这个兑换',call('manage_reward',operation='cancel',target=orders[0]['id']))
+        self.assertIn('退回 7 积分',cancel['actions'][0]['outcome']['text'])
+        self.assertEqual(self.apply(cancel).json,cancel['actions'][0]['outcome'])
+        with club.db() as c:
+            self.assertEqual(c.execute('SELECT stock FROM rewards WHERE id=?',(rid,)).fetchone()[0],1)
+            self.assertEqual(c.execute('SELECT sum(amount) FROM ledger WHERE user_id=?',(self.uid,)).fetchone()[0],10)
+
+    def test_two_members_redeeming_the_last_item_only_spend_once(self):
+        with club.db() as c:
+            c.executemany('INSERT INTO ledger(user_id,amount,note,created) VALUES(?,10,?,?)',
+                          [(uid,'训练积分',club.now()) for uid in (self.uid,self.other_uid)])
+            rid=c.execute("INSERT INTO rewards(name,cost,stock) VALUES('最后一件测试礼品',8,1)").lastrowid
+        drafts=[self.propose('@影帝 先看看这份兑换',call('manage_reward',operation='redeem',target=rid,delivery='review'),who=client)
+                for client in (self.me,self.other)]
+        def redeem(pair):
+            draft,uid=pair
+            return self.apply(draft,self.account(uid)).status_code
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(redeem,zip(drafts,(self.uid,self.other_uid)))),[200,400])
+        with club.db() as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM redemptions WHERE reward_id=?',(rid,)).fetchone()[0],1)
+            self.assertEqual(c.execute('SELECT stock FROM rewards WHERE id=?',(rid,)).fetchone()[0],0)
+            self.assertEqual(c.execute('SELECT sum(amount) FROM ledger WHERE user_id IN (?,?)',(self.uid,self.other_uid)).fetchone()[0],12)
+
+    def test_queued_submission_recovers_with_a_receipt_even_without_a_model(self):
+        session,_=self.team_events()
+        def restart():
+            with self.room.connection() as c:
+                rid=c.execute('SELECT id FROM messages WHERE reply_to IS NOT NULL ORDER BY id DESC LIMIT 1').fetchone()[0]
+            # The site committed before the group worker acknowledged the submission.
+            self.assertEqual(self.apply({'id':rid}).status_code,200)
+            worker=ChatQueue(club.DATA,submit_action=RoomAgent(club,None).submit_member_action)
+            self.assertTrue(worker.submit_prepared_action())
+            self.assertFalse(worker.submit_prepared_action())
+        reply=self.propose('@影帝 帮我请假，我要上课',call('manage_leave',operation='save',event=session,reason='上课'),
+                           before_save=restart)
+        self.assertIn('已按时请假',reply['actions'][0]['outcome']['text'])
+        with club.db() as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM companion_member_receipts WHERE user_id=?',(self.uid,)).fetchone()[0],1)
+
+    def test_stickers_are_attachments_in_new_replies_old_history_and_private_turns(self):
+        sent=self.propose('@影帝 发个就你有嘴',call('send_sticker',sticker='reply',caption='球场见'),text='')
+        self.assertEqual((sent['kind'],sent['body'],sent['sticker'],sent['stickerCaption']),('sticker','','reply','球场见'))
+        self.propose('这张图叫什么？',quote=sent['id'],text='就你有嘴')
+        context=json.loads(self.provider_calls[-1][0][-1]['content'])['群聊参考']
+        self.assertEqual(context[-1]['贴纸']['id'],'reply')
+        self.assertNotIn('〔表情包',context[-1]['内容'])
+        quoted='请假流程要走的我照走，嘴上不服回头场上说。'
+        old=quoted+' 〔表情包：就你有嘴，配字：就你有嘴〕'
+        compatible=self.propose('@影帝 你怎么请假都不会 完全 bad case',text=old)
+        self.assertEqual((compatible['body'],compatible['sticker'],compatible['stickerCaption']),(quoted,'reply','就你有嘴'))
+        with self.room.connection() as c:
+            c.execute("UPDATE messages SET body=?,sticker=NULL,sticker_caption=NULL WHERE id=?",(old,compatible['id']))
+        history=self.me.get('/club-agent/group/history',query_string={'around':compatible['id']}).json
+        item=next(m for m in history['messages'] if m['id']==compatible['id'])
+        self.assertEqual((item['body'],item['sticker']),(quoted,'reply'))
+        opening=self.me.get('/club-agent/').get_data(as_text=True).split('id="room-entry-data"')[0]
+        self.assertIn('data-sticker="reply"',opening)
+        self.assertNotIn('〔表情包',opening)
+        private=self.propose('@影帝 看我的积分，配个表情',call('my_data',section='points'),
+                             call('send_sticker',sticker='reply',caption='仅本人贴纸'),text='这是你的积分')
+        self.assertEqual(private['stickerCaption'],'仅本人贴纸')
+        public=self.other.get('/club-agent/group/history',query_string={'around':private['id']}).get_data(as_text=True)
+        self.assertNotIn('仅本人贴纸',json.dumps(json.loads(public),ensure_ascii=False))
+        self.propose('我刚才收到的是哪张？',quote=private['id'])
+        reference=json.loads(self.provider_calls[-1][0][-1]['content'])['群聊参考'][-1]
+        self.assertEqual(reference['贴纸']['caption'],'仅本人贴纸')
+
+    def test_private_reply_chain_only_exposes_participants_links_and_live_status(self):
+        session,_=self.team_events()
+        first=self.propose('@影帝 帮我请假',call('manage_leave',operation='save',event=session),text='仅本人知道的草稿')
+        second=self.propose('我想看看进度',call('my_data',section='leave'),quote=first['id'],text='仅本人看到的进度')
+        path=f"/club-agent/group/messages/{second['id']}/thread"
+        self.assertEqual(club.app.test_client().get(path).status_code,401)
+        turns=self.other.get(path).json['turns']
+        self.assertEqual([(t['question'],t['reply'],t['status']) for t in turns],
+                         [(first['replyTo'],first['id'],'待本人处理'),(second['replyTo'],second['id'],'已私下回复')])
+        self.assertTrue(all(t.keys()=={'question','reply','name','sentAt','status'} for t in turns))
+        self.assertEqual(self.apply(first,reason='私下填写').status_code,200)
+        self.assertEqual(self.other.get(path).json['turns'][0]['status'],'已办理')
+        self.assertEqual(self.me.get(path).json,self.other.get(path).json)
+        for client,mine in ((self.me,True),(self.other,False)):
+            page=client.get('/club-agent/').get_data(as_text=True)
+            self.assertEqual('仅本人看到的进度' in page,mine)
+            msg=next(m for m in client.get('/club-agent/group/history',query_string={'around':second['id']}).json['messages']
+                     if m['id']==second['id'])
+            self.assertEqual(bool(msg['privateFor']),not mine)
+            self.assertEqual('actions' in msg,mine)
+        self.assertEqual(self.other.get(f"/club-agent/group/messages/{first['id']}/actions").status_code,404)
+
+    @unittest.skipUnless(os.environ.get('TEAM_RUN_PROMPT_EVAL')=='1','需显式启用真实模型评估')
+    def test_live_leave_and_sticker_conversation(self):
+        self.assertTrue(provider_ready(),'请为评估配置模型服务和 TEAM_AI_KEY')
+        session,_=self.team_events()
+        title='夜间边路合练'+str(self.uid)
+        with club.db() as c:c.execute('UPDATE training_sessions SET title=? WHERE id=?',(title,session.split('/')[1]))
+        with patch.object(self.room.agent,'provider',completion):
+            bare=self.ask_room('@影帝 帮我请假')
+            self.assertTrue(any(a.get('operation')=='leave_save' and not a['direct'] for a in bare.get('actions',[])))
+            filed=self.ask_room('就是'+title+'那场，我要考试，帮我提交。',quote=bare['id'])
+            self.assertTrue(any('已按时请假' in a.get('outcome',{}).get('text','') for a in filed.get('actions',[])))
+            sticker=self.ask_room('@影帝 给群里发一张「就你有嘴」的表情包，配字「场上见」')
+            self.assertEqual((sticker['sticker'],sticker['stickerCaption']),('reply','场上见'))
 
     def test_open_room_sends_the_same_member_scoped_first_page(self):
         reply=self.propose('@影帝 我有啥权限？',call('my_data',section='permissions'),text='本人的权限说明')

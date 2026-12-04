@@ -4,7 +4,9 @@ import json
 from dataclasses import dataclass, field
 
 import avatars
+import companion_operations as operations
 import moments
+import reward_shop
 import workouts
 from team_access import leads_team, manages_matches
 from werkzeug.exceptions import NotFound
@@ -15,7 +17,8 @@ PAGES = {
     'history': ('我的打卡', '../history'), 'account': ('账号设置', '../account'),
     'moments': ('球队动态', '../moments'), 'matches': ('比赛中心', '../matches'),
     'sessions': ('队练安排', '../training-sessions'), 'tasks': ('本周任务', '../'),
-    'team': ('球队', '../team')
+    'team': ('球队', '../team'), 'leave': ('我的请假','../leave'),
+    'rewards': ('积分商城','../rewards'), 'orders': ('我的兑换','../rewards/orders')
 }
 
 MEMBER_FIELDS = '''u.id,u.name,u.role,u.is_captain,
@@ -146,7 +149,14 @@ class MemberTurn:
                 raise ValueError('日期格式应为 YYYY-MM-DD。')
         if start and end and start > end:
             raise ValueError('结束日期须在开始日期之后。')
+        if section == 'standings':
+            self.club.settle_required_penalties()
+            rows, _, _ = self.club.team_standings()
+            return [dict(rank=r['rank'],name=r['name'],points=r['points'],done=r['done'],source='team')
+                    for r in rows if query in r['name']]
         with self.club.db() as c:
+            if section == 'rewards':
+                return [dict(r,source='rewards') for r in reward_shop.catalog(c) if query in r['name']]
             if section == 'tasks':
                 rows = c.execute('''SELECT id,title,detail,kind,week FROM tasks
                     WHERE deleted=0 AND week=? AND instr(title||detail,?) ORDER BY id''', (self.club.week(),query))
@@ -187,7 +197,12 @@ class MemberTurn:
     def personal_data(self, section):
         self.private = True
         if section=='permissions':
+            services = ['本人训练与比赛请假、改原因和撤假','积分兑换与取消待领取订单',
+                        '排课与训练打卡','本人资料和动态互动','发送群聊贴纸']
+            if leads_team(self.actor):
+                services.append('查看请假名单，登记、修改和清除出勤')
             return {'账号编号':self.uid,'昵称':self.actor['name'],'身份':member_roles(self.actor),
+                    '影帝可以代办':services,
                     '可在官网办理':{key:label for key,(label,_) in self.management.items()}}
         if section == 'last_reply':
             previous = self.room.last_member_reply(self.uid,self.source['id'])
@@ -206,7 +221,17 @@ class MemberTurn:
                             reply['receipts'][str(slot)] = {'training_record':record['record_id']}
                             reply.setdefault('training_record',record['record_id'])
             return reply
+        if section == 'points':
+            self.club.settle_required_penalties()
         with self.club.db() as c:
+            if section == 'leave':
+                return operations.my_leave(c,self.uid,self.club.now())
+            if section == 'orders':
+                return [dict(r) for r in reward_shop.orders(c,self.uid)]
+            if section == 'points':
+                return {'可用积分':reward_shop.balance(c,self.uid),
+                        '最近明细':[dict(r) for r in c.execute('''SELECT amount,note,category,created FROM ledger
+                            WHERE user_id=? ORDER BY id DESC LIMIT 20''',(self.uid,))]}
             if section == 'plan':
                 if self.plan is None:
                     self.plan = workouts.plan_for(c,self.uid)
@@ -225,6 +250,32 @@ class MemberTurn:
                          'sets':sum(len(item['done']) for item in json.loads(r['items'])),
                          'source':self.link('log/'+r['id'],r['title'],'../workouts/logs/'+r['id'])} for r in rows]
         raise ValueError('未知的个人资料。')
+
+    def site_operation(self, name, args):
+        self.private = True
+        if name=='manage_reward' and args['operation']=='redeem':
+            self.club.settle_required_penalties()
+        with self.club.db() as c:
+            if name=='manage_leave':
+                action = operations.leave_form(c,self.uid,self.club.now(),**args)
+            elif name=='manage_reward':
+                action = operations.reward_form(c,self.uid,**args)
+            else:
+                actor = c.execute('SELECT id,role,is_captain FROM users WHERE id=? AND active=1 AND deleted=0',
+                                  (self.uid,)).fetchone()
+                if name=='attendance_roster':
+                    event = operations.event_by_ref(c,args['event'])
+                    people = operations.roster(c,actor,event)
+                    return dict(title=event.title,can_record=event.can_record(dt.datetime.fromisoformat(self.club.now())),members=people)
+                action = operations.attendance_form(c,actor,self.club.now(),**args)
+        for slot,previous in enumerate(self.actions):
+            if operations.same_request(previous,action):
+                self.actions[slot] = action
+                break
+        else:
+            self.actions.append(action)
+        return {'办理方式':'直接办理，结果见官网回执' if action['direct'] else '已附可填写的操作卡',
+                '事项':action['title']}
 
     def training_drafts(self, args):
         photo = args.get('photo_message',self.photo_id)
@@ -363,7 +414,27 @@ def training_source_key(source, action):
     return f'{source}/training/{index}' if index else source
 
 
-def apply_action(club, uid, source, slot, action, raw_photo=None):
+def reply_status(c, row):
+    if row['kind']=='error':
+        return '回复中断'
+    payload = json.loads(row['agent_data']) if row['agent_data'] else {}
+    actions = [(i,a) for i,a in enumerate(payload.get('actions',[]))
+               if a['kind'] in ('profile','moment','training','site_action')
+               or a['kind']=='workout' and a.get('mode')!='session']
+    if not actions:
+        return '已私下回复' if payload.get('private') else '已回复'
+    key = (row['member'],row['token'])
+    done = {r['slot'] for r in c.execute('SELECT slot FROM companion_member_receipts WHERE user_id=? AND source=?',key)}
+    for slot,action in actions:
+        if action['kind']=='training' and c.execute('SELECT 1 FROM group_training_receipts WHERE user_id=? AND source=?',
+                (key[0],training_source_key(key[1],action))).fetchone():
+            done.add(slot)
+    if all(slot in done for slot,_ in actions):
+        return '已办理'
+    return '部分已办理' if done else '待本人处理'
+
+
+def apply_action(club, uid, source, slot, action, raw_photo=None, submitted=None):
     """The receipt and its effects commit together, including a like + comment."""
     if action['kind']=='training':
         source = training_source_key(source,action)
@@ -386,13 +457,16 @@ def apply_action(club, uid, source, slot, action, raw_photo=None):
         image = avatars.prepare_avatar(raw_photo)
     with club.db() as c:
         c.execute('BEGIN IMMEDIATE')
-        if not c.execute('SELECT 1 FROM users WHERE id=? AND active=1 AND deleted=0',(uid,)).fetchone():
+        actor = c.execute('SELECT id,role,is_captain FROM users WHERE id=? AND active=1 AND deleted=0',(uid,)).fetchone()
+        if not actor:
             raise NotFound()
         prior = c.execute(receipt_sql,key).fetchone()
         if prior:
             return json.loads(prior['result'])
         kind = action['kind']
-        if kind == 'profile':
+        if kind == 'site_action':
+            result = operations.apply(c,actor,action,submitted or {},club.now())
+        elif kind == 'profile':
             field = action['field']
             if field=='avatar':
                 avatars.save_avatar(c,uid,image)

@@ -13,13 +13,14 @@ from uuid import UUID
 from flask import Blueprint, Response, abort, jsonify, render_template, request, send_from_directory, session, url_for
 from markupsafe import Markup, escape
 from PIL import Image, ImageOps, UnidentifiedImageError
-from werkzeug.exceptions import NotFound
+from werkzeug.exceptions import BadRequest, Forbidden, NotFound
 
 import app as club
 import avatars
 from companion_agent import MANAGER_VOICE, RoomAgent
-from companion_members import apply_action, training_result, training_source_key
+from companion_members import apply_action, reply_status, training_result, training_source_key
 from companion_provider import completion
+from companion_stickers import STICKER_TILES
 import workouts
 from companion_queue import ChatQueue, QuoteNotFound, RequestConflict, resolve_member_mentions
 from companion_comments import MomentCommenter, provider_ready
@@ -136,7 +137,8 @@ def group_photo(upload):
 def create_app(model=None, comment_model=None, weekly_model=None, agent_provider=None):
     site = club.app
     provider = agent_provider or (completion if model is None and provider_ready() else None)
-    queue = ChatQueue(club.DATA, RoomAgent(club,provider) if provider else None)
+    agent = RoomAgent(club,provider)
+    queue = ChatQueue(club.DATA,agent if provider else None,submit_action=agent.submit_member_action)
     ui = club.ROOT / "companion-ui"
     api = Blueprint("club_companion", __name__, url_prefix="/club-agent", template_folder=str(ui))
 
@@ -162,7 +164,7 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         groups = [(sender, list(items)) for sender, items in groupby(recent["messages"][-8:], itemgetter("member"))]
         return render_template("agent.html", opening={"session": identity, "feed": recent},
                                opening_groups=groups, portraits={m["id"]: m["avatar"] for m in identity["members"]},
-                               opening_emphasis=opening_emphasis,
+                               opening_emphasis=opening_emphasis,sticker_tiles=STICKER_TILES,
                                room_clock=lambda ms: datetime.fromtimestamp(ms / 1000, club.TZ).strftime("%H:%M"))
 
     @api.get("/pet-assets/<name>")
@@ -314,6 +316,16 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
                     results[slot] = training_result(record)
         return jsonify(results)
 
+    @api.get('/group/messages/<int:reply>/thread')
+    def reply_thread(reply):
+        member()
+        chain = queue.reply_chain(reply)
+        if not chain:
+            abort(404)
+        with club.db() as db:
+            return jsonify(turns=[dict(question=r['question'],reply=r['id'],name=r['name'],sentAt=r['sent_at'],
+                                      status=reply_status(db,r)) for r in chain])
+
     @api.post('/group/messages/<int:reply>/actions/<int:slot>')
     def commit_action(reply,slot):
         uid = member()['id']
@@ -337,13 +349,15 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
             upload = request.files.get('avatar') if action.get('field')=='avatar' else None
         raw = upload.read() if upload and upload.filename else queue.action_photo(action,uid,proposal['origin'],proposal['quote'])
         try:
-            return jsonify(apply_action(club,uid,proposal['source'],slot,action,raw))
+            return jsonify(apply_action(club,uid,proposal['source'],slot,action,raw,submitted=request.form))
         except workouts.PlanConflict as exc:
             return jsonify(error=str(exc)),409
         except ValueError as exc:
             return jsonify(error=str(exc)),400
+        except (BadRequest, Forbidden) as exc:
+            return jsonify(error=exc.description),exc.code
         except NotFound:
-            return jsonify(error='这条动态已不可见。'),404
+            return jsonify(error='这条官网记录已不可用。'),404
 
     site.register_blueprint(api)
     stopping = threading.Event()

@@ -6,6 +6,7 @@ const group={transport:null,me:null,members:new Map(),scope:'球队成员可见'
 let drawingTurn=null;
 let cardDetail=null;
 let readingPosition=null;
+let lastRoomScroll=0;
 let historyContainer=null, olderBefore=null, olderRequest=null, resumeUntil=0;
 const olderButton=document.getElementById('room-older');
 const newerButton=document.getElementById('room-newer');
@@ -146,8 +147,13 @@ function roomSenderGroup(item) {
       group.members.get(sender) || {name:item.name});
     const mention=()=>insertMention(group.members.get(sender)?.name || (item.member===null?mascotName:item.name));
     bindChatHold(avatar,mention);
+    if(item.member===null){
+      avatar.setAttribute('aria-label','查看影帝的群聊回复');
+      avatar.title='查看影帝的群聊回复，长按提及';
+    }
     avatar.addEventListener('click',event=>{
-      if(!event.detail || !touchInput.matches || event.pointerType==='mouse') mention();
+      if(item.member===null)openCompanionPanel('profile',avatar);
+      else if(!event.detail || !touchInput.matches || event.pointerType==='mouse') mention();
     });
     track.append(avatar);section.append(track);section.classList.add('incoming');
   }
@@ -211,7 +217,7 @@ function loadNewerPage() {
 if(olderButton) {
   olderButton.onclick=loadOlderPage;
   newerButton.onclick=loadNewerPage;
-  let lastScroll=0, readerMoved=false;
+  let readerMoved=false;
   const nearEnd=scroller=>scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<140;
   document.addEventListener('wheel',event=>{
     readerMoved=true;
@@ -224,9 +230,9 @@ if(olderButton) {
     const scroller=chatScroller();
     if(event.target!==document && event.target!==scroller)return;
     const top=scroller.scrollTop;
-    if(top<lastScroll && top<160)void loadOlderPage();
-    if(readerMoved && top>lastScroll && resumeUntil && nearEnd(scroller))loadNewerPage();
-    lastScroll=top;
+    if(top<lastRoomScroll && top<160)void loadOlderPage();
+    if(readerMoved && top>lastRoomScroll && resumeUntil && nearEnd(scroller))loadNewerPage();
+    lastRoomScroll=top;
   },{capture:true,passive:true});
 }
 function messageContext(node) {
@@ -269,6 +275,36 @@ function useCard(target,action) {
   cardDetail=cardDetails(host);
   try {return action();} finally {state=previous;cardDetail=prior;}
 }
+function replyTrail(item,label){
+  const trail=memberElement('details',null,'reply-trail');
+  const summary=memberElement('summary',label);
+  const turns=memberElement('div');
+  const questionLink=(id,text)=>{
+    const link=memberElement('a',text);
+    link.href='?at='+id;
+    link.onclick=event=>{event.preventDefault();jumpToRoomId(id);};
+    return link;
+  };
+  turns.append(questionLink(item.replyTo,'查看群里的原消息'));
+  trail.append(summary,turns);
+  trail.ontoggle=async()=>{
+    if(!trail.open || !group.transport.replyThread)return;
+    try{
+      const result=await group.transport.replyThread(item.id);
+      if(!trail.open)return;
+      const list=memberElement('ol');
+      for(const turn of result.turns){
+        const row=memberElement('li');
+        row.append(questionLink(turn.question,turn.name+'的提问'),memberElement('span',turn.status+' · '+roomTime.format(turn.sentAt)));
+        list.append(row);
+      }
+      turns.replaceChildren(memberElement('small',result.turns.length+' 轮回复'),list);
+    }catch(error){
+      turns.replaceChildren(questionLink(item.replyTo,'查看群里的原消息'),memberElement('small',error.message));
+    }
+  };
+  return trail;
+}
 function actorPost(item) {
   const post=group.turns.get(item.replyTo);
   const question=post?.item || item.replyContext;
@@ -278,6 +314,12 @@ function actorPost(item) {
   drawingTurn=item;
   state=memberState(owner);
   try {
+    if(item.privateFor){
+      const node=bot('');
+      node.classList.add('private-reply');
+      node.append(replyTrail(item,'影帝已私下回复'+item.privateFor));
+      return node;
+    }
     if(item.kind==='agent' && item.actions){
       renderAgentTurn(item,question,mine);
     } else if(item.kind==='card') {
@@ -300,6 +342,7 @@ function actorPost(item) {
     const name=question?.name;
     if(item.private){
       const scope=document.createElement('span');scope.textContent='仅你可见';messageContext(node).append(scope);
+      node.append(replyTrail(item,'查看回复链'));
     }
     if(item.kind==='weekly' || item.kind==='notice'){
       node.classList.add(item.kind==='weekly'?'weekly-post':'notice-post');
@@ -372,7 +415,7 @@ function renderGroupTurn(item) {
   node.dataset.groupId=item.id;
   placeMessageMeta(node,item);
   group.turns.set(item.id,{node,item});
-  bindQuote(node,item);
+  if(!item.privateFor)bindQuote(node,item);
   if(group.reactions.has(item.id)) paintMessageReactions(item.id);
   group.cursor=item.id;
 }
@@ -484,6 +527,8 @@ async function syncGroup(refreshIdentity=false) {
         else if(!group.hydrated && lastRoomMessage()) readFromMessage(lastRoomMessage());
         else if(follow && firstNew) readFromMessage(firstNew);
       }
+      // WebKit can coalesce the initial scroll with a quick jump back to the top.
+      if(!group.hydrated)lastRoomScroll=chatScroller().scrollTop;
       readingPosition=null;
       const wasWorking=group.working;group.working=chunk.working;
       if(group.working && !wasWorking) headerAling('think',{play:true});
