@@ -96,14 +96,18 @@ button.move-name:hover{text-decoration:underline;text-underline-offset:5px}
 .recipe-list li{display:flex;justify-content:space-between;gap:14px;border-bottom:1px solid var(--line);padding:9px 0}
 .recipe-list strong{font:520 .95rem var(--font)}.recipe-list span{color:var(--text-2);font-size:.85rem;text-align:right}
 .runner-body{text-align:center}.runner-body h2{font:600 clamp(1.8rem,4.3vw,2.8rem)/1.1 var(--font);margin:5px 0 12px;letter-spacing:-.045em}
-#run-set,#run-kicker{font-size:.9rem;color:var(--text-2)}#run-set{margin:14px 0 0}
+#run-set,#run-kicker{font-size:.9rem;color:var(--text-2)}
 .run-progress{height:3px;background:var(--line)}.run-progress i{display:block;height:100%;background:var(--accent)}
 .run-dial{--ring:var(--accent);isolation:isolate;position:relative;display:grid;place-content:center;gap:5px;margin:15px auto;width:clamp(166px,25vh,208px);aspect-ratio:1;border-radius:50%;background:conic-gradient(var(--ring) 0 var(--filled,100%),var(--line-strong) var(--filled,100%) 100%)}
 .run-dial::before{content:"";position:absolute;inset:4px;border-radius:50%;background:var(--bg-page);z-index:-1}
 .runner-sheet[data-phase=rest] .run-dial,.runner-sheet[data-phase=ready] .run-dial{--ring:var(--ok)}
 .run-dial span{font:500 clamp(2.6rem,7vw,3.6rem)/1 var(--mono);letter-spacing:-.055em}.run-dial #run-dose{font:600 clamp(1.65rem,6vw,2.8rem)/1.02 var(--font)}.run-dial.has-dose #run-clock{font-size:1.05rem;color:var(--text-2);margin-top:5px;letter-spacing:0}.run-dial small{font-size:.83rem;color:var(--text-2)}
 .runner-body .field-grid{max-width:380px;margin:12px auto;text-align:left}.run-actions{justify-content:center;gap:8px;flex-wrap:wrap}
-.runner-body .plain-disclosure{border-top:1px solid var(--line);text-align:left;margin-top:12px}.runner-body .plain-disclosure p{font-size:.95rem;margin:0 0 8px}.run-demo img{max-width:100%;max-height:145px}.runner-body .plain-disclosure .text-action{margin-right:18px}
+.run-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;margin-top:12px;border-top:1px solid var(--line);text-align:left}
+.run-tools:has(#run-options[open]){grid-template-columns:auto minmax(0,1fr)}
+.run-tools:has(>details[hidden]+details[hidden]){display:none}
+.run-tools summary{min-height:44px}.run-tools #run-options{grid-column:2}.run-tools #run-options summary{margin-inline-start:auto}
+.run-tools .plain-disclosure p{font-size:.95rem;margin:0 0 8px}.run-demo img{max-width:100%;max-height:145px}
 .studio-title{margin:15px 0 22px}.studio-title h1{font-size:clamp(2rem,4vw,3.6rem)}.studio-title p{color:var(--text-2);margin-bottom:6px}
 .studio-heading{margin:22px 0 10px}.studio-heading h2{font:590 1.28rem var(--font);letter-spacing:-.035em}
 .result-strip{display:flex;flex-wrap:wrap;gap:15px 25px;border-block:1px solid var(--line-strong);padding:16px 0}.result-strip>div{display:grid}.result-strip strong{font:530 1.4rem var(--mono)}.result-strip small,.result-strip span{font:.85rem var(--font);color:var(--text-2)}
@@ -193,10 +197,11 @@ button.move-name:hover{text-decoration:underline;text-underline-offset:5px}
 .run-sets button small{margin-left:2px;font:600 .7rem var(--font)}
 .run-sets button small:empty{display:none}
 .run-sets button[aria-pressed=true]{border-color:var(--accent);color:var(--text-1);background:var(--bg-raised)}
-.runner-body #run-set{margin:15px 0 4px}
-.runner-body h2{font-size:clamp(1.5rem,3.2vw,2rem);margin:0 0 10px}
+.run-set-strip{display:flex;align-items:center;justify-content:center;gap:6px;min-height:36px}
+.run-set-strip #run-set{margin:0;font-variant-numeric:tabular-nums}
+.runner-body h2{font-size:clamp(1.5rem,3.2vw,2rem);margin:16px 0 2px}
 .runner-body .run-dial{width:clamp(142px,22dvh,185px);margin-block:12px}
-.run-finish{display:flex;justify-content:space-between;gap:15px;border-top:1px solid var(--line)}
+.run-finish{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px 16px}
 .run-finish:has(>button[hidden]+button[hidden]){display:none}
 .runner-body .run-actions{gap:8px}
 #run-message:empty{display:none}
@@ -245,30 +250,51 @@ button.move-name:hover{text-decoration:underline;text-underline-offset:5px}
   .library-footer{gap:7px}.library-footer .studio-primary{min-height:44px}
 }
 
-.run-weight{min-width:0}
-.run-weight label{margin:0}
-.weight-stepper{display:grid;grid-template-columns:42px minmax(40px,1fr) 42px;align-items:center;border:1px solid var(--line-strong);border-radius:7px;background:var(--bg-raised);overflow:hidden}
-.weight-stepper input,.weight-stepper button{min-height:43px;min-width:0;margin:0;padding:0;border:0;border-radius:0;background:transparent;text-align:center;color:var(--text-1)}
-.weight-stepper input{width:100%;height:43px;font:500 1.15rem var(--mono);appearance:textfield}
-.weight-stepper input::-webkit-inner-spin-button,.weight-stepper input::-webkit-outer-spin-button{-webkit-appearance:none}
+/* The same two columns stay editable when a set uses several weights. */
+.set-inputs,.runner-body .run-actions{max-width:354px;margin:14px auto}
+.dose-line{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:center;gap:10px}
+.dose-head{margin-bottom:4px;text-align:left}
+.runner-body .dose-head label{font-size:.85rem;color:var(--text-2);margin:0}
+.dose-line input{width:100%;min-width:0;height:44px;margin:0;padding:0 8px;text-align:center;font:500 1.1rem var(--mono);font-variant-numeric:tabular-nums}
+.dose-line input::-webkit-inner-spin-button,.dose-line input::-webkit-outer-spin-button{-webkit-appearance:none}
+.dose-line input{appearance:textfield}
+#weight-rows .dose-line{margin-bottom:6px}
+.weight-stepper{display:grid;grid-template-columns:42px minmax(36px,1fr) 42px;align-items:center;border:1px solid var(--line-strong);border-radius:7px;background:var(--bg-raised);overflow:hidden}
+.weight-stepper input,.weight-stepper button{min-height:42px;min-width:0;margin:0;padding:0;border:0;border-radius:0;background:transparent;text-align:center;color:var(--text-1)}
 .weight-stepper button{font:500 1.2rem var(--font);cursor:pointer}
 .weight-stepper button:disabled{opacity:.35}
 .weight-stepper :focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
-#run-actual:has(#actual-target-field[hidden]){display:block;max-width:238px}
-.runner-body .weight-change{max-width:380px;margin:0 auto 10px;border:0}
-.weight-change summary{margin:auto}
-.weight-change form{padding:0 0 10px;border-bottom:1px solid var(--line)}
-.weight-change form button{width:100%}
-.runner-body:has(.weight-change[open]) #run-actual{display:none}
-.runner-body:has(.weight-change[open]) .run-dial{display:flex;align-items:baseline;justify-content:center;gap:10px;flex-wrap:wrap;width:auto;aspect-ratio:auto;background:none}
-.runner-body:has(.weight-change[open]) .run-dial::before{display:none}
-.runner-body:has(.weight-change[open]) #run-dose{font-size:1.35rem}
-.segment-history{display:flex;align-items:center;justify-content:center;gap:9px;flex-wrap:wrap;font-size:.9rem}
+.set-inputs.has-parts .dose-line{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) 36px}
+.has-parts .weight-stepper{display:block}
+.has-parts .weight-stepper button,.set-inputs:not(.has-parts) .remove-part,.no-weight .weight-stepper,.no-weight #weight-label,.no-amount #actual-label,.no-amount #actual-target{display:none}
+.set-inputs.no-weight .dose-line,.set-inputs.no-amount .dose-line{grid-template-columns:minmax(0,1fr)}
+.set-inputs.no-weight,.set-inputs.no-amount{max-width:215px}
+.remove-part,.run-icon{display:inline-grid;place-items:center;flex-shrink:0;cursor:pointer}
+.remove-part,.run-icon:not(.studio-primary){border:0;background:none;color:var(--text-2)}
+.remove-part{height:44px;font:400 1.25rem var(--font)}
+.run-icon{width:44px;height:44px;padding:0}
+.run-icon svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#run-main{width:60px;height:46px;min-height:44px;border-radius:9px}
+#run-main svg{width:24px;height:24px;stroke-width:2.4}
+#run-main svg path,#run-pause .play-mark,#run-pause.paused .pause-mark{display:none}
+#run-main[data-icon=check] .check-mark,#run-main[data-icon=next] .next-mark,#run-main[data-icon=retry] .retry-mark,#run-pause.paused .play-mark{display:block}
+.runner-body .run-actions{justify-content:flex-end;gap:12px;margin-top:8px}
+#add-weight-row,#extend-rest{margin-inline-end:auto}
+.run-timer{display:flex;align-items:center;justify-content:center;gap:5px}
+.run-timer:has(#run-clock[hidden]){display:none}
+.runner-body .run-dial:not(.countdown){display:flex;align-items:center;justify-content:center;gap:8px;margin:2px auto 8px;width:auto;aspect-ratio:auto;background:none}
+.run-dial:not(.countdown)::before{display:none}
+.run-dial:not(.countdown) #run-clock{font:500 1.1rem var(--mono);letter-spacing:0;color:var(--text-2)}
+.run-dial small:empty{display:none}
+.runner-body .run-dial.countdown{width:clamp(140px,20dvh,166px)}
+.run-dial.countdown #run-clock{font-size:2rem}
+.run-dial.countdown .run-icon{width:32px}
 .logged-segment{display:block}
 
 /* Training diary and the controls that apply to the current session. */
 .run-set-actions,.run-side-actions,.run-side-actions>div,.side-counts,.exercise-heading,.entry-actions,.diary-nav,.calendar-head,.calendar-head nav,.calendar-foot,.calendar-legend,.upcoming>div,.entry-link{display:flex;align-items:center;gap:12px}
-.run-set-actions,.run-side-actions{justify-content:center;flex-wrap:wrap;gap:6px 18px}
+.run-set-actions{gap:0}.run-set-actions button{font-size:1.1rem}
+.run-side-actions{justify-content:center;flex-wrap:wrap;gap:6px 18px}
 .run-set-actions button,.run-side-actions button{min-width:42px;min-height:42px}
 .run-set-actions button:disabled,.run-side-actions button:disabled{opacity:.35}
 .run-side-actions>div{gap:2px;font-size:.85rem}

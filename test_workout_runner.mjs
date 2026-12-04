@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createRun, openLesson, restoreRun, draftFor, resultFor, firstPending, elapsedMs, pauseClock,
   selectSet, beginSet, finishSet, closeExercise, endRest, endRun, changeSetWeight,
-  recordWeightChange, undoWeightChange, startedSet, addRunSet, removeRunSet, removableSet} from './static/workout/run-session.js';
+  addWeightRow, removeWeightRow, startedSet, addRunSet, removeRunSet, removableSet} from './static/workout/run-session.js';
 import {allocateSides, setLabel} from './static/workout/set-sides.js';
 
 const plan = {title:'交替练习',items:[
@@ -124,16 +124,33 @@ test('changing a weight before work or during a rest persists without starting o
 test('in-set weight changes, undo and resume retain all segments under one set number', () => {
   let run=createRun({title:'助力引体',items:[{id:'machine-assisted-pull-up',sets:1,target:10,rest:20,kg:0,assist_kg:30}]},'assistance');
   beginSet(run,100);
-  assert.ok(recordWeightChange(run,6,30,20));
+  assert.ok(addWeightRow(run,{target:6,kg:30}));
   assert.equal(draftFor(run).target,4);
-  assert.ok(undoWeightChange(run));
+  assert.ok(removeWeightRow(run,1));
   assert.equal(draftFor(run).kg,30);
-  assert.ok(recordWeightChange(run,6,30,20));
+  assert.ok(addWeightRow(run,{target:6,kg:30}));
+  changeSetWeight(run,20);
   run=restoreRun(JSON.parse(JSON.stringify(run)),()=>false);
   assert.ok(finishSet(run,{target:4,kg:20},20,1100));
   assert.deepEqual(run.items[0].done,[{set:1,target:10,kg:0,assist_kg:20,
     segments:[{target:6,kg:0,assist_kg:30},{target:4,kg:0,assist_kg:20}]}]);
   assert.equal(run.phase,'end');
+});
+
+test('restoring a pending weight change keeps both entries editable and counts them once', () => {
+  const run=createRun(plan,'older-editor');
+  beginSet(run,100);
+  Object.assign(draftFor(run),{kg:40,weightEdit:{reps:'5',next:'30'}});
+  const restored=restoreRun(JSON.parse(JSON.stringify(run)));
+  const draft=draftFor(restored);
+  assert.deepEqual(draft.segments,[{target:'5',kg:40}]);
+  assert.equal(draft.target,3);
+  assert.equal(draft.kg,'30');
+  assert.equal(draft.weightEdit,undefined);
+  restoreRun(restored);
+  assert.equal(draft.segments.length,1);
+  assert.ok(finishSet(restored,{target:3,kg:30},0,200));
+  assert.deepEqual(restored.items[0].done[0].segments,[{target:5,kg:40},{target:3,kg:30}]);
 });
 
 test('changing group counts retains the active clock, out-of-order results, doses and original lesson', () => {
@@ -160,7 +177,7 @@ test('either side can go first, then its partner, then rest; extras and unfinish
   const run=createRun(lesson,'side');
   selectSet(run,0,2,0);beginSet(run,1000);finishSet(run,{target:5,kg:10},45,3000);
   assert.equal(run.set,1);assert.equal(run.phase,'ready');
-  beginSet(run,4000);changeSetWeight(run,13);recordWeightChange(run,4,13,10);
+  beginSet(run,4000);changeSetWeight(run,13);addWeightRow(run,{target:4,kg:13});changeSetWeight(run,10);
   assert.ok(removeRunSet(run,5000,'right'));assert.equal(removableSet(run,'right'),null);
   assert.ok(addRunSet(run,'left'));assert.equal(run.items[0].sets,4);
   assert.equal(draftFor(run).segments[0].kg,13);assert.equal(elapsedMs(run,6000),2000);

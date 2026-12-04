@@ -70,7 +70,7 @@ export function addRunSet(run, side=run.items[run.index].sides?.[run.set-1]) {
   rememberRow(run,row);
   const dose = {...row.per_set?.[last]}, load = 'assist_kg' in row ? 'assist_kg' : 'kg';
   const weight = draftFor(run,run.index,last)?.kg ?? resultFor(row,last)?.[load];
-  if (weight !== undefined) dose[load] = Number(weight);
+  if (weight != null && weight !== '' && validWeight(Number(weight))) dose[load] = Number(weight);
   const alreadyDone=row.done.length===row.sets;
   row.sets++;
   if (row.sides) row.sides.push(side);
@@ -133,22 +133,26 @@ export function changeSetWeight(run, weight) {
   draft.kg = weight;
   return true;
 }
-export function recordWeightChange(run, reps, currentWeight, nextWeight) {
-  if (run.phase!=='work' || !Number.isInteger(reps) || reps<1 || !validWeight(currentWeight) || !validWeight(nextWeight)) return false;
-  const draft = draftFor(run), row = run.items[run.index];
-  const segments = draft.segments || [];
-  const recorded = segments.reduce((sum,part)=>sum+part.target,0)+reps;
-  if (recorded>2000) return false;
-  segments.push({target:reps,kg:currentWeight});
-  draft.segments = segments;
-  draft.kg = nextWeight;
-  draft.target = Math.max(0,(row.per_set?.[run.set]?.target ?? row.target)-recorded);
+function appendDose(draft, current, planned) {
+  const segments = draft.segments ??= [];
+  segments.push(current);
+  const total = segments.reduce((sum,part)=>sum+(Number(part.target) || 0),0);
+  draft.target = segments.every(part=>part.target>0) && planned>total ? planned-total : '';
+  draft.kg = '';
+}
+export function addWeightRow(run, current) {
+  const draft=draftFor(run), row=run.items[run.index];
+  if (run.phase!=='work' || !draft || (draft.segments?.length || 0)>=1999) return false;
+  appendDose(draft,current,row.per_set?.[run.set]?.target ?? row.target);
   return true;
 }
-export function undoWeightChange(run) {
-  const draft=draftFor(run), previous=draft?.segments?.pop();
-  if (!previous) return false;
-  draft.kg=previous.kg; draft.target=previous.target;
+export function removeWeightRow(run, index) {
+  const draft=draftFor(run);
+  if (run.phase!=='work' || !draft?.segments?.length || !Number.isInteger(index) || index<0 || index>draft.segments.length) return false;
+  if (index===draft.segments.length) {
+    const last=draft.segments.pop();
+    draft.kg=last.kg; draft.target=last.target;
+  } else draft.segments.splice(index,1);
   if (!draft.segments.length) delete draft.segments;
   return true;
 }
@@ -168,7 +172,22 @@ export function firstPending(row, start = 1) {
 
 export function restoreRun(saved, isTimedRow) {
   if (!saved?.items?.length) return null;
-  if (saved.version === 2) return saved;
+  if (saved.version === 2) {
+    // Older sessions kept an open weight-change form separately from the set.
+    for (const [key,draft] of Object.entries(saved.drafts)) {
+      const edit=draft.weightEdit;
+      if (!edit) continue;
+      if (edit.reps!=='' || edit.next!=='') {
+        const [index,set]=key.split('/').map(Number), row=saved.items[index];
+        const load='assist_kg' in row?'assist_kg':'kg', override=row.per_set?.[set];
+        appendDose(draft,{kg:draft.kg ?? override?.[load] ?? row[load] ?? 0, target:edit.reps},
+          override?.target ?? row.target);
+        draft.kg=edit.next;
+      }
+      delete draft.weightEdit;
+    }
+    return saved;
+  }
   const row = saved.items[saved.index];
   const set = Math.min(row?.sets || 1, (row?.done.length || 0) + 1);
   const run = {...saved, version:2, index:row ? saved.index : saved.items.length-1, set,
@@ -249,9 +268,16 @@ export function finishSet(run, actual, rest, now) {
   const row = run.items[run.index];
   if (run.phase !== 'work' || resultFor(row,run.set)) return false;
   const weight = row.assist_kg === undefined ? 'kg' : 'assist_kg';
-  const dose = part => ({target:part.target, kg:0, [weight]:part.kg});
-  const segments = (draftFor(run).segments || []).map(dose);
-  if (actual.target>0) segments.push(dose(actual));
+  const parts = [...(draftFor(run).segments || [])];
+  const split=parts.length>0, target=Number(actual.target);
+  if (!Number.isFinite(target) || target<0) return false;
+  if (target>0) parts.push(actual);
+  if (parts.some(part=>{
+    const count=Number(part.target);
+    return part.kg==null || part.kg==='' || !validWeight(Number(part.kg)) ||
+      !Number.isFinite(count) || count<=0 || (split && (!Number.isInteger(count) || count>2000));
+  })) return false;
+  const segments = parts.map(p=>({target:Number(p.target), kg:0, [weight]:Number(p.kg)}));
   if (!segments.length) return false;
   const result = {...segments.at(-1),set:run.set};
   if (segments.length>1) {

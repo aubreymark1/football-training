@@ -85,15 +85,18 @@
     </div>
   </dialog>
   <dialog id="runner" class="studio-sheet runner-sheet" aria-labelledby="run-title">
-    <header class="sheet-top"><span id="run-kicker"></span><button class="text-action" id="fold-run" type="button">收起</button></header>
+    <header class="sheet-top"><span id="run-kicker"></span><button class="run-icon" id="fold-run" type="button" aria-label="收起训练" title="收起训练"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></header>
     <div class="runner-body"><div class="run-progress"><i id="run-progress-bar"></i></div>
       <div class="run-exercises" id="run-exercises" role="group" aria-label="选择训练动作"></div>
-      <p id="run-set" aria-live="polite"></p><h2 id="run-title"></h2>
-      <div class="run-sets" id="run-sets" role="group" aria-label="选择组别"></div>
-      <div class="run-set-actions" id="run-set-actions" role="group" aria-label="调整本次组数">
-        <button type="button" id="remove-run-set" class="text-action">－ 减一组</button>
-        <button type="button" id="add-run-set" class="text-action">＋ 加一组</button>
+      <h2 id="run-title"></h2>
+      <div class="run-set-strip">
+        <p id="run-set" aria-live="polite"></p>
+        <div class="run-set-actions" id="run-set-actions" role="group" aria-label="调整组数">
+          <button type="button" id="remove-run-set" class="run-icon" aria-label="减一组">−</button>
+          <button type="button" id="add-run-set" class="run-icon" aria-label="加一组" title="加一组">＋</button>
+        </div>
       </div>
+      <div class="run-sets" id="run-sets" role="group" aria-label="选择组别"></div>
       <div class="run-side-actions" id="run-side-actions" role="group" aria-label="按侧调整本次组数" hidden>
         {% for key,name in [('left','左侧'),('right','右侧')] %}<div>
           <span id="count-{{ key }}">{{ name }}</span>
@@ -101,29 +104,37 @@
           <button type="button" data-change="1" data-side="{{ key }}" aria-label="{{ name }}加一组">＋</button>
         </div>{% endfor %}
       </div>
-      <div class="run-dial"><span id="run-dose" hidden></span><span id="run-clock" role="timer">00:00</span><small id="run-phase"></small></div>
+      <div class="run-dial"><small id="run-phase"></small><span id="run-dose" hidden></span><div class="run-timer"><span id="run-clock" role="timer">00:00</span><button id="run-pause" class="run-icon" type="button" aria-label="暂停计时"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="pause-mark" d="M8 5v14m8-14v14"/><path class="play-mark" d="m7 4 12 8-12 8z"/></svg></button></div></div>
       <p id="run-next" class="studio-note"></p>
       <p class="previous-set" id="previous-set" hidden></p>
-      <div id="run-actual" class="field-grid">
-        <label id="actual-target-field"><span id="actual-label">实做</span><input id="actual-target" type="number"></label>
-        <div class="run-weight"><label for="actual-weight" id="weight-label">本组负重（kg）</label>
+      <div id="run-actual" class="set-inputs">
+        <div class="dose-line dose-head">
+          <label for="actual-weight" id="weight-label">重量（kg）</label>
+          <label for="actual-target" id="actual-label">次数</label>
+        </div>
+        <div id="weight-rows"></div>
+        <div class="dose-line">
           <div class="weight-stepper"><button type="button" id="weight-less" aria-label="减少 2.5 kg">−</button>
             <input id="actual-weight" type="number" min="0" max="1000" step="0.001" inputmode="decimal" required>
             <button type="button" id="weight-more" aria-label="增加 2.5 kg">＋</button></div>
+          <input id="actual-target" type="number">
+          <button type="button" class="remove-part" id="remove-last-weight" aria-label="移除最后一行">×</button>
         </div>
       </div>
-      <div id="segment-history" class="segment-history" hidden><span id="segment-summary"></span><button type="button" id="undo-segment" class="text-action">撤回上一段</button></div>
-      <details id="weight-change" class="plain-disclosure weight-change" hidden><summary>组内换重</summary>
-        <form id="segment-form">
-          <div class="field-grid"><label><span id="segment-reps-label">这段已做（次）</span><input id="segment-reps" type="number" min="1" max="2000" step="1" inputmode="numeric" required></label>
-          <label><span id="segment-weight-label">下一段负重（kg）</span><input id="segment-weight" type="number" min="0" max="1000" step="0.001" inputmode="decimal" required></label></div>
-          <button class="studio-outline" type="submit">记下这段并换重</button>
-        </form>
-      </details>
-      <div class="run-actions"><button id="run-main" type="button" class="studio-primary"></button><button id="extend-rest" type="button" class="studio-outline" hidden>多休 15 秒</button><button id="run-pause" type="button" class="studio-outline">暂停</button></div>
+      <template id="weight-row-template"><div class="dose-line">
+        <input data-field="kg" type="number" min="0" max="1000" step="0.001" inputmode="decimal" required>
+        <input data-field="target" type="number" min="1" max="2000" step="1" inputmode="numeric" required>
+        <button type="button" class="remove-part">×</button>
+      </div></template>
+      <div class="run-actions"><button type="button" id="add-weight-row" class="text-action" hidden>＋ 换重</button><button id="extend-rest" type="button" class="text-action" hidden>＋15 秒</button>
+        <button id="run-main" type="button" class="studio-primary run-icon" aria-label="完成当前组"><svg viewBox="0 0 24 24" aria-hidden="true">
+          <path class="check-mark" d="m4 12 5 5L20 6"/><path class="next-mark" d="m5 5 10 7-10 7zM19 5v14"/><path class="retry-mark" d="M20 7v5h-5m5-1a8 8 0 1 0-2 7"/>
+        </svg></button></div>
       <p id="run-message" role="status" class="studio-note"></p>
-      <details class="plain-disclosure run-demo" id="run-demo"><summary>图解与要领</summary><div class="media-frame" id="run-demo-image" role="img" hidden></div><p id="run-cue"></p><button type="button" id="run-demo-play" class="text-action" aria-pressed="false">播放示范</button></details>
-      <div class="run-finish"><button class="text-action" id="end-exercise" type="button">结束此动作</button><button class="text-action" id="finish-early" type="button">结束训练</button></div>
+      <div class="run-tools">
+        <details name="run-tools" class="plain-disclosure run-demo" id="run-demo"><summary>动作图解</summary><div class="media-frame" id="run-demo-image" role="img" hidden></div><p id="run-cue"></p><button type="button" id="run-demo-play" class="text-action" aria-pressed="false">播放示范</button></details>
+        <details name="run-tools" class="plain-disclosure" id="run-options"><summary>更多</summary><div class="run-finish"><button class="text-action" id="end-exercise" type="button">结束此动作</button><button class="text-action" id="finish-early" type="button">结束训练</button></div></details>
+      </div>
     </div>
   </dialog>
 </div>

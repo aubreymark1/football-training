@@ -12,7 +12,7 @@ from werkzeug.wrappers import Response
 from workout_picker import QuietHandler,club,fixture
 
 
-def verify(page,base,member,password,guest):
+def verify(page,base,member,password,guest,lose_save_response=False):
     page.goto(base+'/login')
     page.locator('[name=name]').fill(member)
     page.locator('[name=password]').fill(password)
@@ -42,7 +42,6 @@ def verify(page,base,member,password,guest):
     dlg=page.locator('#runner')
     expect(dlg).to_be_visible()
     page.get_by_role('button',name='右侧 第 1 组，待练',exact=True).click()
-    page.locator('#run-main').click()
     page.locator('#actual-weight').fill('10')
     page.locator('#actual-target').fill('6')
     page.get_by_role('button',name='左侧加一组').click()
@@ -56,17 +55,30 @@ def verify(page,base,member,password,guest):
     expect(page.locator('#actual-weight')).to_have_value('10')
     page.locator('#run-main').click()
     expect(page.locator('#run-set')).to_contain_text('左侧')
-    expect(dlg).to_have_attribute('data-phase','ready')
+    expect(dlg).to_have_attribute('data-phase','work')
     expect(page.locator('#actual-weight')).to_have_value('12')
-    page.locator('#run-main').click();page.locator('#run-main').click()
+    page.locator('#run-main').click()
     expect(dlg).to_have_attribute('data-phase','rest')
     page.get_by_role('button',name='左侧减一组').click()
     expect(page.locator('#run-title')).to_have_text('对墙传接球')
     page.locator('#run-main').click()
+    expect(page.locator('#actual-weight')).to_be_hidden()
+    expect(page.locator('#add-weight-row')).to_be_hidden()
     page.locator('#actual-target').fill('15')
+    if lose_save_response:
+        def lose_response(route):
+            assert route.fetch().ok
+            route.fulfill(status=503,json={'error':'连接中断，请重试。'})
+        page.route(base+'/workouts/logs',lose_response,times=1)
     page.locator('#run-main').click()
-    expect(dlg).to_have_attribute('data-phase','end')
-    page.locator('#run-main').click();page.wait_for_url('**/workouts/logs/*')
+    if lose_save_response:
+        expect(page.locator('#run-message')).to_contain_text('连接中断')
+        expect(page.locator('#run-set-actions')).to_be_hidden()
+        expect(page.locator('#run-main')).to_have_attribute('data-icon','retry')
+        page.goto(base+'/workouts')
+        page.get_by_role('button',name='保存手记',exact=True).click()
+    page.wait_for_url('**/workouts/logs/*')
+    assert len(page.request.get(base+'/workouts/logs').json()['logs'])==1
     saved=page.url
     expect(page.locator('.set-log').first).to_contain_text('左侧 1')
     expect(page.locator('.set-log').first).to_contain_text('右侧 1')
@@ -102,7 +114,7 @@ def verify(page,base,member,password,guest):
     expect(page.locator('#agenda')).to_contain_text('已完成')
     page.locator('#agenda').get_by_role('link',name='开始训练').click()
     page.get_by_role('button',name='右侧 第 1 组，待练',exact=True).click()
-    expect(page.locator('#previous-set')).to_contain_text('上次右侧第 1 组')
+    expect(page.locator('#previous-set')).to_contain_text('上次右侧')
     expect(page.locator('#previous-set')).to_contain_text('10 kg × 6 次')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
 
@@ -128,7 +140,7 @@ def main():
                 page=context.new_page();errors=[]
                 page.on('pageerror',lambda e:errors.append(str(e)))
                 guest=browser.new_context()
-                verify(page,f'http://127.0.0.1:{server.server_port}/football',member,password,guest)
+                verify(page,f'http://127.0.0.1:{server.server_port}/football',member,password,guest,lose_save_response=mobile)
                 page.locator('#fold-run').click()
                 page.evaluate("localStorage.setItem('qa-file-share','yes')")
                 page.locator('.studio-topline a').last.click()
