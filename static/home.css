@@ -1,6 +1,6 @@
 .home-header{display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:20px}
 .home-period{margin:0 0 10px;color:var(--text-2);font-size:13px;font-variant-numeric:tabular-nums}
-.home-header h1{font-size:clamp(38px,5.3vw,68px);font-weight:560;line-height:1.08;letter-spacing:-.045em}
+.home-header h2{font-size:clamp(25px,3vw,38px);font-weight:560;line-height:1.15;letter-spacing:-.035em}
 .home-summary{margin:12px 0 0;font-size:15px;color:var(--text-2)}
 .home-actions{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
 .home-actions .smallbtn{min-height:40px;padding:0 16px}
@@ -48,12 +48,6 @@
 .home-grid .module .stack{padding:0 0 4px}
 .home-grid .module .task,.home-grid .module .task:first-child{border-top:1px solid var(--line)}
 .home-grid .task-points{margin-right:10px}
-.home-fixture{padding-bottom:18px;margin-bottom:20px;border-bottom:1px solid var(--line)}
-.next-match-game{display:grid;gap:4px;padding:2px 0 6px}
-.next-match-game strong{font-size:17px;font-weight:550;overflow-wrap:anywhere}
-.next-match-game strong span{font-weight:400;color:var(--text-3)}
-.next-match-game time{color:var(--text-2);font-size:13px;font-variant-numeric:tabular-nums}
-.next-match-game:hover strong{text-decoration:underline;text-underline-offset:4px}
 .home-records .listrow{padding:12px 0;border-top:1px solid var(--line);border-bottom:0}
 .home-records .listrow .status{background:none;padding-inline:0}
 

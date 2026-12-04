@@ -4,23 +4,11 @@ from zoneinfo import ZoneInfo
 
 from flask import abort, flash, redirect, render_template, request, url_for
 
+from availability import leave_deadline, save_leave, submitted_on_time
 from team_plans import list_plans
 from team_access import leads_team
 
 TZ = ZoneInfo('Asia/Shanghai')
-
-
-def leave_deadline(starts_at):
-    """Return the inclusive 72-hour deadline for an aware training start."""
-    if starts_at.tzinfo is None or starts_at.utcoffset() is None:
-        raise ValueError('训练开始时间必须包含时区')
-    return starts_at - datetime.timedelta(hours=72)
-
-
-def submitted_on_time(starts_at, submitted_at):
-    if submitted_at.tzinfo is None or submitted_at.utcoffset() is None:
-        raise ValueError('请假提交时间必须包含时区')
-    return submitted_at <= leave_deadline(starts_at)
 
 
 def init_schema(c):
@@ -99,6 +87,8 @@ def register(app, *, db, current, login_required, now, week, plans_enabled):
                     changed=start.isoformat(timespec='seconds')!=session['starts_at']
                     if changed and c.execute("SELECT 1 FROM training_leave_requests WHERE session_id=? AND status='active'",(session_id,)).fetchone():
                         flash('已有队员请假，不能直接修改训练时间；请取消本场后重新创建。','error');return back(session_id)
+                    if changed:
+                        c.execute('DELETE FROM training_confirmations WHERE session_id=?', (session_id,))
                     c.execute('UPDATE training_sessions SET title=?,starts_at=?,ends_at=?,location=? WHERE id=?',(title,start.isoformat(timespec='seconds'),end.isoformat(timespec='seconds'),location,session_id))
                 else:
                     session_id=c.execute('INSERT INTO training_sessions(title,starts_at,ends_at,location,created_by,created_at) VALUES(?,?,?,?,?,?)',
@@ -117,7 +107,7 @@ def register(app, *, db, current, login_required, now, week, plans_enabled):
             leave_count=c.execute('''SELECT count(*) FROM training_leave_requests l JOIN users u ON u.id=l.user_id
                 WHERE l.session_id=? AND l.status='active' AND u.active=1 AND u.deleted=0''',(session_id,)).fetchone()[0]
             my_attendance=c.execute('SELECT attendance FROM training_attendance WHERE session_id=? AND user_id=?',(session_id,uid)).fetchone()
-            roster=c.execute('''SELECT u.id,u.name,u.real_name,l.reason,l.timely,l.status leave_status,l.submitted_at,
+            roster=c.execute('''SELECT u.id,u.name,u.real_name,l.reason,l.public_tag,l.timely,l.status leave_status,l.submitted_at,
                 a.attendance FROM users u LEFT JOIN training_leave_requests l ON l.user_id=u.id AND l.session_id=?
                 LEFT JOIN training_attendance a ON a.user_id=u.id AND a.session_id=?
                 WHERE u.active=1 AND u.deleted=0 ORDER BY u.name''',(session_id,session_id)).fetchall() if can_manage else []
@@ -141,20 +131,12 @@ def register(app, *, db, current, login_required, now, week, plans_enabled):
     @login_required
     def training_leave_submit(session_id):
         uid=current()['id'];reason=request.form.get('reason','').strip()
-        if not reason or len(reason)>500: abort(400)
         stamp=datetime.datetime.fromisoformat(now())
         with db() as c:
             c.execute('BEGIN IMMEDIATE'); session=get_session(c,session_id)
             if session['status']!='open': abort(400)
-            previous=c.execute('SELECT * FROM training_leave_requests WHERE session_id=? AND user_id=?',(session_id,uid)).fetchone()
-            if previous and previous['status']=='active':
-                c.execute('UPDATE training_leave_requests SET reason=? WHERE session_id=? AND user_id=?',(reason,session_id,uid))
-            else:
-                start=datetime.datetime.fromisoformat(session['starts_at']);deadline=leave_deadline(start)
-                c.execute('''INSERT INTO training_leave_requests(session_id,user_id,reason,submitted_at,deadline_at_submission,timely,status)
-                    VALUES(?,?,?,?,?,?,'active') ON CONFLICT(session_id,user_id) DO UPDATE SET reason=excluded.reason,
-                    submitted_at=excluded.submitted_at,deadline_at_submission=excluded.deadline_at_submission,timely=excluded.timely,status='active' ''',
-                    (session_id,uid,reason,stamp.isoformat(timespec='seconds'),deadline.isoformat(timespec='seconds'),int(submitted_on_time(start,stamp))))
+            save_leave(c, 'training', session_id, uid, datetime.datetime.fromisoformat(session['starts_at']),
+                       stamp, reason=reason, tag=request.form.get('tag'))
         flash('训练请假已保存。');return redirect(url_for('leave',_anchor='training-%d'%session_id))
 
     @app.post('/training-sessions/<int:session_id>/leave/cancel')

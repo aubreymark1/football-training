@@ -54,12 +54,13 @@ class MatchLeaveTests(unittest.TestCase):
             c.execute("UPDATE training_sessions SET status='cancelled' WHERE id=?",(self.training,))
             state=match_leave.account_data(c,self.member,m.now());self.assertEqual((state['training_count'],state['match_count']),(0,0))
 
-    def test_leave_entry_lives_on_account_page_only(self):
+    def test_private_leave_editor_stays_in_account_and_home_offers_team_replies(self):
         self.assertEqual(self.post(self.u,f'/training-sessions/{self.training}/leave',reason='训练原因').status_code,302)
         self.assertEqual(self.post(self.u,f'/account/match-leave/{self.game}',reason='比赛原因').status_code,302)
         account=self.u.get('/account').get_data(as_text=True)
         self.assertIn('href="/leave"',account)
         home=self.u.get('/').get_data(as_text=True)
+        self.assertIn('id="team-availability"',home)
         self.assertNotIn('href="/leave',home)
         self.assertNotIn('next-match-leave',home)
         match=self.u.get(f'/matches/{self.game}').get_data(as_text=True)
