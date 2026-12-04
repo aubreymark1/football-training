@@ -259,6 +259,10 @@ button.move-name:hover{text-decoration:underline;text-underline-offset:5px}
 .weight-change summary{margin:auto}
 .weight-change form{padding:0 0 10px;border-bottom:1px solid var(--line)}
 .weight-change form button{width:100%}
+.runner-body:has(.weight-change[open]) #run-actual{display:none}
+.runner-body:has(.weight-change[open]) .run-dial{display:flex;align-items:baseline;justify-content:center;gap:10px;flex-wrap:wrap;width:auto;aspect-ratio:auto;background:none}
+.runner-body:has(.weight-change[open]) .run-dial::before{display:none}
+.runner-body:has(.weight-change[open]) #run-dose{font-size:1.35rem}
 .segment-history{display:flex;align-items:center;justify-content:center;gap:9px;flex-wrap:wrap;font-size:.9rem}
 .logged-segment{display:block}
 

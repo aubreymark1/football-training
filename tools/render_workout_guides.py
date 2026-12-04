@@ -49,8 +49,8 @@ def main():
     parser.add_argument('ids', nargs='*')
     parser.add_argument('--chromium', default=shutil.which('chromium'))
     args = parser.parse_args()
-    catalog = json.loads((ROOT / 'workout_catalog.json').read_text())
-    illustrations = json.loads((ROOT / 'workout_illustrations.json').read_text())
+    catalog = json.loads((ROOT / 'workout_catalog.json').read_text(encoding='utf-8'))
+    illustrations = json.loads((ROOT / 'workout_illustrations.json').read_text(encoding='utf-8'))
     moves = [move for move in catalog['exercises'] if move['id'] not in illustrations
              and (not args.ids or move['id'] in args.ids)]
     if args.ids and set(args.ids) != {move['id'] for move in moves}:
@@ -66,7 +66,7 @@ def main():
         for start in range(0, len(moves), 16):
             batch = moves[start:start + 16]
             output = subprocess.run(['node', '--input-type=module', '-e', RENDER], cwd=ROOT,
-                                    input=json.dumps(batch), capture_output=True, text=True, check=True)
+                                    input=json.dumps(batch), capture_output=True, encoding='utf-8', check=True)
             for move, line in zip(batch, output.stdout.splitlines(), strict=True):
                 gym = move['group'] in ('strength', 'mobility')
                 page.evaluate(FREEZE, {**json.loads(line), 'phases': [0, .52] if gym else [.10, .77]})

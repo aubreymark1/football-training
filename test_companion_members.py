@@ -210,6 +210,28 @@ class MemberActions(unittest.TestCase):
         self.assertEqual(self.apply(changed).status_code,200)
         self.assertEqual(self.me.get('/workouts/plan').json['title'],'冲刺课')
 
+    def test_new_machine_prescriptions_keep_assistance_in_the_room_and_the_plan(self):
+        rows=[dict(id='assisted-dip',sets=2,target=6,rest=45,per_set={'2':{'assist_kg':15}}),
+              dict(id='machine-assisted-pull-up',sets=1,target=5,rest=30,assist_kg=20)]
+        lesson=self.propose('@影帝 安排辅助双杠和辅助引体',call('prepare_workout',mode='today',title='器械辅助',items=rows))
+        prescriptions=self.room.member_actions(lesson['id'],self.uid)['actions'][0]['rows']
+        self.assertIn('助力 0 kg',prescriptions[0])
+        self.assertIn('助力 20 kg',prescriptions[1])
+        self.assertEqual(self.apply(lesson).status_code,200)
+        dip,pull=self.me.get('/workouts/plan').json['items']
+        self.assertEqual((dip['kg'],dip['assist_kg'],pull['kg'],pull['assist_kg']),(0,0,0,20))
+        self.assertEqual(dip['per_set'],{'2':{'assist_kg':15}})
+
+    def test_room_prescriptions_preserve_total_sets_and_the_requested_side(self):
+        move=dict(id='dumbbell-row',sets=3,target=8,rest=45)
+        lesson=self.propose('@影帝 排一节单侧力量课',call('prepare_workout',mode='session',title='单侧力量',
+                          items=[move,dict(move,sets=1,sides=['right'])]))
+        action=self.room.member_actions(lesson['id'],self.uid)['actions'][0]
+        self.assertIn('左 2 组 · 右 1 组',action['rows'][0])
+        self.assertIn('左 0 组 · 右 1 组',action['rows'][1])
+        plan=self.me.get(f"/club-agent/group/messages/{lesson['id']}/workout/0").json
+        self.assertEqual([row['sides'] for row in plan['items']],[['left','right','left'],['right']])
+
     def test_standalone_lesson_stays_with_its_owner_and_leaves_today_intact(self):
         move=dict(id='squat',sets=2,target=8,rest=45)
         self.me.post('/workouts/plan',data=dict(csrf='test',revision='0',payload=json.dumps(dict(title='今日原计划',items=[move]))))

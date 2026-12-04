@@ -36,9 +36,9 @@
 <div class="log-layout"><section><div class="studio-heading"><h2>逐组记录</h2></div><ol class="log-list">{% for x in summary.detail %}
 <li><div class="exercise-heading"><h3>{{ x.name }}</h3>{% if x.done %}{% for link in x.history_links %}<a class="text-action" href="{{ link.url }}">{{ link.label }}</a>{% endfor %}{% endif %}</div>
 <table class="set-log"><thead><tr><th scope="col">组</th><th scope="col">计划</th><th scope="col">实做</th></tr></thead><tbody>
-{% macro dose(part,unit) -%}{{ part.target }} {{ unit }}{% if part.assist_kg is defined %} · 助力 {{ part.assist_kg }} kg{% elif part.kg %} · {{ part.kg }} kg{% endif %}{%- endmacro %}
+{% macro dose(part,unit,segmented=false) -%}{{ part.target }} {{ unit }}{% if part.assist_kg is defined %} · 助力 {{ part.assist_kg }} kg{% elif part.kg or segmented %} · {{ part.kg }} kg{% endif %}{%- endmacro %}
 {% for step in x.planned %}<tr><th scope="row">{{ step.side_label or loop.index }}</th><td>{{ dose(step,x.unit) }}</td>
-<td>{% set actual=x.by_set.get(loop.index) %}{% if actual and actual.segments %}共 {{ actual.target }} {{ x.unit }}{% for segment in actual.segments %}<small class="logged-segment">{{ dose(segment,x.unit) }}</small>{% endfor %}{% elif actual %}{{ dose(actual,x.unit) }}{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></li>{% endfor %}</ol></section>
+<td>{% set actual=x.by_set.get(loop.index) %}{% if actual and actual.segments %}共 {{ actual.target }} {{ x.unit }}{% for segment in actual.segments %}<small class="logged-segment">{{ dose(segment,x.unit,true) }}</small>{% endfor %}{% elif actual %}{{ dose(actual,x.unit) }}{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></li>{% endfor %}</ol></section>
 </div>
 {% if log.user_id==me.id %}{% include '_workout_schedule.html' %}{% endif %}
 <div class="log-body">{% include '_workout_body.html' %}<script type="application/json" data-log-body>{{ summary.body_rows|tojson }}</script></div>

@@ -55,9 +55,9 @@ export function weightText(row, value) {
   return (weightField(row)==='assist_kg' ? '助力 ' : '') + value + ' kg';
 }
 export function prescription(row) {
-  const weight = row[weightField(row)];
+  const load = weightField(row), weight = row[load];
   return sideSummary(row) + ' × ' + row.target + ' ' + units[spec(row).unit] +
-    (weight ? ' · ' + weightText(row,weight) : '') + (row.rest ? ' · 休 ' + row.rest + ' 秒' : '');
+    (load==='assist_kg' || weight>0 ? ' · ' + weightText(row,weight) : '') + (row.rest ? ' · 休 ' + row.rest + ' 秒' : '');
 }
 export function setDose(row, index) {
   return {target:row.target, [weightField(row)]:row[weightField(row)], rest:row.rest, ...row.per_set?.[index + 1]};
@@ -134,7 +134,8 @@ const searchIndex = new Map(catalog.exercises.map(move => {
 }));
 export function searchRanker(query) {
   const compact = normalizeSearch(query);
-  const terms = query.normalize('NFKC').trim().toLowerCase().split(/\s+/).map(normalizeSearch);
+  const terms = query.normalize('NFKC').trim().split(/\s+/).map(normalizeSearch).filter(Boolean);
+  if (!terms.length) return () => Infinity;
   function contains(field,term) {
     return field.includes(term) || field.includes(term.replace(/守门员|脚踝|有氧|心肺|冲刺跑?|灵敏|灵活性/g,word=>searchNames[word]));
   }

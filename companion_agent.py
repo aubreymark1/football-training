@@ -19,8 +19,10 @@ def choice(*values):
 
 
 STR, INT, BOOL = {'type':'string'}, {'type':'integer'}, {'type':'boolean'}
-DOSE = obj({'id':STR,'sets':INT,'target':{'type':'number'},'rest':INT,'kg':{'type':'number'},
-            'assist_kg':{'type':'number','description':'辅助引体机或辅助双杠机的向上助力，单位 kg。'},
+DOSE = obj({'id':STR,'sets':{'type':'integer','description':'实际组数合计，含左右两侧。'},'target':{'type':'number'},'rest':INT,
+            'sides':{'type':'array','items':choice('left','right'),'description':'按做组顺序填写每一组的侧别。每侧 2 组共 4 组，单练右侧可都填 right。'},
+            'kg':{'type':'number','description':'外加负重（kg）。器械助力填写 assist_kg。'},
+            'assist_kg':{'type':'number','description':'machine-assisted-pull-up 和 assisted-dip 必填器械向上助力（kg），无助力填 0。'},
             'unit':choice('reps','min','sec','m','km'),'name':STR,'focus':STR,'part':STR,
             'per_set':{'type':'object','description':'可按组号分别指定 target、kg（助力器械用 assist_kg）、rest。'}},
            ('id','sets','target','rest'))

@@ -63,6 +63,9 @@ def exercises(terms):
             result[ex['id']] = {k: ex[k] for k in ('id','name','unit','sets','target','rest','gear')}
             if ex.get('assisted'):
                 result[ex['id']]['assist_kg'] = 0
+            if ex.get('sideMode') == 'separate':
+                sides = ['left','right'] * ((ex['sets']+1)//2)
+                result[ex['id']].update(sets=len(sides), sides=sides)
             result[ex['id']]['units'] = list(dict.fromkeys([ex['unit'], *ex.get('paces', {})]))
     return list(result.values())
 
@@ -71,8 +74,12 @@ def exercises(terms):
 def dose_description(item):
     exercise = workouts.EXERCISES.get(item['id'],item)
     unit = workouts.UNITS[item.get('unit') or exercise['unit']]
-    text = f"{exercise['name']} · {item['sets']} 组 × {item['target']} {unit}"
-    if item.get('assist_kg'):
+    sets = f"{item['sets']} 组"
+    if item.get('sides'):
+        left, right = item['sides'].count('left'), item['sides'].count('right')
+        sets = f'每侧 {left} 组' if left == right else f'左 {left} 组 · 右 {right} 组'
+    text = f"{exercise['name']} · {sets} × {item['target']} {unit}"
+    if 'assist_kg' in item:
         text += f" · 助力 {item['assist_kg']} kg"
     elif item['kg']:
         text += f" · {item['kg']} kg"
@@ -233,7 +240,7 @@ class MemberTurn:
             mode = args['mode']
             if mode not in ('today','append','replace','preview','session') or type(args.get('open_now',False)) is not bool:
                 raise ValueError('请指定训练课的保存方式。')
-            plan = workouts.normalize(args)
+            plan = workouts.normalize(args, new_prescription=True)
             if not plan['items']:
                 raise ValueError('训练课需要至少一个动作。')
             base = self.personal_data('plan')

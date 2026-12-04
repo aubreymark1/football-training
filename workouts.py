@@ -70,7 +70,7 @@ def label(value, limit):
     return value.strip()
 
 
-def normalize(payload, *, completed=False):
+def normalize(payload, *, completed=False, new_prescription=False):
     if not isinstance(payload, dict) or not isinstance(payload.get('items'), list) or len(payload['items']) > 40:
         raise ValueError('每份计划最多容纳 40 个动作')
     title = label(payload.get('title', '我的训练'), 40)
@@ -100,8 +100,10 @@ def normalize(payload, *, completed=False):
             raise ValueError('动作不在当前动作库中')
         # Older assisted-dip records used kg for external weight. New picks store
         # counterweight separately so historical training volume keeps its meaning.
-        assisted = 'assist_kg' in raw or key == 'machine-assisted-pull-up'
-        if assisted and not EXERCISES.get(key, {}).get('assisted'):
+        move = EXERCISES.get(key, {})
+        machine_assisted = move.get('assisted', False)
+        assisted = 'assist_kg' in raw or key == 'machine-assisted-pull-up' or (new_prescription and machine_assisted)
+        if assisted and not machine_assisted:
             raise ValueError('只有助力器械动作可以记录助力重量')
         weight_key = 'assist_kg' if assisted else 'kg'
 
@@ -126,6 +128,8 @@ def normalize(payload, *, completed=False):
                     or max(sides.count('left'),sides.count('right'))>50):
                 raise ValueError('请为每一组指定左侧或右侧，每侧最多 50 组')
             entry['sides'] = sides
+        elif new_prescription and move.get('sideMode') == 'separate':
+            entry['sides'] = ['left' if i % 2 == 0 else 'right' for i in range(entry['sets'])]
         overrides = raw.get('per_set', {})
         if not isinstance(overrides, dict) or len(overrides) > entry['sets']:
             raise ValueError('请检查逐组安排')

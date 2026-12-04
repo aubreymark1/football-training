@@ -1,5 +1,6 @@
 """Exercise the player-facing picker, media and weight changes with Playwright Chromium."""
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -33,6 +34,16 @@ def verify(page, base, password):
     page.locator('a[href$="/workouts"]:visible').first.click()
     page.locator('#add-movement').click()
     expect(page.locator('.category-card')).to_have_count(6)
+    search=page.locator('#exercise-search')
+    for term in ['-', '_', '－ ＿']:
+        search.fill(term)
+        expect(page.locator('#library-list')).to_contain_text('没有匹配动作')
+        expect(page.locator('.catalog-item')).to_have_count(0)
+    search.fill('- machine_assisted_pull_up _')
+    expect(page.get_by_role('button',name='选择器械辅助引体向上',exact=True)).to_be_visible()
+    search.fill('-')
+    page.get_by_role('button',name='清除搜索和筛选').click()
+    expect(page.locator('.category-card')).to_have_count(6)
     page.locator('.category-card').filter(has_text='力量训练').click()
     page.locator('.category-card').filter(has_text='引体与悬垂').click()
     page.get_by_role('button',name='选择器械辅助引体向上',exact=True).click()
@@ -44,6 +55,7 @@ def verify(page, base, password):
     page.locator('#exercise-search').fill('卧推')
     page.get_by_role('button',name='选择杠铃卧推',exact=True).click()
     page.locator('#review-picks').click()
+    expect(page.locator('#library-list')).to_contain_text('助力 0 kg')
     page.get_by_role('button',name='移除已选：弹力带辅助引体向上').click()
     page.locator('#back-to-plan').click()
     expect(page.locator('#plan-list>li')).to_have_count(2)
@@ -60,10 +72,41 @@ def verify(page, base, password):
     page.locator('#run-exercises button').nth(1).click()
     expect(page.locator('#actual-weight')).to_have_value('40')
     page.locator('#run-main').click()
-    page.locator('#weight-change summary').click()
+    main,pause=page.locator('#run-main'),page.locator('#run-pause')
+    summary=page.locator('#weight-change summary')
+    page.locator('#actual-weight').fill('')
+    # A keyboard or WebView activation can open the disclosure before the input blurs.
+    summary.evaluate('(element)=>element.click()')
+    expect(page.locator('#segment-reps-label')).to_contain_text('40 kg')
+    expect(main).to_be_disabled()
+    expect(pause).to_be_enabled()
+    pause.click()
+    expect(main).to_have_text('继续本组')
+    expect(main).to_be_enabled()
+    expect(pause).to_have_text('完成本组')
+    expect(pause).to_be_disabled()
     page.locator('#segment-reps').fill('6')
     page.locator('#segment-weight').fill('30')
+    page.locator('#fold-run').click()
+    page.reload()
+    page.locator('#resume').click()
+    expect(page.locator('#segment-reps')).to_have_value('6')
+    expect(page.locator('#segment-weight')).to_have_value('30')
+    expect(pause).to_be_disabled()
+    expect(page.locator('#segment-form button')).to_be_in_viewport(ratio=1)
+    pause.evaluate('(button)=>button.onclick()')
+    expect(page.locator('#runner')).to_have_attribute('data-phase','work')
+    main.click()
+    expect(main).to_be_disabled()
+    expect(page.locator('#segment-weight')).to_have_value('30')
+    pause.click()
     page.locator('#segment-form button').click()
+    expect(pause).to_be_enabled()
+    summary.click()
+    expect(pause).to_be_disabled()
+    summary.click()
+    expect(pause).to_be_enabled()
+    main.click()
     page.locator('#fold-run').click()
     page.reload()
     page.locator('#resume').click()
@@ -81,6 +124,47 @@ def verify(page, base, password):
     log=page.request.get(base+'/workouts/logs').json()['logs'][0]
     assert (log['totals']['reps'],log['totals']['sets'],log['totals']['kg'])==(16,2,360)
 
+def verify_completed_doses(page,base):
+    exercises=[('俯卧撑','8','次'),('前臂平板支撑','25','秒'),('定距匀速跑','2','公里'),('辅助双杠臂屈伸','6','次')]
+    page.goto(base+'/workouts')
+    page.locator('#add-movement').click()
+    for name,_,_ in exercises:
+        page.locator('#exercise-search').fill(name)
+        page.get_by_role('button',name='选择'+name,exact=True).click()
+    page.locator('#back-to-plan').click()
+    page.locator('#start').click()
+    main=page.locator('#run-main')
+    def choose(name):
+        page.locator('#run-exercises').get_by_role('button',name=re.compile('^'+name+'，')).click()
+    for name,amount,unit in exercises:
+        choose(name)
+        main.click()
+        page.locator('#actual-target').fill(amount)
+        main.click()
+        choose(name)
+        page.locator('#run-sets button').first.click()
+        expect(page.locator('#run-dose')).to_have_text(amount+' '+unit)
+        if name=='辅助双杠臂屈伸':
+            expect(page.locator('#run-next')).to_have_text('助力 0 kg')
+        else:
+            expect(page.locator('#run-next')).to_be_hidden()
+    choose('俯卧撑')
+    page.locator('#run-sets button').nth(1).click()
+    main.click()
+    page.locator('#actual-weight').fill('5')
+    page.locator('#weight-change summary').click()
+    page.locator('#segment-reps').fill('3')
+    page.locator('#segment-weight').fill('0')
+    page.locator('#segment-form button').click()
+    main.click()
+    choose('俯卧撑')
+    page.locator('#run-sets button').nth(1).click()
+    expect(page.locator('#run-next')).to_have_text('5 kg × 3 次 ＋ 0 kg × 5 次')
+    page.once('dialog',lambda dialog:dialog.accept())
+    page.locator('#finish-early').click()
+    expect(page.locator('.set-log').filter(has_text='5 次 · 0 kg')).to_have_count(1)
+    expect(page.locator('.set-log').last).to_contain_text('助力 0 kg')
+
 
 def main():
     password=secrets.token_urlsafe(20)
@@ -97,7 +181,9 @@ def main():
                                   user_agent='Mozilla/5.0 (Linux; Android 14; wv) Mobile LingzuApp/1.0')
             errors=[]
             page.on('pageerror',lambda error:errors.append(str(error)))
-            verify(page,f'http://127.0.0.1:{server.server_port}/football',password)
+            base=f'http://127.0.0.1:{server.server_port}/football'
+            verify(page,base,password)
+            verify_completed_doses(page,base)
             assert not errors,errors
             browser.close()
     finally:

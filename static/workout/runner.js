@@ -13,8 +13,15 @@ export function setupRunner() {
   const dialog = $('runner'), dial = dialog.querySelector('.run-dial');
   const exercises = $('run-exercises'), sets = $('run-sets');
   const weightInput=$('actual-weight'), changePanel=$('weight-change');
+  const changeToggle=changePanel.querySelector('summary'), segmentForm=$('segment-form');
+  const segmentReps=$('segment-reps'), segmentWeight=$('segment-weight');
   const previousCache=new Map();
   let comparison=null;
+  function actualDose(item,part,segmented) {
+    const load=weightField(item);
+    const showLoad=segmented || load==='assist_kg' || part[load]>0;
+    return (showLoad?weightText(item,part[load] ?? 0)+' × ':'')+part.target+' '+units[spec(item).unit];
+  }
   function exerciseQuery(item,side) {
     const params=new URLSearchParams({exercise:item.id,unit:spec(item).unit});
     if (item.id==='custom') params.set('name',item.name);
@@ -39,8 +46,8 @@ export function setupRunner() {
       if (comparison!==marker) return;
       const actual=last?.sets[occurrence]?.[position];
       if (!actual) return;
-      const parts=actual.segments || [actual], load=weightField(item);
-      const dose=parts.slice(0,3).map(p=>(load==='assist_kg'||p[load]?weightText(item,p[load])+' × ':'')+p.target+' '+units[spec(item).unit]).join(' ＋ ');
+      const parts=actual.segments || [actual];
+      const dose=parts.slice(0,3).map(part=>actualDose(item,part,!!actual.segments)).join(' ＋ ');
       hint.textContent='上次'+(side?sideName[side]:'')+'第 '+position+' 组（'+last.day.slice(5)+'） '+dose+(parts.length>3?' 等 '+parts.length+' 段':'');
       hint.hidden=false;
     });
@@ -200,15 +207,19 @@ export function setupRunner() {
     const started=startedSet(run);
     $('run-clock').hidden=!end && !rest && !work && !started;
     $('run-dose').hidden=!showDose;
-    if (showDose) $('run-dose').textContent=(recorded?.target ?? dose.target)+' '+units[info.unit];
+    if (showDose) $('run-dose').textContent=(work?'目标 ':'')+(recorded?.target ?? dose.target)+' '+units[info.unit];
     $('run-phase').textContent=end?'本次训练用时':rest?(paused?'休息已暂停':'休息倒计时'):
       recorded?'本组已完成':work?(paused?'本组已暂停':timed?'本组倒计时':'本组用时'):started?'本组已暂停':'本组目标';
     const load=weightField(item), kind=load==='assist_kg'?'助力':'负重';
-    $('run-next').textContent=end?'':rest?'下一组 '+dose.target+' '+units[info.unit]:
-      recorded?(recorded.segments || [recorded]).map(part=>weightText(item,part[load])+' × '+part.target+units[info.unit]).join('，'):
-      work && partner && !resultFor(item,partner) && !item.per_set?.[run.set]?.rest?'完成后换'+sideName[item.sides[partner-1]]:
-      work && dose.rest?'组后休息 '+dose.rest+' 秒':'';
-    $('run-next').hidden=!$('run-next').textContent;
+    const next=$('run-next');
+    let detail='';
+    if (rest) detail='下一组 '+dose.target+' '+units[info.unit];
+    else if (recorded) {
+      if (recorded.segments) detail=recorded.segments.map(part=>actualDose(item,part,true)).join(' ＋ ');
+      else if (load==='assist_kg' || recorded[load]>0) detail=weightText(item,recorded[load] ?? 0);
+    } else if (work && partner && !resultFor(item,partner) && !item.per_set?.[run.set]?.rest) detail='完成后换'+sideName[item.sides[partner-1]];
+    else if (work && dose.rest) detail='组后休息 '+dose.rest+' 秒';
+    next.textContent=detail; next.hidden=!detail;
     showPrevious(item,end || !!recorded);
 
     const actual=$('actual-target');
@@ -228,12 +239,17 @@ export function setupRunner() {
       actual.placeholder=timed?'按计时':'';
       actual.value=draft.target ?? (timed?'':dose.target);
     }
-    const setKey=[run.token,run.index,run.set].join('/');
     changePanel.hidden=!work || info.unit!=='reps';
-    if (changePanel.hidden || changePanel.dataset.set!==setKey) changePanel.open=false;
-    changePanel.dataset.set=setKey;
+    const edit=!changePanel.hidden && draft?.weightEdit;
+    changePanel.open=!!edit;
+    changeToggle.textContent=edit?'组内换重 · 取消':'组内换重';
+    if (edit) {
+      $('segment-reps-label').textContent=weightText(item,currentWeight())+' 已做（次）';
+      segmentReps.value=edit.reps;
+      segmentWeight.value=edit.next;
+    }
     $('segment-weight-label').textContent='下一段'+kind+'（kg）';
-    $('segment-reps').max=2000-used;
+    segmentReps.max=2000-used;
     $('segment-history').hidden=!work || !used;
     $('segment-summary').textContent=segments.map(part=>weightText(item,part.kg)+' × '+part.target+' 次').join('，');
     const main=$('run-main');
@@ -241,10 +257,10 @@ export function setupRunner() {
       recorded?(nextPending(run)?'选择下一待练组':'保存训练手记'):
       rest?(paused?'继续休息':'提前开始本组'):work?(paused?'继续本组':'完成本组'):
       run.closed.includes(run.index)?'继续此动作':started?'继续本组':'开始本组';
-    main.disabled=busy || changePanel.open;
     const pause=$('run-pause');
     pause.hidden=!work && !rest;
     pause.textContent=paused?(work?'完成本组':'现在开始本组'):'暂停';
+    updateRunActions();
     $('extend-rest').hidden=!rest; $('extend-rest').disabled=rest && run.rest>=900;
     const finishAction=$('end-exercise');
     finishAction.hidden=end || run.closed.includes(run.index) || item.done.length===item.sets;
@@ -325,7 +341,7 @@ export function setupRunner() {
     finally { busy=false; if (run) render(); }
   }
   function complete() {
-    if (!$('actual-weight').reportValidity() || !$('actual-target').reportValidity()) return;
+    if (changePanel.open || !weightInput.reportValidity() || !$('actual-target').reportValidity()) return;
     const now=Date.now(), unit=spec(row()).unit, dose=setDose(row(),run.set-1);
     const kg=Number($('actual-weight').value) || 0;
     let target=Number($('actual-target').value);
@@ -363,9 +379,16 @@ export function setupRunner() {
   $('actual-target').oninput=()=>{
     if (run?.phase==='work') { draftFor(run).target=$('actual-target').value; persist(); }
   };
+  function currentWeight() {
+    const value=weightInput.valueAsNumber;
+    if (Number.isFinite(value) && weightInput.validity.valid) return value;
+    const item=row(), saved=Number(draftFor(run)?.kg ?? setDose(item,run.set-1)[weightField(item)]);
+    return Number.isFinite(saved)?saved:0;
+  }
   function updateStepper() {
-    $('weight-less').disabled=weightInput.valueAsNumber<=0;
-    $('weight-more').disabled=weightInput.valueAsNumber>=1000;
+    const kg=currentWeight();
+    $('weight-less').disabled=kg<=0;
+    $('weight-more').disabled=kg>=1000;
   }
   function storeWeight() {
     if (run && weightInput.validity.valid && changeSetWeight(run,weightInput.valueAsNumber)) {
@@ -376,30 +399,40 @@ export function setupRunner() {
   weightInput.oninput=storeWeight;
   weightInput.onblur=()=>{
     if (!run || weightInput.validity.valid) return;
-    const item=row();
-    weightInput.value=draftFor(run)?.kg ?? setDose(item,run.set-1)[weightField(item)] ?? 0;
+    weightInput.value=currentWeight();
     $('run-message').textContent='重量可填 0 到 1000 kg，最多三位小数。'; updateStepper();
   };
   for (const [id,delta] of [['weight-less',-2.5],['weight-more',2.5]]) {
     $(id).onclick=()=>{
-      const next=(weightInput.valueAsNumber || 0)+delta;
+      const next=currentWeight()+delta;
       weightInput.value=Number(Math.max(0,Math.min(1000,next)).toFixed(3)); storeWeight();
     };
   }
-  changePanel.ontoggle=()=>{
-    $('run-main').disabled=busy || changePanel.open;
-  };
-  changePanel.querySelector('summary').onclick=()=>{
-    if (changePanel.open || run?.phase!=='work') return;
-    $('segment-reps-label').textContent=weightText(row(),weightInput.valueAsNumber)+' 已做（次）';
-    $('segment-reps').value=draftFor(run).target || '';
-    $('segment-weight').value='';
-  };
-  $('segment-form').onsubmit=event=>{
+  function updateRunActions() {
+    const editing=run?.phase==='work' && changePanel.open;
+    $('run-main').disabled=busy || (editing && run.since!==null);
+    $('run-pause').disabled=busy || (editing && run.since===null);
+  }
+  changePanel.ontoggle=updateRunActions;
+  changeToggle.onclick=event=>{
     event.preventDefault();
-    if (!run || busy || !weightInput.reportValidity()) return;
-    if (recordWeightChange(run,$('segment-reps').valueAsNumber,weightInput.valueAsNumber,$('segment-weight').valueAsNumber)) {
-      changePanel.open=false; changed(); $('actual-target').focus(); $('actual-target').select();
+    if (busy || run?.phase!=='work') return;
+    const draft=draftFor(run);
+    if (draft.weightEdit) delete draft.weightEdit;
+    else draft.weightEdit={reps:draft.target || '',next:''};
+    persist(); render();
+  };
+  segmentForm.oninput=()=>{
+    if (!run || !changePanel.open) return;
+    draftFor(run).weightEdit={reps:segmentReps.value,next:segmentWeight.value};
+    persist();
+  };
+  segmentForm.onsubmit=event=>{
+    event.preventDefault();
+    if (!changePanel.open || !run || busy || !weightInput.reportValidity()) return;
+    if (recordWeightChange(run,segmentReps.valueAsNumber,currentWeight(),segmentWeight.valueAsNumber)) {
+      delete draftFor(run).weightEdit;
+      changed(); $('actual-target').focus(); $('actual-target').select();
     }
   };
   $('undo-segment').onclick=()=>{ if (run?.phase==='work' && undoWeightChange(run)) changed(); };
