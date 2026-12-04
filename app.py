@@ -259,7 +259,7 @@ def unavailable_plans():
 
 @app.before_request
 def discard_cached_login():
-    if request.endpoint == 'static' or not session.get('uid'):
+    if request.endpoint in ('static','workout_shared_card') or not session.get('uid'):
         return
     if session.permanent:
         login_id = session.get('android_login')

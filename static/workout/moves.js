@@ -1,3 +1,4 @@
+import {allocateSides, partnerSet, sideSummary} from './set-sides.js';
 export const units = {reps: '次', sec: '秒', min: '分钟', m: '米', km: '公里'};
 export const limits = {reps: 2000, sec: 86400, min: 1440, m: 200000, km: 200};
 export const regions = {upper: '上肢', lower: '下肢', core: '躯干'};
@@ -42,7 +43,12 @@ export function spec(row) {
 }
 export function defaults(id) {
   const {sets, target, rest, assisted} = moves[id];
-  return {id, sets, target, rest, kg: 0, ...(assisted ? {assist_kg:0} : {})};
+  const row={id, sets, target, rest, kg: 0, ...(assisted ? {assist_kg:0} : {})};
+  if (moves[id].sideMode==='separate') {
+    const perSide=Math.ceil(sets/2);
+    allocateSides(row,perSide,perSide);
+  }
+  return row;
 }
 export const weightField = row => row.assist_kg === undefined ? 'kg' : 'assist_kg';
 export function weightText(row, value) {
@@ -50,7 +56,7 @@ export function weightText(row, value) {
 }
 export function prescription(row) {
   const weight = row[weightField(row)];
-  return row.sets + ' 组 × ' + row.target + ' ' + units[spec(row).unit] +
+  return sideSummary(row) + ' × ' + row.target + ' ' + units[spec(row).unit] +
     (weight ? ' · ' + weightText(row,weight) : '') + (row.rest ? ' · 休 ' + row.rest + ' 秒' : '');
 }
 export function setDose(row, index) {
@@ -62,8 +68,8 @@ export function estimate(items) {
     const pace = spec(row).pace;
     for (let i = 0; i < row.sets; i++) {
       const dose = setDose(row, i);
-      seconds += dose.target * pace + dose.rest;
-      lastRest = dose.rest;
+      lastRest = partnerSet(row,i+1)>i+1 ? row.per_set?.[i+1]?.rest ?? 0 : dose.rest;
+      seconds += dose.target * pace + lastRest;
     }
   }
   return seconds - lastRest;
@@ -153,6 +159,9 @@ export function writtenPlan(text) {
     if(!found)fail('没有识别出动作，请使用动作库中的名称。');
     const [name,id]=found, ex=moves[id], row=defaults(id);
     words=words.replace(name,'');
+    const perSide=/每侧|左右各|两侧各/.test(words);
+    words=words.replace(/每侧|左右各|两侧各/g,'');
+    delete row.sides;
     const rest=words.match(/(?:组间休息|组后休息|休息|组间歇|rest)\s*(\d+)\s*(分钟|分|秒钟|秒|s|min)?/);
     if(rest){row.rest=Number(rest[1])*(/分|min/.test(rest[2]||'')?60:1);words=words.replace(rest[0],'');}
     const weight=words.match(/(助力|配重|负重)?\s*(\d+(?:\.\d+)?)\s*(kg|公斤|千克)/);
@@ -179,6 +188,8 @@ export function writtenPlan(text) {
     }
     if(!dose&&!sets)fail('请写明本次的次数、组数、时长或距离。');
     if(row.sets<1||row.sets>50||row.rest>900||row[weightField(row)]>1000)fail('请检查组数、重量或休息时间。');
+    if(perSide)allocateSides(row,row.sets,row.sets);
+    else if(ex.sideMode==='separate' && row.sets>1)allocateSides(row,Math.ceil(row.sets/2),Math.floor(row.sets/2));
     if(words.replace(/每组|负重|组间|目标|做|练|×|[x*,，。:\s]/g,'').length)fail('有未识别的内容，请每行写一个动作，并注明单位。');
     return row;
   });

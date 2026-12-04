@@ -1,23 +1,47 @@
 {% extends 'base.html' %}{% block title %}{{ log.title }} · 训练手记{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('static',filename='workout/studio.css') }}"><script type="module" src="{{ url_for('static',filename='workout/body-map.js') }}"></script>{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static',filename='workout/studio.css') }}"><script type="module" src="{{ url_for('static',filename='workout/body-map.js') }}"></script><script defer src="{{ url_for('static',filename='workout/share-card.js') }}"></script>{% endblock %}
 {% block main_class %}wide studio-page{% endblock %}
 {% block content %}
-<a class="back" href="{{ url_for('workout_history') if log.user_id == me.id else url_for('admin',section='review') }}">{{ '训练手记' if log.user_id == me.id else '审核列表' }}</a>
-<header class="studio-title"><p>{{ log.created[:10] }} · {{ '训练已保存' if not log.status else status_label(log.status) }}</p><h1>{{ log.title }}</h1></header>
-<div class="log-body">{% include '_workout_body.html' %}<script type="application/json" data-log-body>{{ summary.body_rows|tojson }}</script></div>
+{% set training_day=(log.started_at or log.created)[:10] %}
+<a class="back" href="{{ url_for('workout_history',day=training_day,_anchor='agenda') if log.user_id == me.id else url_for('admin',section='review') }}">{{ '训练日历与记录' if log.user_id == me.id else '审核列表' }}</a>
+<header class="studio-title"><p>{{ training_day }}{% if log.started_at and log.ended_at %} · {{ log.started_at[11:16] }}–{% if log.ended_at[:10]!=training_day %}{{ log.ended_at[5:10] }} {% endif %}{{ log.ended_at[11:16] }}{% endif %} · {{ '训练已保存' if not log.status else status_label(log.status) }}</p><h1>{{ log.title }}</h1></header>
 <div class="result-strip"><div><strong>{{ (log.seconds//60) }}<small>分</small>{{ log.seconds%60 }}<small>秒</small></strong><span>训练计时</span></div><div><strong>{{ summary.totals.sets }}<small>组</small></strong><span>实际完成</span></div>
 {% if summary.totals.reps %}<div><strong>{{ summary.totals.reps }}<small>次</small></strong><span>累计重复</span></div>{% endif %}
 {% if summary.totals.kg %}<div><strong>{{ '%g'|format(summary.totals.kg) }}<small>kg</small></strong><span>外加重量 × 次数合计</span></div>{% endif %}
 {% if summary.totals.meters %}<div><strong>{{ '%g'|format(summary.totals.meters/1000) }}<small>km</small></strong><span>记录距离</span></div>{% endif %}
 {% if summary.totals.timed %}<div><strong>{{ '%g'|format(summary.totals.timed/60) }}<small>分</small></strong><span>定时动作累计</span></div>{% endif %}
 {% if log.effort %}<div><strong>{{ log.minutes*log.effort }}<small>AU</small></strong><span>打卡 {{ log.minutes }} 分钟 × 用力 {{ log.effort }}/10</span></div>{% endif %}</div>
+<section id="report" class="report-strip" aria-label="训练图" data-csrf="{{ csrf_token }}"{% if log.user_id==me.id %} data-share="{{ url_for('workout_share',log_id=log.id) }}"{% endif %}>
+  <a class="report-thumb" href="{{ url_for('workout_card',log_id=log.id) }}" data-zoom><img src="{{ url_for('workout_card',log_id=log.id) }}" alt="{{ log.title }}的训练图，点按查看全图"></a>
+  <div><h2>训练图</h2>
+    {% if log.effort or log.rpe or log.device_kcal is not none %}<p class="studio-note">{% if log.effort or log.rpe %}自评用力 {{ log.effort or log.rpe }}/10{% endif %}{% if (log.effort or log.rpe) and log.device_kcal is not none %} · {% endif %}{% if log.device_kcal is not none %}设备估算 {{ log.device_kcal }} kcal{% endif %}</p>{% endif %}
+    <div class="report-actions">{% if log.user_id==me.id %}<button class="studio-primary" type="button" id="share-card">分享训练图</button>{% endif %}
+      <a class="text-action" href="{{ url_for('workout_card',log_id=log.id,download=1) }}" download>保存图片</a></div>
+    {% if log.user_id==me.id %}<details class="plain-disclosure"><summary>用力与消耗</summary>
+      <form class="report-feedback" method="post" action="{{ url_for('workout_feedback',log_id=log.id) }}">{{ csrf_field() }}
+        <label>自评用力（1–10）<input type="number" name="rpe" min="1" max="10" value="{{ log.effort or log.rpe or '' }}" inputmode="numeric" placeholder="选填"{% if log.effort %} readonly{% endif %}></label>
+        <label>手表或设备消耗（kcal）<input type="number" name="kcal" min="0" max="100000" value="{{ log.device_kcal if log.device_kcal is not none else '' }}" inputmode="numeric" placeholder="选填"></label>
+        <button class="studio-outline" type="submit">保存到训练图</button>
+      </form></details>{% endif %}
+  </div>
+  {% if log.user_id==me.id %}<dialog id="share-sheet" class="studio-sheet" aria-labelledby="share-title">
+    <header class="sheet-top"><h2 id="share-title">分享训练图</h2><button class="cross" type="button" id="close-share" aria-label="关闭分享">×</button></header>
+    <div class="sheet-inner"><p>有链接的人可以查看这张带有队员昵称的训练图。</p>
+      <input id="share-url" type="url" readonly aria-label="训练图分享链接"{% if log.share_token %} data-url="{{ url_for('workout_shared_card',token=log.share_token) }}"{% else %} hidden{% endif %}>
+      <div class="report-actions"><button class="studio-primary" id="send-card-file" type="button" hidden>发送图片</button><button class="studio-outline" id="copy-card" type="button">复制分享链接</button>
+      <button class="text-action" id="revoke-card" type="button"{% if not log.share_token %} hidden{% endif %}>关闭此链接</button></div>
+      <p id="share-status" role="status" class="studio-note"></p>
+    </div></dialog>{% endif %}
+</section>
 <div class="log-layout"><section><div class="studio-heading"><h2>逐组记录</h2></div><ol class="log-list">{% for x in summary.detail %}
-<li><h3>{{ x.name }}</h3>
+<li><div class="exercise-heading"><h3>{{ x.name }}</h3>{% if x.done %}{% for link in x.history_links %}<a class="text-action" href="{{ link.url }}">{{ link.label }}</a>{% endfor %}{% endif %}</div>
 <table class="set-log"><thead><tr><th scope="col">组</th><th scope="col">计划</th><th scope="col">实做</th></tr></thead><tbody>
 {% macro dose(part,unit) -%}{{ part.target }} {{ unit }}{% if part.assist_kg is defined %} · 助力 {{ part.assist_kg }} kg{% elif part.kg %} · {{ part.kg }} kg{% endif %}{%- endmacro %}
-{% for step in x.planned %}<tr><th scope="row">{{ loop.index }}</th><td>{{ dose(step,x.unit) }}</td>
+{% for step in x.planned %}<tr><th scope="row">{{ step.side_label or loop.index }}</th><td>{{ dose(step,x.unit) }}</td>
 <td>{% set actual=x.by_set.get(loop.index) %}{% if actual and actual.segments %}共 {{ actual.target }} {{ x.unit }}{% for segment in actual.segments %}<small class="logged-segment">{{ dose(segment,x.unit) }}</small>{% endfor %}{% elif actual %}{{ dose(actual,x.unit) }}{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></li>{% endfor %}</ol></section>
 </div>
+{% if log.user_id==me.id %}{% include '_workout_schedule.html' %}{% endif %}
+<div class="log-body">{% include '_workout_body.html' %}<script type="application/json" data-log-body>{{ summary.body_rows|tojson }}</script></div>
 {% if not log.record_id %}<section id="proof"><div class="studio-heading"><h2>照片打卡</h2></div><p class="proof-hint">提交后管理员可查看逐组记录。</p>
 {% set action_url=url_for('free_training') %}{% set submit_label='提交球队审核' %}{% include '_record_form.html' %}</section>
 {% else %}<div class="notice"><span>{{ status_label(log.status) }}{% if log.review_note %} · {{ log.review_note }}{% endif %}</span><a href="{{ url_for('image',rid=log.record_id) }}" data-zoom>查看训练凭证</a></div>{% endif %}

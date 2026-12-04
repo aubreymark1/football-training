@@ -1,4 +1,5 @@
 import {el, moves, units, limits, spec, setDose, configureTarget, weightField} from './moves.js';
+import {allocateSides, partnerSet, setLabel, setPosition, sideCount, sideName} from './set-sides.js';
 
 const labels = {sets:'组数', target:'每组', kg:'负重 kg', rest:'休息 秒'};
 const picks = {
@@ -15,7 +16,7 @@ document.addEventListener('keydown', event => {
 });
 function cleanOverrides(row) {
   for (const [index, fields] of Object.entries(row.per_set || {})) {
-    for (const name of Object.keys(fields)) if (fields[name]===row[name]) delete fields[name];
+    for (const name of Object.keys(fields)) if (fields[name]===row[name] && !(name==='rest' && row.sides)) delete fields[name];
     if (+index>row.sets || !Object.keys(fields).length) delete row.per_set[index];
   }
   if (!Object.keys(row.per_set || {}).length) delete row.per_set;
@@ -59,18 +60,22 @@ export function buildSetEditor(row, onChange) {
       const raw=value*exercise.paces[old]/exercise.paces[next];
       return Math.min(limits[next],next==='km'?Math.max(.001,Math.round(raw*1000)/1000):Math.max(1,Math.round(raw)));
     };
-    row.target=convert(row.target);
-    for (const fields of Object.values(row.per_set || {}))
-      if (fields.target!==undefined) fields.target=convert(fields.target);
+    const countOrTime=old==='reps' || next==='reps';
+    row.target=countOrTime?(next==='reps'?exercise.target:1):convert(row.target);
+    for (const fields of Object.values(row.per_set || {})) {
+      if (countOrTime) delete fields.target;
+      else if (fields.target!==undefined) fields.target=convert(fields.target);
+    }
     if (next===exercise.unit) delete row.unit; else row.unit=next;
     cleanOverrides(row); clearPicks(); buildBase(); if(details.open)buildSets(); onChange();
   }
   function numberField(key, index=null) {
     const base=index===null, field=el('label',undefined,'number-field');
     const property=key==='kg'?load:key;
-    const display=key==='target'?units[unit()]+'/组':property==='assist_kg'?'助力 kg':labels[key];
+    const display=key==='target'?units[unit()]+'/组':property==='assist_kg'?'助力 kg':
+      base && key==='rest' && row.sides?'轮后休息 秒':labels[key];
     const caption=el('span',!base && key==='target'?units[unit()]:display);
-    const name=spec(row).name+(base?'':' 第 '+(index+1)+' 组')+' '+display;
+    const name=spec(row).name+(base?'':' '+setLabel(row,index+1))+' '+display;
     const input=el('input');
     input.type='number'; input.required=true; input.setAttribute('aria-label',name);
     if(key==='target') configureTarget(input,unit());
@@ -78,7 +83,11 @@ export function buildSetEditor(row, onChange) {
       input.min=key==='sets'?1:0; input.max={sets:50,kg:1000,rest:900}[key];
       input.step=key==='kg'?'0.001':'1'; input.inputMode=key==='kg'?'decimal':'numeric';
     }
-    const getValue=()=>base?row[property]:setDose(row,index)[property];
+    const getValue=()=>{
+      if(base)return row[property];
+      if(key==='rest' && partnerSet(row,index+1)>index+1) return row.per_set?.[index+1]?.rest ?? 0;
+      return setDose(row,index)[property];
+    };
     input.value=getValue();
     let originalOverrides;
     function commit() {
@@ -127,17 +136,61 @@ export function buildSetEditor(row, onChange) {
     }
     field.append(caption,input); return field;
   }
-  function buildBase(){grid.replaceChildren(...Object.keys(labels).map(key=>numberField(key)));}
+  function sideFields() {
+    const pair=el('div',undefined,'side-counts');
+    for (const side of ['left','right']) {
+      const label=el('label',undefined,'number-field'), input=el('input');
+      label.append(el('span',sideName[side]+'组数'),input);
+      input.type='number';input.min=0;input.max=50;input.step=1;input.required=true;input.inputMode='numeric';
+      input.setAttribute('aria-label',spec(row).name+' '+sideName[side]+'组数');
+      input.value=sideCount(row,side);
+      input.onchange=()=>{
+        const other=sideCount(row,side==='left'?'right':'left'), n=input.valueAsNumber;
+        if (!input.validity.valid || !allocateSides(row,side==='left'?n:other,side==='right'?n:other)) {
+          input.value=sideCount(row,side);feedback.textContent='每侧可填 0–50 组，两侧合计至少一组。';return;
+        }
+        feedback.textContent=''; if(details.open)buildSets();updateSummary();onChange();
+      };
+      pair.append(label);
+    }
+    return pair;
+  }
+  function buildBase(){
+    grid.classList.toggle('has-sides',!!row.sides);
+    grid.replaceChildren(row.sides?sideFields():numberField('sets'),...['target','kg','rest'].map(key=>numberField(key)));
+    box.querySelector('.choose-foot')?.remove();
+    if(spec(row).sideMode==='optional' && !row.sides){
+      const choice=el('div',undefined,'choose-foot filter-buttons');
+      for(const side of ['left','right']){
+        const b=el('button','只练'+sideName[side]);b.type='button';
+        b.onclick=()=>{
+          allocateSides(row,side==='left'?row.sets:0,side==='right'?row.sets:0);
+          buildBase();if(details.open)buildSets();onChange();
+        };
+        choice.append(b);
+      }
+      box.prepend(choice);
+    }
+  }
   function buildSets(){
     lines.replaceChildren();
+    const mode=el('label',undefined,'side-mode'), check=el('input'); check.type='checkbox';check.checked=!!row.sides;
+    mode.append(check,' 分左右记录');lines.append(mode);
+    check.onchange=()=>{
+      if(check.checked)allocateSides(row,Math.ceil(row.sets/2),Math.floor(row.sets/2));
+      else if(row.sets<=50)delete row.sides;
+      else {check.checked=true;feedback.textContent='合计记录最多 50 组，请先调整组数。';return;}
+      feedback.textContent='';buildBase();buildSets();updateSummary();onChange();
+    };
     for(let index=0;index<row.sets;index++){
       const line=el('div',undefined,'dose-grid per-set-line');
-      line.append(el('span',String(index+1).padStart(2,'0'),'set-index'));
+      const side=row.sides?.[index];
+      line.append(el('span',side?sideName[side][0]+setPosition(row,index+1):String(index+1).padStart(2,'0'),'set-index'));
       for(const key of ['target','kg','rest'])line.append(numberField(key,index));
       lines.append(line);
     }
   }
-  function updateSummary() {summary.textContent=row.per_set?'逐组设置 · 已自定义':'逐组设置';}
+  function updateSummary() {summary.textContent=row.per_set?'逐组设置 · 已自定义':!row.sides && spec(row).sideMode==='alternating'?'逐组设置 · 左右交替合计':'逐组设置';}
   details.append(summary,lines);
   details.ontoggle=()=>{clearPicks();if(details.open)buildSets();else lines.replaceChildren();};
   box.addEventListener('keyup',e=>{

@@ -1,4 +1,5 @@
 import {$, el, catalog, moves, defaults, spec, units, prescription, familyOf, searchRanker} from './moves.js';
+import {sideSummary} from './set-sides.js';
 import {thumbnail} from './move-media.js';
 
 const groupLabels = {strength:'力量训练', ball:'有球技术', field:'无球体能', hybrid:'场上配合', outdoor:'户外运动', mobility:'热身与活动度'};
@@ -133,7 +134,7 @@ export function setupLibrary({planItems, commit, showInfo, goToPlan}) {
     const thumb = thumbnail(row.id);
     if (thumb) select.append(thumb);
     const words = el('span'), planned = planItems().filter(item=>item.id===row.id).length;
-    const detail = inReview ? prescription(row) : (info.gear+' · '+row.sets+' 组 × '+row.target+units[info.unit]);
+    const detail = inReview ? prescription(row) : (info.gear+' · '+sideSummary(row)+' × '+row.target+units[info.unit]+(info.sideMode==='alternating'?' · 交替合计':''));
     words.append(el('strong',info.name),el('small',detail+(planned && row.id!=='custom'?' · 计划中已有 '+planned+' 项':'')));
     select.append(words); line.append(select);
     if (row.id!=='custom') {

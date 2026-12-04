@@ -1,8 +1,9 @@
 import {root, $, spec, units, artwork, setDose, configureTarget, weightField, weightText, localRead, localWrite, postData} from './moves.js';
 import {clearMedia, showMedia} from './move-media.js';
+import {partnerSet, setLabel, setPosition, sideName, sideCount, sideSummary} from './set-sides.js';
 import {openLesson, restoreRun, draftFor, resultFor, firstPending, elapsedMs, pauseClock,
   selectSet, beginSet, nextPending, finishSet, closeExercise, endRest, endRun, startedSet,
-  changeSetWeight, recordWeightChange, undoWeightChange} from './run-session.js';
+  changeSetWeight, recordWeightChange, undoWeightChange, addRunSet, removableSet, removeRunSet} from './run-session.js';
 
 const clock = seconds => String(Math.floor(seconds / 60)).padStart(2,'0') + ':' + String(seconds % 60).padStart(2,'0');
 const isTimed = unit => unit === 'sec' || unit === 'min';
@@ -12,6 +13,38 @@ export function setupRunner() {
   const dialog = $('runner'), dial = dialog.querySelector('.run-dial');
   const exercises = $('run-exercises'), sets = $('run-sets');
   const weightInput=$('actual-weight'), changePanel=$('weight-change');
+  const previousCache=new Map();
+  let comparison=null;
+  function exerciseQuery(item,side) {
+    const params=new URLSearchParams({exercise:item.id,unit:spec(item).unit});
+    if (item.id==='custom') params.set('name',item.name);
+    if (weightField(item)==='assist_kg') params.set('load','assist_kg');
+    if (side) params.set('side',side);
+    return params.toString();
+  }
+  function showPrevious(item,hidden) {
+    const hint=$('previous-set'), side=item.sides?.[run.set-1], position=setPosition(item,run.set);
+    const query=exerciseQuery(item,side), marker=run.token+'/'+run.index+'/'+query+'/'+position;
+    if (hidden) { comparison=null;hint.hidden=true;return; }
+    if (comparison===marker) return;
+    comparison=marker; hint.hidden=true;
+    if (!previousCache.has(query)) {
+      previousCache.set(query,fetch(root.dataset.history+'?view=previous&'+query,{credentials:'same-origin'})
+        .then(response=>response.ok?response.json():Promise.reject())
+        .then(data=>data.previous).catch(()=>{previousCache.delete(query);return null;}));
+    }
+    const occurrence=run.items.slice(0,run.index).filter(prior=>
+      (side?prior.sides?.includes(side):!prior.sides) && exerciseQuery(prior,side)===query).length;
+    previousCache.get(query).then(last=>{
+      if (comparison!==marker) return;
+      const actual=last?.sets[occurrence]?.[position];
+      if (!actual) return;
+      const parts=actual.segments || [actual], load=weightField(item);
+      const dose=parts.slice(0,3).map(p=>(load==='assist_kg'||p[load]?weightText(item,p[load])+' × ':'')+p.target+' '+units[spec(item).unit]).join(' ＋ ');
+      hint.textContent='上次'+(side?sideName[side]:'')+'第 '+position+' 组（'+last.day.slice(5)+'） '+dose+(parts.length>3?' 等 '+parts.length+' 段':'');
+      hint.hidden=false;
+    });
+  }
   function read() {
     const saved = localRead(key);
     if (!saved) return [];
@@ -121,13 +154,28 @@ export function setupRunner() {
       const held=!active && startedSet(run,run.index,number);
       const label=done?'已完成':active?'进行中':held?'已暂停':'待练';
       b.dataset.state=done?'done':active?'active':held?'held':'pending';
-      b.firstChild.textContent=String(number);
+      const side=item.sides?.[number-1];
+      b.firstChild.textContent=side?sideName[side][0]+setPosition(item,number):String(number);
       b.lastChild.textContent=done?'✓':held?'Ⅱ':'';
-      b.setAttribute('aria-label','第 '+number+' 组，'+label);
+      b.setAttribute('aria-label',setLabel(item,number)+'，'+label);
       b.setAttribute('aria-pressed',String(number === run.set));
       b.disabled=busy;
     }
     sets.hidden=run.phase==='end';
+    $('run-set-actions').hidden=!!item.sides;$('run-side-actions').hidden=!item.sides;
+    if (item.sides) {
+      for(const b of $('run-side-actions').querySelectorAll('button')){
+        const side=b.dataset.side, count=sideCount(item,side);
+        $('count-'+side).textContent=sideName[side]+' '+count+' 组';
+        b.disabled=busy || (b.dataset.change==='1'?count>=50:removableSet(run,side)===null);
+      }
+    }
+    const removable=removableSet(run);
+    $('remove-run-set').disabled=busy || removable===null;
+    $('remove-run-set').hidden=run.phase==='end';
+    $('remove-run-set').title=removable===null?'仅可减少未开始的组':'移除待练的第 '+removable+' 组';
+    $('add-run-set').disabled=busy || item.sets>=50;
+    $('add-run-set').textContent=run.phase==='end'?'＋ 再做一组'+spec(item).name:'＋ 加一组';
     revealChoice(exercises,exercises.children[run.index]);
     if (!sets.hidden) revealChoice(sets,sets.children[run.set-1]);
   }
@@ -141,7 +189,8 @@ export function setupRunner() {
     const count=completed(), total=run.items.reduce((n,r)=>n+r.sets,0);
     $('run-kicker').textContent=run.title;
     $('run-title').textContent=end?'训练结束':info.name;
-    $('run-set').textContent=end?'已记录 '+count+' / '+total+' 组':'第 '+run.set+' / '+item.sets+' 组';
+    const side=item.sides?.[run.set-1], partner=partnerSet(item,run.set);
+    $('run-set').textContent=end?'已记录 '+count+' / '+total+' 组':(side?sideName[side]+' · ':info.sideMode==='alternating'?'左右交替合计 · ':'')+'第 '+setPosition(item,run.set)+' / '+(side?sideCount(item,side):item.sets)+' 组';
     $('run-progress-bar').style.width=(100*count/total)+'%';
     dialog.dataset.phase=run.phase;
     renderChoices();
@@ -157,8 +206,10 @@ export function setupRunner() {
     const load=weightField(item), kind=load==='assist_kg'?'助力':'负重';
     $('run-next').textContent=end?'':rest?'下一组 '+dose.target+' '+units[info.unit]:
       recorded?(recorded.segments || [recorded]).map(part=>weightText(item,part[load])+' × '+part.target+units[info.unit]).join('，'):
+      work && partner && !resultFor(item,partner) && !item.per_set?.[run.set]?.rest?'完成后换'+sideName[item.sides[partner-1]]:
       work && dose.rest?'组后休息 '+dose.rest+' 秒':'';
     $('run-next').hidden=!$('run-next').textContent;
+    showPrevious(item,end || !!recorded);
 
     const actual=$('actual-target');
     $('run-actual').hidden=!!recorded || end;
@@ -238,6 +289,20 @@ export function setupRunner() {
     if (!b || !run || busy) return;
     selectSet(run,run.index,Number(b.dataset.index)+1,Date.now()); changed();
   };
+  $('add-run-set').onclick=()=>{
+    if (!busy && addRunSet(run)) { changed(); $('run-message').textContent=spec(row()).name+'已增至 '+row().sets+' 组。'; }
+  };
+  $('remove-run-set').onclick=()=>{
+    const item=row();
+    if (!busy && removeRunSet(run,Date.now())) { changed(); $('run-message').textContent=spec(item).name+'已调整为 '+item.sets+' 组。'; }
+  };
+  $('run-side-actions').onclick=event=>{
+    const button=event.target.closest('button');
+    if(!button || busy)return;
+    const item=row(), side=button.dataset.side;
+    const adjusted=button.dataset.change==='1'?addRunSet(run,side):removeRunSet(run,Date.now(),side);
+    if(adjusted){changed();$('run-message').textContent=spec(item).name+' · '+sideSummary(item);}
+  };
 
   function discardEmpty() {
     if (!confirm('还没有完成的组。结束本次计时？')) return;
@@ -250,7 +315,9 @@ export function setupRunner() {
     const saving=run.token;
     try {
       const seconds=Math.min(86400,Math.max(1,Math.round(run.bankedMs/1000)));
-      const data=await postData(root.dataset.finish,{payload:JSON.stringify({token:run.token,title:run.title,items:run.items,seconds})});
+      const payload={token:run.token,title:run.title,items:run.items,seconds,booking:run.booking};
+      if (run.startedAt!=null && run.endedAt!=null) Object.assign(payload,{started_at:run.startedAt,ended_at:run.endedAt});
+      const data=await postData(root.dataset.finish,{payload:JSON.stringify(payload)});
       const saved=read();
       [run,...parked]=(saved.length?saved:[run,...parked]).filter(session=>session && session.token!==saving);
       persist(); location.assign(data.url);

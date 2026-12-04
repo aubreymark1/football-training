@@ -80,6 +80,10 @@ $('add-movement').onclick=()=>showView('library',true);
 $('plan-name').onchange=e=>{plan.title=e.target.value.trim()||'我的训练';e.target.value=plan.title;changed();};
 $('start').onclick=()=>{save();runner.start(plan);};
 $('resume').onclick=runner.open;
+$('schedule-form').onsubmit=event=>{
+  if (!plan.items.length || conflict) { event.preventDefault(); status('请先核对今日计划。'); return; }
+  $('schedule-form').elements.payload.value=JSON.stringify(plan);
+};
 
 function overview(){
   const count=plan.items.reduce((n,r)=>n+r.sets,0);
@@ -87,7 +91,8 @@ function overview(){
 
   bodyMap.update(plan.items.map(row=>{
     const x=spec(row);
-    return {sets:row.sets,parts:x.parts,focus:x.focus};
+    return {name:x.name,sets:row.sets,parts:x.parts,muscles:x.muscleGroups,focus:x.focus,
+      sides:row.sides?{left:row.sides.filter(s=>s==='left').length,right:row.sides.filter(s=>s==='right').length}:null};
   }));
 }
 
@@ -113,6 +118,7 @@ document.addEventListener('keydown',event=>{
 function renderPlan(){
   const has=plan.items.length>0;
   $('plan-empty').hidden=has;$('plan-filled').hidden=!has;$('plan-name').value=plan.title;
+  $('schedule-picker').hidden=!has;
   const list=$('plan-list');list.replaceChildren();
   plan.items.forEach((row,index)=>{
     const li=el('li'), head=el('div',undefined,'move-head');
@@ -250,7 +256,8 @@ async function openRoomLesson(lesson){
 
 const entry=new URLSearchParams(location.hash.slice(1));
 const readyRevision=entry.get('ready');
-if(entry.has('lesson'))void openRoomLesson(entry.get('lesson'));
+if($('booking-data'))runner.start(JSON.parse($('booking-data').textContent));
+else if(entry.has('lesson'))void openRoomLesson(entry.get('lesson'));
 else if(readyRevision!==null){
   history.replaceState(history.state,'',location.pathname+location.search);
   if(Number(readyRevision)===server.revision)runner.start(server);

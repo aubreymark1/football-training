@@ -1,0 +1,17 @@
+{% extends 'base.html' %}{% block title %}{{ name }} · 动作历史{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static',filename='workout/studio.css') }}">{% endblock %}
+{% block main_class %}studio-page diary-page{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('workout_history') }}">训练日历与记录</a>
+<header class="studio-title"><p>动作历史{% if filters.side %} · {{ '左侧' if filters.side=='left' else '右侧' }}{% endif %}</p><h1>{{ name }}</h1></header>
+{% if rows %}<ul class="diary-entries exercise-history">
+{% for row in rows[:20] %}{% set previous=rows[loop.index] %}{% set with_weight=assistance or row.weight or (previous and previous.weight) %}
+<li><div><a href="{{ url_for('workout_log',log_id=row.id) }}"><strong>{{ row.day }}</strong> · {{ row.title }} ›</a>
+  <p>{{ row.groups }} 组 · 共 {{ '%g'|format(row.amount) }} {{ unit }}{% if with_weight %} · {{ '最低助力' if assistance else '最高负重' }} {{ '%g'|format(row.weight) }} kg{% endif %}</p>
+  {% if previous %}<small>较上次{% if row.amount==previous.amount and (not with_weight or row.weight==previous.weight) %}持平{% else %}
+  {% if row.amount!=previous.amount %}{{ '%+g'|format(row.amount-previous.amount) }} {{ unit }}{% endif %}
+  {% if with_weight and row.weight!=previous.weight %} {{ '最低助力' if assistance else '最高负重' }} {{ '%+g'|format(row.weight-previous.weight) }} kg{% endif %}{% endif %}</small>{% else %}<small>首次记录</small>{% endif %}
+</div></li>{% endfor %}</ul>
+{% else %}<p class="empty-line">这个动作还没有实做记录。</p>{% endif %}
+<nav class="diary-nav" aria-label="动作历史翻页">{% if page>1 %}<a href="{{ url_for('workout_exercise_history',page=page-1,**filters) }}">上一页</a>{% endif %}{% if rows|length>20 %}<a href="{{ url_for('workout_exercise_history',page=page+1,**filters) }}">下一页</a>{% endif %}</nav>
+{% endblock %}

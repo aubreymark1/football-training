@@ -4,13 +4,13 @@
 {% block head %}
 <link rel="stylesheet" href="{{ url_for('static',filename='workout/studio.css') }}">
 {% set modules = {} %}
-{% for name in ['moves','library','runner','run-session','set-editor','body-map','move-media','motion/gym-motion','motion/gym-poses','motion/gym-rig','motion/field-motion','motion/field-data','motion/field-figures'] %}{% set asset = url_for('static', filename='workout/' ~ name ~ '.js') %}{% set _ = modules.update({asset.split('?')[0]:asset}) %}{% endfor %}
+{% for name in ['moves','library','runner','run-session','set-editor','set-sides','body-map','move-media','motion/gym-motion','motion/gym-poses','motion/gym-rig','motion/field-motion','motion/field-data','motion/field-figures'] %}{% set asset = url_for('static', filename='workout/' ~ name ~ '.js') %}{% set _ = modules.update({asset.split('?')[0]:asset}) %}{% endfor %}
 <script type="importmap">{{ {'imports': modules}|tojson }}</script>
 <script type="module" src="{{ url_for('static',filename='workout/planner.js') }}"></script>
 {% endblock %}
 {% block content %}
-<div id="studio" data-user="{{ me.id }}" data-catalog="{{ url_for('workout_catalog',v=catalog_tag) }}" data-csrf="{{ csrf_token }}" data-plan="{{ url_for('workout_plan') }}" data-finish="{{ url_for('workout_finish') }}" data-art="{{ url_for('static',filename='workout/') }}">
-  <nav class="studio-topline"><a class="back" href="{{ url_for('home') }}">本周训练</a><a href="{{ url_for('workout_history') }}">训练记录</a></nav>
+<div id="studio" data-user="{{ me.id }}" data-catalog="{{ url_for('workout_catalog',v=catalog_tag) }}" data-csrf="{{ csrf_token }}" data-plan="{{ url_for('workout_plan') }}" data-finish="{{ url_for('workout_finish') }}" data-history="{{ url_for('workout_exercise_history') }}" data-art="{{ url_for('static',filename='workout/') }}">
+  <nav class="studio-topline"><a class="back" href="{{ url_for('home') }}">本周训练</a><a href="{{ url_for('workout_history') }}">日历与记录</a></nav>
   <header class="studio-mast"><h1>训练场</h1><button type="button" id="add-movement" class="studio-primary">＋ 添加动作</button></header>
   <noscript><p>请启用 JavaScript 以编辑计划和计时。</p></noscript>
   <div class="studio-tabs" role="tablist" aria-label="个人训练场">
@@ -18,16 +18,20 @@
     <button type="button" role="tab" id="tab-library" aria-controls="view-library" aria-selected="false" tabindex="-1">动作库 <span>{{ catalog.exercises|length }}</span></button>
   </div>
   <section id="view-plan" role="tabpanel" aria-labelledby="tab-plan">
-    {% with allow_browse=true %}{% include '_workout_body.html' %}{% endwith %}
-    <div id="plan-empty" class="empty-line">还没有安排动作。</div>
+    {% if upcoming %}<section class="upcoming"><h2>训练日程</h2>
+      {% for slot in upcoming %}<div><span><small>{{ '今天' if slot.day==today else slot.day[5:] }}</small> {{ slot.title }}</span><a class="text-action" href="{{ url_for('workout_studio',booking=slot.id) if slot.day==today else url_for('workout_history',day=slot.day,_anchor='agenda') }}">{{ '按日程开练' if slot.day==today else '查看日程' }}</a></div>{% endfor %}
+    </section>{% endif %}
+    <div id="plan-empty" class="empty-line">{% if chose_day %}为 {{ schedule_day }} 添加动作后，即可加入日程。{% else %}点「添加动作」安排今天的训练。{% endif %}</div>
     <div id="plan-filled" hidden>
       <div class="plan-caption"><label class="plan-title"><span class="sr-only">训练名称</span><input id="plan-name" maxlength="40" value="{{ plan.title }}"></label><span id="estimate"></span></div>
-      <ol id="plan-list" class="plan-list"></ol>
     </div>
     <div class="plan-actions"><button class="studio-primary" id="start" type="button" hidden>开始训练</button></div>
     <div id="resume-box" class="resume-box" hidden><strong id="resume-title"></strong><button class="studio-primary" type="button" id="resume">继续训练</button></div>
     <div id="parked-runs" class="filter-buttons"></div>
     <div class="save-line"><span id="save-state" role="status"></span><button class="text-action" id="retry-save" type="button" hidden>重试</button><button class="text-action" id="reload-plan" type="button" hidden>读取最新计划</button></div>
+    {% include '_workout_schedule.html' %}
+    <ol id="plan-list" class="plan-list"></ol>
+    {% with allow_browse=true %}{% include '_workout_body.html' %}{% endwith %}
   </section>
   <section id="view-library" role="tabpanel" aria-labelledby="tab-library" hidden>
     <div class="library-toolbar">
@@ -86,8 +90,20 @@
       <div class="run-exercises" id="run-exercises" role="group" aria-label="选择训练动作"></div>
       <p id="run-set" aria-live="polite"></p><h2 id="run-title"></h2>
       <div class="run-sets" id="run-sets" role="group" aria-label="选择组别"></div>
+      <div class="run-set-actions" id="run-set-actions" role="group" aria-label="调整本次组数">
+        <button type="button" id="remove-run-set" class="text-action">－ 减一组</button>
+        <button type="button" id="add-run-set" class="text-action">＋ 加一组</button>
+      </div>
+      <div class="run-side-actions" id="run-side-actions" role="group" aria-label="按侧调整本次组数" hidden>
+        {% for key,name in [('left','左侧'),('right','右侧')] %}<div>
+          <span id="count-{{ key }}">{{ name }}</span>
+          <button type="button" data-change="-1" data-side="{{ key }}" aria-label="{{ name }}减一组">−</button>
+          <button type="button" data-change="1" data-side="{{ key }}" aria-label="{{ name }}加一组">＋</button>
+        </div>{% endfor %}
+      </div>
       <div class="run-dial"><span id="run-dose" hidden></span><span id="run-clock" role="timer">00:00</span><small id="run-phase"></small></div>
       <p id="run-next" class="studio-note"></p>
+      <p class="previous-set" id="previous-set" hidden></p>
       <div id="run-actual" class="field-grid">
         <label id="actual-target-field"><span id="actual-label">实做</span><input id="actual-target" type="number"></label>
         <div class="run-weight"><label for="actual-weight" id="weight-label">本组负重（kg）</label>
@@ -112,4 +128,5 @@
   </dialog>
 </div>
 <script id="plan-data" type="application/json">{{ plan|tojson }}</script>
+{% if booking %}<script id="booking-data" type="application/json">{{ booking|tojson }}</script>{% endif %}
 {% endblock %}
