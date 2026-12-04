@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
 from flask import abort, flash, redirect, render_template, request, url_for
+from avatars import small_avatar_url
 
 
 TZ = ZoneInfo('Asia/Shanghai')
@@ -105,11 +106,12 @@ def board_data(c, uid, stamp, selected):
     event = events.get(selected) or min(events.values(), key=lambda e: e.start)
     kind = event.kind
     _, key = SOURCES[kind]
-    roster = c.execute(f'''SELECT u.id, COALESCE(NULLIF(u.real_name,''),u.name) AS name,
+    roster = c.execute(f'''SELECT u.id, COALESCE(NULLIF(u.real_name,''),u.name) AS name, a.updated_at AS avatar_version,
             CASE WHEN l.user_id IS NOT NULL THEN 'leave'
                  WHEN yes.user_id IS NOT NULL THEN 'going' ELSE 'pending' END AS reply, l.public_tag
         FROM users u LEFT JOIN {kind}_leave_requests l ON l.user_id=u.id AND l.{key}=? AND l.status='active'
         LEFT JOIN {kind}_confirmations yes ON yes.user_id=u.id AND yes.{key}=?
+        LEFT JOIN user_avatars a ON a.user_id=u.id
         WHERE u.active=1 AND u.deleted=0 ORDER BY u.id=? DESC, name, u.id''', (event.id, event.id, uid))
     groups = {'going': [], 'leave': [], 'pending': []}
     own_reply, own_tag = 'pending', None
@@ -118,7 +120,8 @@ def board_data(c, uid, stamp, selected):
         tag = row['public_tag'] if row['public_tag'] in PUBLIC_TAGS else PERSONAL
         if mine:
             own_reply, own_tag = row['reply'], tag
-        groups[row['reply']].append({'name': row['name'], 'mine': mine, 'tag': tag})
+        groups[row['reply']].append({'name': row['name'], 'mine': mine, 'tag': tag,
+                                     'avatar': small_avatar_url(row['id'], row['avatar_version'])})
     deadline = leave_deadline(event.start)
     return dict(event=event, events=events, groups=groups, own_reply=own_reply, own_tag=own_tag,
                 tags=PUBLIC_TAGS, deadline=deadline, late=stamp > deadline)

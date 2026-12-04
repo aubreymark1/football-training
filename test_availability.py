@@ -101,6 +101,22 @@ class AvailabilityTests(unittest.TestCase):
                 self.me.post(path + '/cancel', data={'csrf': 'test'})
                 self.assertIn('球员甲', self.group(kind, 'pending'))
 
+    def test_avatar_stack_is_bounded_and_the_full_squad_is_available(self):
+        with club.db() as c:
+            photo = club.avatars.prepare_avatar((club.ROOT / 'static/avatars/chat-1.webp').read_bytes())
+            club.avatars.save_avatar(c, self.peer, photo)
+            c.executemany('INSERT INTO users(name,password) VALUES (?,?)',
+                          [(f'测试队员{i:03}', 'x') for i in range(80)])
+        pending = self.group('training', 'pending')
+        summary, roster = pending.split('</summary>', 1)
+        self.assertEqual(summary.count('<img '), 4)
+        self.assertIn('+78</span>', summary)
+        self.assertIn(f'/avatar/{self.peer}?v=', summary)
+        self.assertIn('/static/avatars/chat-', summary)
+        self.assertEqual(roster.count('<li>'), 82)
+        self.assertIn('测试队员079', roster)
+        self.assertNotIn('<summary', self.group('training', 'going'))
+
     def test_rescheduled_training_needs_a_new_reply_and_stale_forms_cannot_confirm_it(self):
         self.reply('training', 'going')
         later = self.start + datetime.timedelta(days=1)
