@@ -31,7 +31,7 @@ class QuoteNotFound(Exception):
 
 def member_tag_pattern(names):
     choices = '|'.join(re.escape(name) for name in sorted(names,key=len,reverse=True))
-    return rf'(?<![A-Za-z0-9_.+@＠-])[@＠]({choices})(?!\w)'
+    return rf'(?<![A-Za-z0-9_.+@＠-])[@＠]({choices})(?![A-Za-z0-9_])'
 
 
 def resolve_member_mentions(body, roster):
@@ -305,11 +305,12 @@ class ChatQueue:
             return {}
         marks = ','.join('?' for source in references)
         rows = db.execute(f'''SELECT m.id,m.member,m.name,m.kind,m.quoted_id AS quote,m.photo IS NOT NULL AS hasPhoto,
-                    m.sticker,m.sticker_caption AS stickerCaption,
+                    coalesce(CASE WHEN q.member=? THEN json_extract(m.agent_data,'$.sticker') END,m.sticker) AS sticker,
+                    coalesce(CASE WHEN q.member=? THEN json_extract(m.agent_data,'$.stickerCaption') END,m.sticker_caption) AS stickerCaption,
                     CASE WHEN q.member=? OR json_extract(m.agent_data,'$.private')=0 THEN coalesce(json_extract(m.agent_data,'$.body'),m.body)
                          WHEN json_extract(m.agent_data,'$.private')=1 THEN '影帝已私下回复'||q.name
                          ELSE m.body END AS body
-                    FROM messages m LEFT JOIN messages q ON q.id=m.reply_to WHERE m.id IN ({marks})''', (member,*references))
+                    FROM messages m LEFT JOIN messages q ON q.id=m.reply_to WHERE m.id IN ({marks})''', (member,member,member,*references))
         return {row['id']: dict(row) for row in rows}
 
     def photo(self, message_id, original_for=None):
@@ -466,6 +467,8 @@ class ChatQueue:
             answer, sticker, caption = read_model_reply(answer, '' if self.agent else question)
             if reply and reply.sticker:
                 sticker, caption = reply.sticker
+            if not (reply and reply.actions) and not answer and not sticker:
+                raise ValueError("empty reply")
             payload = None
             if reply and (reply.actions or reply.private or reply.photo_id):
                 kind = 'agent'
@@ -477,8 +480,6 @@ class ChatQueue:
                         payload.update(sticker=sticker,stickerCaption=caption)
                     answer,sticker,caption = '影帝已私下回复'+job['name'],None,None
             else:
-                if not answer and not sticker:
-                    raise ValueError("empty reply")
                 kind = "sticker" if sticker else "text"
         except Exception as exc:
             logging.getLogger(__name__).warning("Group reply %s failed (%s)", job["id"], type(exc).__name__)
@@ -499,9 +500,13 @@ class ChatQueue:
                 JOIN messages m ON m.reply_to=q.id ORDER BY w.source,w.slot LIMIT 1""").fetchone()
         if not row:
             return False
-        # A restart between the two commits retries the same club-side receipt.
-        result = self.submit_action(self,row['member'],row['token'],row['slot'],
-            json.loads(row['agent_data'])['actions'][row['slot']],row['source'],row['quoted_id'])
+        try:
+            # A restart between the two commits retries the same club-side receipt.
+            result = self.submit_action(self,row['member'],row['token'],row['slot'],
+                json.loads(row['agent_data'])['actions'][row['slot']],row['source'],row['quoted_id'])
+        except Exception:
+            logging.getLogger(__name__).exception("Prepared action %s/%s failed", row['source'], row['slot'])
+            result = {'error': '自动办理失败，请在卡片上重试。', 'status': 500}
         with self.connection() as db:
             db.execute('UPDATE messages SET agent_data=json_set(agent_data,?,json(?)) WHERE reply_to=?',
                        (f"$.actions[{row['slot']}].outcome",json.dumps(result,ensure_ascii=False),row['source']))

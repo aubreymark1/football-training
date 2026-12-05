@@ -66,20 +66,24 @@ def default_chat_avatars():
 
 
 def local_transport():
-    pack = json.loads((ROOT / 'companion_art.json').read_text())
+    pack = json.loads((ROOT / 'companion_art.json').read_text(encoding='utf-8'))
     pictures = STATIC / 'companion-moments'
     for key, art in pack['art'].items():
         art['src'] = data_url(pictures / (key+'.webp'), 'image/webp')
     pack['avatar'] = data_url(pictures / 'actor.webp', 'image/webp')
-    result = (SRC / 'group-preview.js').read_text()
+    result = (SRC / 'group-preview.js').read_text(encoding='utf-8')
     result = result.replace('__PREVIEW_AVATARS__', json.dumps(default_chat_avatars()))
-    result = result.replace('__MOMENT_BANTER__', (ROOT / 'companion_banter.json').read_text())
-    result = result.replace('__WEEKLY_RULES__', (ROOT / 'companion_weekly_rules.json').read_text())
+    result = result.replace('__MOMENT_BANTER__', (ROOT / 'companion_banter.json').read_text(encoding='utf-8'))
+    result = result.replace('__WEEKLY_RULES__', (ROOT / 'companion_weekly_rules.json').read_text(encoding='utf-8'))
     return result.replace('__MOMENT_ART_PACK__', json.dumps(pack, ensure_ascii=False, separators=(',',':')))
 
 
 def static_url(name):
-    digest = hashlib.sha256((STATIC / name).read_bytes()).hexdigest()[:12]
+    path = STATIC / name
+    data = path.read_bytes()
+    if path.suffix in ('.css', '.js'):
+        data = data.replace(b'\r\n', b'\n')
+    digest = hashlib.sha256(data).hexdigest()[:12]
     return f'../static/{name}?v={digest}'
 
 
@@ -97,21 +101,21 @@ def preview_navigation(room):
 
 
 def template(room, hosted, strips, transport):
-    html = (SRC / 'science-coach-site.html.in').read_text()
+    html = (SRC / 'science-coach-site.html.in').read_text(encoding='utf-8')
     scripts = ('aling-motion', 'club-agent', 'room-workouts', 'chat-interactions',
                'group-reactions', 'member-actions', 'team-room', 'room-mentions', 'science-coach')
-    js = '\n'.join((SRC / (name+'.js')).read_text() for name in scripts)
+    js = '\n'.join((SRC / (name+'.js')).read_text(encoding='utf-8') for name in scripts)
     for key, value in {
         'MASCOT_NAME': ACTOR,
-        'GROUP_PATTERNS': (ROOT / 'companion_intents.json').read_text(),
-        'STICKER_PACK': (ROOT / 'companion_stickers.json').read_text(),
+        'GROUP_PATTERNS': (ROOT / 'companion_intents.json').read_text(encoding='utf-8'),
+        'STICKER_PACK': (ROOT / 'companion_stickers.json').read_text(encoding='utf-8'),
         'ACTOR_STRIPS': json.dumps(strips, separators=(',',':')),
         'CHAT_ACTOR_AVATAR': static_url('companion-moments/actor.webp') if hosted else data_url(STATIC / 'companion-moments/actor.webp', 'image/webp'),
     }.items():
         js = js.replace(f'__{key}__', value)
-    html = html.replace('__GLASS_STYLES__', (SRC / 'chat-glass.css').read_text())
-    html = html.replace('__INTERACTION_STYLES__', (SRC / 'chat-interactions.css').read_text() + (SRC / 'group-reactions.css').read_text())
-    for name, image in json.loads((SRC / 'sticker-atlases.json').read_text()).items():
+    html = html.replace('__GLASS_STYLES__', (SRC / 'chat-glass.css').read_text(encoding='utf-8'))
+    html = html.replace('__INTERACTION_STYLES__', (SRC / 'chat-interactions.css').read_text(encoding='utf-8') + (SRC / 'group-reactions.css').read_text(encoding='utf-8'))
+    for name, image in json.loads((SRC / 'sticker-atlases.json').read_text(encoding='utf-8')).items():
         if not (UI / image).is_file():
             raise FileNotFoundError(image)
         html = html.replace('__ATLAS_'+name.upper()+'__', '../club-agent/'+image if hosted else image)
@@ -135,8 +139,8 @@ def template(room, hosted, strips, transport):
         html = html.replace('href="https://lingnanunited.site/football/', 'href="../')
         head, styles = html.split('<style>', 1)
         styles, body = styles.split('</style>', 1)
-        (STATIC / 'club-room.css').write_text(styles.replace('__BASE_STYLES__','').strip()+'\n')
-        (STATIC / 'club-room.js').write_text(transport+'\n'+js)
+        (STATIC / 'club-room.css').write_text(styles.replace('__BASE_STYLES__','').strip()+'\n', encoding='utf-8', newline='\n')
+        (STATIC / 'club-room.js').write_text(transport+'\n'+js, encoding='utf-8', newline='\n')
         links = '\n'.join(f'<link rel="stylesheet" href="{static_url(name)}">' for name in ('style.css','club-room.css'))
         portrait = data_url(STATIC / 'companion-moments' / 'actor.webp', 'image/webp')
         links += f'\n<style>[data-aling-header]:empty{{background:center/contain no-repeat url("{portrait}")}}</style>'
@@ -145,16 +149,16 @@ def template(room, hosted, strips, transport):
         html = html.replace('__ROOM_SCRIPTS__', f'<script defer src="{static_url("club-room.js")}"></script>')
         return re.sub(r'[ \t]+$', '', html, flags=re.M).rstrip() + '\n'
 
-    styles = '\n'.join((STATIC / name).read_text() for name in ('style.css','home.css','moments.css'))
+    styles = '\n'.join((STATIC / name).read_text(encoding='utf-8') for name in ('style.css','home.css','moments.css'))
     for font in ('google-sans-latin.woff2','noto-sans-sc-ui.woff2'):
         styles = styles.replace('fonts/'+font, data_url(STATIC / 'fonts' / font, 'font/woff2'))
     html = html.replace('__BASE_STYLES__', styles)
-    runtime = re.sub(r'</script', lambda match: r'<\/' + match[0][2:], (VENDOR / 'runtime.js').read_text(), flags=re.I)
-    moment_controls = (STATIC / 'moments.js').read_text()
+    runtime = re.sub(r'</script', lambda match: r'<\/' + match[0][2:], (VENDOR / 'runtime.js').read_text(encoding='utf-8'), flags=re.I)
+    moment_controls = (STATIC / 'moments.js').read_text(encoding='utf-8')
     html = html.replace('__ROOM_SCRIPTS__', '\n'.join('<script>\n'+part+'\n</script>' for part in (runtime,transport,moment_controls,js)))
     for title, files in [('Embedded font licenses', [STATIC / 'fonts' / name for name in ('google-sans-OFL.txt','noto-sans-sc-OFL.txt')]),
                          ('DSH GenUI runtime and third-party notices', [VENDOR / name for name in ('LICENSE','THIRD_PARTY_NOTICES.md')])]:
-        notices = '\n\n'.join(path.read_text() for path in files)
+        notices = '\n\n'.join(path.read_text(encoding='utf-8') for path in files)
         embedded = re.sub(r'[ \t]+$', '', notices.replace('--','—'), flags=re.M)
         html = html.replace('</html>', '<!-- '+title+'\n'+embedded+'\n-->\n</html>')
     return html
@@ -163,8 +167,8 @@ def template(room, hosted, strips, transport):
 def build():
     strips, local = action_strips(), local_transport()
     for filename, room in [('球队助手-设计预览.html',False),(ACTOR+'.html',True)]:
-        (UI / filename).write_text(template(room, False, strips, local))
-    (UI / 'agent.html').write_text(template(True, True, strips, (ROOT / 'companion_transport.js').read_text()))
+        (UI / filename).write_text(template(room, False, strips, local), encoding='utf-8', newline='\n')
+    (UI / 'agent.html').write_text(template(True, True, strips, (ROOT / 'companion_transport.js').read_text(encoding='utf-8')), encoding='utf-8', newline='\n')
 
 
 if __name__ == '__main__':

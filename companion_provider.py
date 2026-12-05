@@ -13,11 +13,25 @@ def photo_parts(raw):
         encoded = base64.b64encode(data).decode('ascii')
         return {'type':'image_url','image_url':{'url':f'data:{mime};base64,{encoded}','detail':'high'}}
 
-    with Image.open(io.BytesIO(raw)) as image:
+    def encode_jpeg(img, quality):
+        output = io.BytesIO()
+        img.save(output, 'JPEG', quality=quality, exif=b'')
+        return part(output.getvalue(), 'image/jpeg')
+
+    with Image.open(io.BytesIO(raw)) as opened:
+        image = ImageOps.exif_transpose(opened)
+        if 'A' in image.getbands() or 'transparency' in image.info:
+            rgba = image.convert('RGBA')
+            canvas = Image.new('RGB', rgba.size, (255, 255, 255))
+            canvas.paste(rgba, mask=rgba.getchannel('A'))
+            image = canvas
+        elif image.mode != 'RGB':
+            image = image.convert('RGB')
         short, long = sorted(image.size)
-        if long <= 8192 and (long <= 2400 or long <= 3 * short):
-            return [part(raw, Image.MIME[image.format])]
-        image = ImageOps.exif_transpose(image)
+        if long <= 2400 or long <= 3 * short:
+            if long > 2400:
+                image.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
+            return [encode_jpeg(image, 88)]
         vertical = image.height >= image.width
         # Keep the short side of phone screenshots legible within the API's per-image budget.
         image.thumbnail((1440,16000) if vertical else (16000,1440), Image.Resampling.LANCZOS)
@@ -27,10 +41,7 @@ def photo_parts(raw):
             # A line cut at a boundary is readable in the following section.
             lo, hi = max(0,start-48), min(length,start+2000)
             box = (0,lo,image.width,hi) if vertical else (lo,0,hi,image.height)
-            tile = image.crop(box).convert('RGB')
-            output = io.BytesIO()
-            tile.save(output,'JPEG',quality=92)
-            parts.append(part(output.getvalue(),'image/jpeg'))
+            parts.append(encode_jpeg(image.crop(box), 92))
         return parts
 
 

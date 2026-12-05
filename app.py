@@ -627,6 +627,7 @@ def reward_orders():
 @app.post('/redeem/<int:rid>')
 @login_required
 def redeem(rid):
+    settle_required_penalties()
     try:
         with db() as c:
             c.execute('BEGIN IMMEDIATE')

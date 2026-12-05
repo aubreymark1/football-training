@@ -537,17 +537,18 @@ class MemberActions(unittest.TestCase):
 
     def test_image_file_reaches_model_again_when_quoting_a_private_answer(self):
         original = picture()
+        expected = photo_parts(original)[0]['image_url']['url']
         first = self.propose('@影帝 昨天的训练，帮我上传一下呗',call('training_checkin',sport='跑步',minutes=38),photo=original)
         def sent_image():
             content = self.provider_calls[-1][0][1]['content']
             self.assertEqual(content[1]['image_url']['detail'],'high')
-            prefix,encoded = content[1]['image_url']['url'].split(',',1)
-            self.assertEqual(prefix,'data:image/png;base64')
-            return base64.b64decode(encoded)
-        self.assertEqual(sent_image(),original)
+            prefix,_ = content[1]['image_url']['url'].split(',',1)
+            self.assertEqual(prefix,'data:image/jpeg;base64')
+            return content[1]['image_url']['url']
+        self.assertEqual(sent_image(),expected)
         self.assertNotIn('effort',first['actions'][0])
         second = self.propose('你自己看着这张图改',call('training_checkin',sport='跑步',minutes=38),quote=first['id'])
-        self.assertEqual(sent_image(),original)
+        self.assertEqual(sent_image(),expected)
         self.assertEqual(second['actions'][0]['photo_id'],first['replyTo'])
         self.propose('请解释这条回复',quote=second['id'],who=self.other)
         self.assertIsInstance(self.provider_calls[-1][0][1]['content'],str)
@@ -555,8 +556,7 @@ class MemberActions(unittest.TestCase):
         self.assertIn('error',json.loads(self.provider_calls[-1][0][-1]['content']))
         self.assertNotIn('data:image',json.dumps(self.provider_calls[-1][0]))
         self.propose('@影帝 找到我之前发的跑步记录',call('read_member_photo',photo_message=first['replyTo']))
-        self.assertEqual(self.provider_calls[-1][0][-1]['content'][1]['image_url']['url'],
-                         'data:image/png;base64,'+base64.b64encode(original).decode())
+        self.assertEqual(self.provider_calls[-1][0][-1]['content'][1]['image_url']['url'],expected)
 
     def test_queued_request_keeps_the_day_the_member_said_yesterday(self):
         sent=dt.datetime(2025,6,11,23,59,tzinfo=club.TZ)
@@ -590,7 +590,7 @@ class MemberActions(unittest.TestCase):
         self.assertEqual(owned,{riverside,gym})
         self.assertNotIn(teammate,owned)
         attachment=self.provider_calls[first_call+1][0][-1]['content'][1]['image_url']['url']
-        self.assertEqual(base64.b64decode(attachment.split(',',1)[1]),watch)
+        self.assertEqual(attachment,photo_parts(watch)[0]['image_url']['url'])
         self.assertEqual(card['actions'][0]['photo_id'],riverside)
         changed=self.propose('那份凭证是另一场的，先留空吧。',call('training_checkin',sport='跑步',photo_message=None),
                              quote=card['id'])
@@ -767,6 +767,98 @@ class MemberActions(unittest.TestCase):
         self.assertNotIn('actions',reply)
         self.assertTrue(all('error' in json.loads(msgs[-1]['content']) for msgs,_ in self.provider_calls[1:]))
         self.assertFalse(self.room.submit_prepared_action())
+
+    def test_photo_parts_transposes_strips_exif_resizes_and_composites_alpha_onto_white(self):
+        # EXIF orientation=6 (90 deg CW) + GPS/Make metadata on an oversized JPEG
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        exif[0x010F] = 'TestCamera'
+        raw_rotated = io.BytesIO()
+        Image.new('RGB', (3200, 1600), '#224466').save(raw_rotated, 'JPEG', exif=exif.tobytes())
+        parts = photo_parts(raw_rotated.getvalue())
+        self.assertEqual(len(parts), 1)
+        prefix, encoded = parts[0]['image_url']['url'].split(',', 1)
+        self.assertEqual(prefix, 'data:image/jpeg;base64')
+        with Image.open(io.BytesIO(base64.b64decode(encoded))) as decoded:
+            self.assertEqual(decoded.size, (1200, 2400))
+            self.assertEqual(len(decoded.getexif()), 0)
+        # Transparent RGBA PNG (normal and scrolling) composites onto white, not black
+        for size in ((40, 40), (640, 2600)):
+            raw_alpha = io.BytesIO()
+            Image.new('RGBA', size, (0, 0, 0, 0)).save(raw_alpha, 'PNG')
+            alpha_parts = photo_parts(raw_alpha.getvalue())
+            self.assertTrue(alpha_parts)
+            with Image.open(io.BytesIO(base64.b64decode(alpha_parts[0]['image_url']['url'].split(',', 1)[1]))) as decoded:
+                self.assertEqual(decoded.getpixel((5, 5)), (255, 255, 255))
+
+    def test_parallel_checkin_before_read_member_photo_is_deferred_and_corrupt_photo_or_too_many_sessions_fail_cleanly(self):
+        proof = self.room.post(self.uid, '本人', str(uuid.uuid4()), '手表图', picture(), picture())
+        parallel = {'role': 'assistant', 'content': None, 'tool_calls': [
+            {'type': 'function', 'id': 'c1', 'function': {'name': 'training_checkin', 'arguments': json.dumps({'sport': '跑步', 'minutes': 99})}},
+            {'type': 'function', 'id': 'c2', 'function': {'name': 'read_member_photo', 'arguments': json.dumps({'photo_message': proof})}},
+        ]}
+        draft = self.propose('@影帝 帮我记刚才那趟', parallel, call('training_checkin', sport='跑步', minutes=37))
+        self.assertEqual(len(draft['actions']), 1)
+        self.assertEqual((draft['actions'][0]['minutes'], draft['actions'][0]['photo_id']), (37, proof))
+        self.assertIn('看完随后附上的图片', self.provider_calls[1][0][-3]['content'])
+        # Corrupt photo bytes in read_member_photo and initial turn fail cleanly without crashing the turn
+        corrupt = self.room.post(self.uid, '本人', str(uuid.uuid4()), '损坏图', b'not-an-image', b'not-an-image')
+        self.propose('@影帝 读那张坏图', call('read_member_photo', photo_message=corrupt), text='这张图打不开，请重发。')
+        self.assertIn('error', json.loads(self.provider_calls[-1][0][-1]['content']))
+        bad_initial = self.ask_room('@影帝 按这张坏图记', quote=corrupt)
+        self.assertIn('无法读取', bad_initial['body'])
+        # Capping sessions at 31
+        day = dt.date.fromisoformat(club.now()[:10])
+        too_many = [dict(trained_on=(day - dt.timedelta(days=i)).isoformat(), sport='跑步', minutes=20) for i in range(32)]
+        capped = self.propose('@影帝 补登一个月', call('training_checkin', sessions=too_many), text='请分批提交。')
+        self.assertNotIn('actions', capped)
+        self.assertIn('31', json.loads(self.provider_calls[-1][0][-1]['content'])['error'])
+
+    def test_empty_actionless_agent_reply_rejected_and_private_sticker_only_renders_badge_in_opening(self):
+        sent = self.me.post('/club-agent/group/messages', data=dict(csrf='test', token=str(uuid.uuid4()), message='@影帝 我的积分'))
+        self.responses.extend([call('my_data', section='points'), {'role': 'assistant', 'content': ''}])
+        self.room.respond(self.room.claim(), None)
+        empty_reply = self.me.get('/club-agent/group/messages?after=' + str(sent.json['id'])).json['messages'][0]
+        self.assertEqual(empty_reply['kind'], 'error')
+        private_sticker = self.propose('@影帝 查积分只发个表情', call('my_data', section='points'),
+                                       call('send_sticker', sticker='reply', caption='保密'), text='')
+        self.assertEqual((private_sticker['kind'], private_sticker['private'], private_sticker['sticker']), ('agent', True, 'reply'))
+        opening = self.me.get('/club-agent/').get_data(as_text=True).split('id="room-entry-data"')[0]
+        article = opening.split(f'data-opening-id="{private_sticker["id"]}"')[0].rsplit('<article', 1)[1]
+        self.assertIn('has-sticker', article)
+        self.assertIn('仅你可见', opening.split(f'data-opening-id="{private_sticker["id"]}"')[1].split('</article>')[0])
+
+    def test_moments_team_data_includes_trained_on_and_leave_query_matches_competition_and_redeem_settles_penalties(self):
+        # 1. team_data(section='moments') exposes trained_on and filters by coalesce(trained_on, created)
+        backdated = (dt.date.fromisoformat(club.now()[:10]) - dt.timedelta(days=10)).isoformat()
+        club.save_training(self.uid, '体能补录', 40, 6, '十天前的训练', picture(), trained_on=backdated)
+        self.propose('@影帝 查十天前的动态', call('team_data', section='moments', start=backdated, end=backdated))
+        found = json.loads(self.provider_calls[-1][0][-1]['content'])
+        self.assertEqual(len(found), 1)
+        self.assertEqual((found[0]['sport'], found[0]['trained_on']), ('体能补录', backdated))
+        # 2. manage_leave query matches match competition
+        _, game = self.team_events()
+        with club.db() as c:
+            c.execute("UPDATE matches SET competition='岭南杯决赛' WHERE id=?", (game.split('/')[1],))
+        leave_card = self.propose('@影帝 岭南杯决赛我要请假',
+                                  call('manage_leave', operation='save', query='岭南杯决赛', reason='出差', delivery='review'))
+        self.assertEqual(leave_card['actions'][0]['fields'][0]['value'], game)
+        # 3. apply_action redeem settles overdue required penalty before allowing redemption
+        prev_week = (dt.date.fromisoformat(club.week()) - dt.timedelta(days=7)).isoformat()
+        with club.db() as c:
+            c.execute('INSERT INTO ledger(user_id,amount,note,created) VALUES(?,10,?,?)', (self.uid, '加分', club.now()))
+            rid = c.execute("INSERT INTO rewards(name,cost,stock) VALUES('结算测试礼品',10,1)").lastrowid
+        draft = self.propose('@影帝 先看看礼品', call('manage_reward', operation='redeem', target=rid, delivery='review'))
+        with club.db() as c:
+            c.execute('UPDATE users SET joined_week=? WHERE id=?', (prev_week, self.uid))
+            tid = c.execute("INSERT INTO tasks(title,detail,kind,week) VALUES('上周必做','','required',?)", (prev_week,)).lastrowid
+        def cleanup_task():
+            with club.db() as c:
+                c.execute('UPDATE tasks SET deleted=1 WHERE id=?', (tid,))
+        self.addCleanup(cleanup_task)
+        self.assertEqual(self.apply(draft).status_code, 400)
+        with club.db() as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM redemptions WHERE reward_id=?', (rid,)).fetchone()[0], 0)
 
 
 if __name__=='__main__':

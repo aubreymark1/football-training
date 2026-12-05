@@ -70,7 +70,9 @@ def leave_events(state):
             title = row['title'] if training else row['home']+' vs '+row['away']
             ref = ('session/' if training else 'match/')+str(row['id'])
             events.append(dict(ref=ref, activity=kind, title=title, starts_at=start.isoformat(timespec='seconds'),
-                               location=row['location' if training else 'venue'], leave_status=row['leave_status'],
+                               location=row['location' if training else 'venue'],
+                               competition='' if training else row['competition'],
+                               leave_status=row['leave_status'],
                                upcoming=(training or row['status']=='scheduled') and start>instant))
     return sorted(events, key=lambda e:(e['starts_at'],e['ref']))
 
@@ -96,7 +98,7 @@ def leave_form(c, uid, stamp, operation, *, event=None, activity=None, date=None
     for row in rows:
         if (event is not None and event!=row['ref']) or (activity and row['activity']!=activity):
             continue
-        if (date and date!=row['starts_at'][:10]) or query.strip() not in row['title']+' '+row['location']:
+        if (date and date!=row['starts_at'][:10]) or query.strip() not in ' '.join((row['title'],row['location'],row['competition'])):
             continue
         if operation in ('update','cancel') and row['leave_status']!='active':
             continue

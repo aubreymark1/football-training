@@ -162,9 +162,11 @@ class MemberTurn:
                     WHERE deleted=0 AND week=? AND instr(title||detail,?) ORDER BY id''', (self.club.week(),query))
                 return [{**dict(r), 'source':self.link('task/'+str(r['id']),r['title'],'../submit/'+str(r['id']))} for r in rows]
             if section == 'moments':
-                rows = c.execute('''SELECT id,COALESCE(author,'禁区影帝') AS author,title,sport,minutes,note,created FROM moment_feed
-                    WHERE visible AND instr(COALESCE(author,'禁区影帝')||coalesce(sport,'')||coalesce(note,'')||coalesce(title,''),?)
-                    AND substr(created,1,10) BETWEEN ? AND ? ORDER BY created DESC,is_art DESC,sequence DESC LIMIT 20''',
+                rows = c.execute('''SELECT f.id,COALESCE(f.author,'禁区影帝') AS author,f.title,f.sport,f.minutes,f.note,f.created,r.trained_on
+                    FROM moment_feed f LEFT JOIN records r ON NOT f.is_art AND r.id=f.sequence
+                    WHERE f.visible AND instr(COALESCE(f.author,'禁区影帝')||coalesce(f.sport,'')||coalesce(f.note,'')||coalesce(f.title,''),?)
+                    AND coalesce(r.trained_on,substr(f.created,1,10)) BETWEEN ? AND ?
+                    ORDER BY f.created DESC,f.is_art DESC,f.sequence DESC LIMIT 20''',
                     (query,start or '',end or '9999'))
                 return [{**dict(r), 'source':self.link('moment/'+r['id'],r['author']+'的动态','../moments/'+r['id'])} for r in rows]
             if section == 'team_plans':
@@ -292,6 +294,8 @@ class MemberTurn:
         elif (not isinstance(sessions,list) or not sessions or (fields | {'log_id'}) & args.keys()
               or any(not isinstance(row,dict) or 'trained_on' not in row or row.keys()-fields for row in sessions)):
             raise ValueError('多次训练请在 sessions 内分别填写日期和各自的内容。')
+        if len(sessions) > 31:
+            raise ValueError('单次最多准备 31 条训练草稿，请分批处理。')
         prepared = []
         prior = [{k:v for k,v in a.items() if k!='training_index'} for a in self.actions if a['kind']=='training']
         with self.club.db() as c:
@@ -318,6 +322,8 @@ class MemberTurn:
                     action['log_id'] = log_id
                 if action not in prior and action not in prepared:
                     prepared.append(action)
+        if len(prior) + len(prepared) > 31:
+            raise ValueError('单次最多准备 31 条训练草稿，请分批处理。')
         for index,action in enumerate(prepared,start=len(prior)):
             self.actions.append({**action,'training_index':index})
         self.private = True
@@ -455,6 +461,8 @@ def apply_action(club, uid, source, slot, action, raw_photo=None, submitted=None
         if prior:
             return json.loads(prior['result'])
         image = avatars.prepare_avatar(raw_photo)
+    if action['kind']=='site_action' and action.get('operation')=='redeem':
+        club.settle_required_penalties()
     with club.db() as c:
         c.execute('BEGIN IMMEDIATE')
         actor = c.execute('SELECT id,role,is_captain FROM users WHERE id=? AND active=1 AND deleted=0',(uid,)).fetchone()

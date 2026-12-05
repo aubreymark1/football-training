@@ -188,7 +188,7 @@ function prependHistory(chunk) {
     const a=group.turns.get(Number(last.dataset.groupId)).item;
     const b=group.turns.get(Number(anchor.dataset.groupId)).item;
     if(Math.floor(a.sentAt/60000)===Math.floor(b.sentAt/60000)) last.classList.add('shared-minute');
-    anchor.querySelector('.sender-name')?.remove();
+    if(!last.classList.contains('private-reply')) anchor.querySelector('.sender-name')?.remove();
     older.append(...first.querySelectorAll(':scope > .message'));
     first.remove();
   }
@@ -252,7 +252,7 @@ function placeMessageMeta(node,item) {
      Math.floor(previous.item.sentAt/60000)===Math.floor(item.sentAt/60000)) {
     previous.node.classList.add('shared-minute');
   }
-  if(node.parentElement.classList.contains('incoming') && !node.previousElementSibling?.matches('.message')) {
+  if(node.parentElement.classList.contains('incoming') && !item.privateFor && !node.previousElementSibling?.matches('.message:not(.private-reply)')) {
     const name=document.createElement('span');name.className='sender-name';name.textContent=item.member===null?mascotName:item.name;
     (surface || node).prepend(name);
   }
@@ -369,7 +369,7 @@ function actorPost(item) {
     }
     const practice=mine && node.querySelector('.site-practice');
     const quotedPhoto=group.turns.get(question?.quote)?.item || question?.quoteContext;
-    if(practice && !practice.dataset.photoId){
+    if(practice && item.kind!=='agent' && !practice.dataset.photoId){
       if(question?.hasPhoto)void groupEvidence(practice,question.id);
       else if(quotedPhoto?.hasPhoto && String(quotedPhoto.member)===owner)void groupEvidence(practice,quotedPhoto.id);
     }

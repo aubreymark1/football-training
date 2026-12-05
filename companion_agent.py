@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 from dataclasses import dataclass
+from PIL import Image, UnidentifiedImageError
 from werkzeug.exceptions import BadRequest, Forbidden, NotFound
 
 import companion_art
@@ -149,7 +150,10 @@ class RoomAgent:
                               '本次图片消息编号':turn.photo_id},ensure_ascii=False)
         content = context
         if turn.photo_id:
-            content = [{'type':'text','text':context},*photo_parts(room.photo(turn.photo_id,turn.uid))]
+            try:
+                content = [{'type':'text','text':context},*photo_parts(room.photo(turn.photo_id,turn.uid))]
+            except (OSError, UnidentifiedImageError, Image.DecompressionBombError):
+                return AgentReply('这张图片暂时无法读取，可以重新发送清晰的图片。',private=turn.private)
         requested_at = dt.datetime.fromtimestamp(job['sent_at']/1000,club.TZ)
         messages = [{'role':'system','content':VOICE+' 本条请求的北京时间为 '+requested_at.isoformat(timespec='minutes')+'。'},
                     {'role':'user','content':content}]
@@ -170,6 +174,21 @@ class RoomAgent:
             # Preserve DeepSeek's reasoning_content only for this tool loop; never send it to the room.
             messages.append({k:message[k] for k in ('role','content','reasoning_content','tool_calls') if k in message})
             attachments = []
+            pending_photo = False
+            for call in calls:
+                fn = call.get('function') if isinstance(call, dict) else None
+                if not isinstance(fn, dict) or fn.get('name') != 'read_member_photo':
+                    continue
+                try:
+                    parsed = json.loads(fn.get('arguments', ''))
+                except (TypeError, ValueError):
+                    continue
+                selected = parsed.get('photo_message') if isinstance(parsed, dict) else None
+                if (type(selected) is int and selected != turn.photo_id
+                        and 0 < selected <= job['id']
+                        and room.member_photo_id(turn.uid, job['id'], None, selected)):
+                    pending_photo = True
+                    break
             for call in calls:
                 try:
                     name = call['function']['name']
@@ -184,12 +203,16 @@ class RoomAgent:
                         if type(selected) is not int or not 0 < selected <= job['id'] or not room.member_photo_id(turn.uid,job['id'],None,selected):
                             raise ValueError('没有找到这张本人图片。')
                         if selected != turn.photo_id:
+                            try:
+                                parts = photo_parts(room.photo(selected,turn.uid))
+                            except (OSError, UnidentifiedImageError, Image.DecompressionBombError):
+                                raise ValueError('这张图片暂时无法读取。')
                             attachments.append({'type':'text','text':f'本人图片消息 {selected}'})
-                            attachments.extend(photo_parts(room.photo(selected,turn.uid)))
+                            attachments.extend(parts)
                         turn.photo_id = selected
                         turn.private = True
                         result = '已提供图片，可以据图填写。'
-                    elif name=='training_checkin' and attachments:
+                    elif name=='training_checkin' and (attachments or pending_photo):
                         result = '看完随后附上的图片后再按实际内容准备草稿。'
                     elif name=='team_data':
                         result = turn.team_data(**args)

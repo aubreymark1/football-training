@@ -163,7 +163,8 @@ function memberActionCard(host,item,action,slot,question,receipts){
 }
 
 function renderAgentTurn(item,question,mine){
-  const host=bot(item.body,'','filing');
+  const pose=item.actions.length?'filing':item.sticker && Object.hasOwn(alingActions,item.sticker)?item.sticker:'reply';
+  const host=bot(item.body,'',pose);
   let receipts=null;
   for(const [slot,action] of item.actions.entries()){
     if(action.kind==='link')host.append(memberLink(action.label,action.href));

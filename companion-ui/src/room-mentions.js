@@ -96,7 +96,7 @@ function roomTags(body,members=group.members.values()) {
   for(const at of body.matchAll(/[@＠]/gu)){
     if(at.index<(tags.at(-1)?.end || 0) || (at.index && /[\w.+@＠-]/u.test(body[at.index-1])))continue;
     const tail=body.slice(at.index+1);
-    const person=people.find(p=>tail.startsWith(p.name) && !/^[\p{L}\p{N}_]/u.test(tail.slice(p.name.length)));
+    const person=people.find(p=>tail.startsWith(p.name) && !/^[A-Za-z0-9_]/.test(tail.slice(p.name.length)));
     if(person)tags.push({person,start:at.index,end:at.index+1+person.name.length});
   }
   return tags;
