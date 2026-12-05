@@ -22,6 +22,35 @@ function memberLink(label,path){
   link.href=path;return link;
 }
 
+function actionFields(fields){
+  const form=memberElement('form',null,'fields site-action-fields');
+  for(const field of fields){
+    if(field.options?.length===1 && field.value){
+      const fixed=memberElement('p',null,'fixed-choice');
+      fixed.append(memberElement('small',field.label),memberElement('span',field.options[0].label));
+      const input=memberElement('input');
+      input.type='hidden';input.name=field.name;input.value=field.value;
+      form.append(fixed,input);
+      continue;
+    }
+    const label=memberElement('label',field.label,'field');
+    const input=memberElement(field.options?'select':'textarea');
+    input.name=field.name;
+    input.required=true;
+    if(field.options){
+      input.add(new Option('请选择'+field.label,''));
+      for(const option of field.options)input.add(new Option(option.label,option.value));
+    }else{
+      input.maxLength=field.max_length;
+      input.rows=2;
+    }
+    input.value=field.value;
+    label.append(input);
+    form.append(label);
+  }
+  return form;
+}
+
 function memberActionCard(host,item,action,slot,question,receipts){
   const section=memberElement('section',null,'card member-action');
   const title=memberElement('h2');
@@ -31,7 +60,7 @@ function memberActionCard(host,item,action,slot,question,receipts){
   const submit=memberElement('button',null,'smallbtn');
   submit.type='button';submit.disabled=true;
   section.append(title);host.append(section);
-  let file=null;
+  let file=null,form=null;
   const lessonHref='../workouts#lesson='+item.id+'-'+slot;
   if(action.kind==='workout'){
     title.textContent=action.plan.title;
@@ -49,6 +78,13 @@ function memberActionCard(host,item,action,slot,question,receipts){
     if(action.mode==='append')submit.textContent='追加到今日计划并开练';
     else if(action.has_plan)submit.textContent='替换今日计划并开练';
     else submit.textContent='保存并开练';
+  }else if(action.kind==='site_action'){
+    title.textContent=action.title;
+    if(action.detail)section.append(memberElement('p',action.detail,'subtle'));
+    form=actionFields(action.fields);
+    section.append(form);
+    submit.type='submit';
+    submit.textContent=action.button;
   }else if(action.kind==='profile'){
     const field=action.field;
     title.textContent={avatar:'更换我的头像',real_name:'修改我的真实姓名',nickname:'修改我的昵称'}[field];
@@ -83,7 +119,7 @@ function memberActionCard(host,item,action,slot,question,receipts){
     if(action.comment)labels.push('发表评论');
     submit.textContent=labels.join('并');
   }
-  controls.append(submit);section.append(controls,status);
+  controls.append(submit);(form || section).append(controls,status);
   function showReceipt(result){
     const href=action.kind==='workout' && result.href.includes('#ready=')?result.href+'&from='+item.id+'-'+slot:result.href;
     const link=memberLink(result.label,href);
@@ -101,7 +137,7 @@ function memberActionCard(host,item,action,slot,question,receipts){
   async function apply(){
     submit.disabled=true;status.textContent='正在保存…';
     try{
-      const result=await group.transport.applyAction(item.id,slot,file);
+      const result=await group.transport.applyAction(item.id,slot,file,form && new FormData(form));
       const href=showReceipt(result);
       if(action.kind==='profile')void syncGroup(true);
       if(action.kind==='workout')location.assign(href);
@@ -109,7 +145,8 @@ function memberActionCard(host,item,action,slot,question,receipts){
       showProblem(error.message,error.status);
     }
   }
-  submit.onclick=apply;
+  if(form)form.onsubmit=event=>{event.preventDefault();void apply();};
+  else submit.onclick=apply;
   if(action.outcome && !action.outcome.error){
     showReceipt(action.outcome);
     if(action.kind==='profile' && pendingAgentNavigation.has(item.replyTo))void syncGroup(true);
@@ -126,7 +163,8 @@ function memberActionCard(host,item,action,slot,question,receipts){
 }
 
 function renderAgentTurn(item,question,mine){
-  const host=bot(item.body,'','filing');
+  const pose=item.actions.length?'filing':item.sticker && Object.hasOwn(alingActions,item.sticker)?item.sticker:'reply';
+  const host=bot(item.body,'',pose);
   let receipts=null;
   for(const [slot,action] of item.actions.entries()){
     if(action.kind==='link')host.append(memberLink(action.label,action.href));
@@ -138,7 +176,7 @@ function renderAgentTurn(item,question,mine){
       }finally{cardDetail=prior;}
     }else if(mine && action.kind==='training'){
       clubPractice('',action,host,slot);
-    }else if(mine && ['workout','moment','profile'].includes(action.kind)){
+    }else if(mine && ['workout','moment','profile','site_action'].includes(action.kind)){
       if(action.mode!=='session' && (!action.outcome || action.outcome.error))receipts??=group.transport.receipts(item.id);
       memberActionCard(host,item,action,slot,question,receipts);
     }

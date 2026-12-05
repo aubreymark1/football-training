@@ -50,7 +50,9 @@
     const button=form.querySelector('[type="submit"]');
     button.disabled=true;
     try {
-      const [{tasks,csrf},draft]=await Promise.all([sessionInfo(),api('group/messages/'+id+'/training')]);
+      const slot=form.dataset.slot;
+      const draftPath='group/messages/'+id+'/training'+(slot===undefined?'':'?slot='+encodeURIComponent(slot));
+      const [{tasks,csrf},draft]=await Promise.all([sessionInfo(),api(draftPath)]);
       if(draft.record) {showGroupReceipt(form,draft.record);return;}
       form.dataset.source=id;
       const select=form.elements.task;
@@ -96,11 +98,11 @@
     return new File([blob],'训练截图.'+type,{type:blob.type});
   }
   const actionPath=id=>'group/messages/'+id+'/actions';
-  async function applyAction(id,slot,file) {
+  async function applyAction(id,slot,file,fields) {
     const {csrf}=await sessionInfo();
-    const data=new FormData();
-    data.append('csrf',csrf);
-    data.append('confirm','1');
+    const data=fields || new FormData();
+    data.set('csrf',csrf);
+    data.set('confirm','1');
     if(file)data.append('avatar',file);
     return api(actionPath(id)+'/'+slot,{method:'POST',body:data});
   }
@@ -111,6 +113,7 @@
     return {plan,moves};
   }
   window.clubChat={openRoom,sessionInfo,post,react,receipts:id=>api(actionPath(id)),applyAction,
+    replyThread:id=>api('group/messages/'+id+'/thread'),
     historyBefore:id=>historyPage('before',id),feed:(after,changes)=>api('group/messages?after='+after+'&reactions_after='+changes),imageUrl,evidence,prepareTraining,submitTraining,
     workoutPlan,workoutLogs:(thisWeek=false)=>api('../workouts/logs'+(thisWeek?'?period=this-week':''))};
 })();
@@ -332,6 +335,11 @@ function clubPractice(text, supplied=null, target, slot) {
     <p class="practice-error" data-practice-error role="status" hidden></p>
   </form>`),'filing',target);
   const form=message.querySelector('form');
+  if(supplied){
+    const label=document.createElement('label');label.className='field';label.textContent='训练日期';
+    const date=document.createElement('input');date.type='date';date.name='trained_on';date.value=supplied.trained_on || '';
+    label.append(date);form.prepend(label);
+  }
   if(slot!==undefined)form.dataset.slot=slot;
   if(supplied?.photo_id){
     form.dataset.photoId=supplied.photo_id;
@@ -345,6 +353,7 @@ function clubPractice(text, supplied=null, target, slot) {
     details.append(summary);
     const taskField=form.elements.task.closest('label');
     taskField.before(details);details.append(taskField);
+    if(!supplied.trained_on)details.append(form.elements.trained_on.closest('label'));
     const doseRow=form.querySelector('.record-row');
     for(const input of doseRow.querySelectorAll('input')){
       if(input.value)details.append(input.closest('label'));
@@ -465,7 +474,7 @@ async function submitClubPractice(form) {
 function showGroupReceipt(form,record) {
   form.dataset.completed='true';
   const receipt=document.createElement('div');receipt.className='practice-receipt';
-  const text=document.createElement('p');text.textContent=record.sport+' · '+record.minutes+' 分钟';
+  const text=document.createElement('p');text.textContent=[record.trained_on,record.sport,record.minutes+' 分钟'].filter(Boolean).join(' · ');
   const status=document.createElement('span');status.className='status status-'+record.status;status.textContent=record.label;
   receipt.append(text,status);
   const link=document.createElement('a');link.className='section-link';link.textContent='查看我的训练记录';
@@ -845,11 +854,14 @@ function panelRows(items,title) {
     const heading=document.createElement('h3');heading.textContent=title;panelContent.append(heading);
   }
   const list=document.createElement('ul');list.className='panel-list';
-  for(const {label,detail,target} of items) {
+  for(const {label,detail,target,openTrail} of items) {
     const li=document.createElement('li'),button=document.createElement('button'),name=document.createElement('span');
     button.className='panel-row';button.type='button';name.textContent=label;
     if(detail) {const small=document.createElement('small');small.textContent=detail;name.append(small);}
-    button.append(name);button.onclick=()=>closeCompanionPanel(()=>jumpToMessage(target));
+    button.append(name);button.onclick=()=>closeCompanionPanel(()=>{
+      if(openTrail)target.querySelector('.reply-trail').open=true;
+      jumpToMessage(target);
+    });
     li.append(button);list.append(li);
   }
   panelContent.append(list);
@@ -887,6 +899,11 @@ function renderProfile() {
     entries.push({label,detail,target:message});
   }
   panelRows(entries,'最近事项');
+  const privateReplies=[...messages.querySelectorAll('.message:has(.reply-trail)')].reverse();
+  panelRows(privateReplies.map(target=>{
+    const item=group.turns.get(Number(target.dataset.groupId)).item;
+    return {label:item.privateFor?'回复'+item.privateFor:'回复我',detail:roomTime.format(item.sentAt),target,openTrail:true};
+  }),'已载入的私下回复（'+privateReplies.length+'）');
 }
 function syncCompanionPanel(mode) {
   if(!mode) {
@@ -1168,30 +1185,36 @@ function bindMessageReactions(node,text,id) {
   trigger.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8.5 8.5 0 1 1-8-8.5M17.5 5h5m-2.5-2.5v5M8.5 14c1.6 2 4.3 2.4 6.5.1"/><path d="M8.8 9.5h.1m4.8 0h.1" stroke-width="2.6"/></svg>';
   trigger.onclick=()=>openReactionPicker(id,text,trigger);
   node.append(trigger);
-  let hold=0,origin=null,consumed=false;
-  const cancel=()=>{clearTimeout(hold);origin=null;};
-  text.addEventListener('pointerdown',event=>{
-    cancel();consumed=false;
-    if(event.pointerType==='mouse' || !event.isPrimary) return;
-    origin=[event.clientX,event.clientY];
-    hold=setTimeout(()=>{consumed=true;openReactionPicker(id,text,text);},460);
-  });
-  text.addEventListener('pointermove',event=>{
-    if(origin && Math.hypot(event.clientX-origin[0],event.clientY-origin[1])>9) cancel();
-  });
-  for(const name of ['pointerup','pointercancel','pointerleave']) text.addEventListener(name,cancel);
-  text.addEventListener('contextmenu',event=>{
-    event.preventDefault();cancel();consumed=true;
-    if(picking?.id!==id) openReactionPicker(id,text,text);
-  });
-  text.addEventListener('click',event=>{
-    if(consumed){consumed=false;event.preventDefault();event.stopImmediatePropagation();}
-  },true);
+  bindChatHold(text,()=>openReactionPicker(id,text,text));
   text.addEventListener('keydown',event=>{
     if(event.key==='ContextMenu'||(event.shiftKey && event.key==='F10')){
       event.preventDefault();openReactionPicker(id,text,text);
     }
   });
+}
+function bindChatHold(element,activate) {
+  let hold=0,origin=null,consumed=false;
+  const cancel=()=>{clearTimeout(hold);origin=null;};
+  const fire=()=>{
+    if(consumed || !element.isConnected) return;
+    consumed=true;activate();
+  };
+  element.addEventListener('pointerdown',event=>{
+    cancel();consumed=false;
+    if(event.pointerType==='mouse' || !event.isPrimary) return;
+    origin=[event.clientX,event.clientY];
+    hold=setTimeout(fire,460);
+  });
+  element.addEventListener('pointermove',event=>{
+    if(origin && Math.hypot(event.clientX-origin[0],event.clientY-origin[1])>9) cancel();
+  });
+  for(const name of ['pointerup','pointercancel','pointerleave']) element.addEventListener(name,cancel);
+  element.addEventListener('contextmenu',event=>{
+    event.preventDefault();cancel();fire();
+  });
+  element.addEventListener('click',event=>{
+    if(consumed){consumed=false;event.preventDefault();event.stopImmediatePropagation();}
+  },true);
 }
 document.addEventListener('pointerdown',e=>{
   if(picking && !picker.contains(e.target) && !picking.opener.contains(e.target)) closeReactionPicker();
@@ -1236,6 +1259,35 @@ function memberLink(label,path){
   link.href=path;return link;
 }
 
+function actionFields(fields){
+  const form=memberElement('form',null,'fields site-action-fields');
+  for(const field of fields){
+    if(field.options?.length===1 && field.value){
+      const fixed=memberElement('p',null,'fixed-choice');
+      fixed.append(memberElement('small',field.label),memberElement('span',field.options[0].label));
+      const input=memberElement('input');
+      input.type='hidden';input.name=field.name;input.value=field.value;
+      form.append(fixed,input);
+      continue;
+    }
+    const label=memberElement('label',field.label,'field');
+    const input=memberElement(field.options?'select':'textarea');
+    input.name=field.name;
+    input.required=true;
+    if(field.options){
+      input.add(new Option('请选择'+field.label,''));
+      for(const option of field.options)input.add(new Option(option.label,option.value));
+    }else{
+      input.maxLength=field.max_length;
+      input.rows=2;
+    }
+    input.value=field.value;
+    label.append(input);
+    form.append(label);
+  }
+  return form;
+}
+
 function memberActionCard(host,item,action,slot,question,receipts){
   const section=memberElement('section',null,'card member-action');
   const title=memberElement('h2');
@@ -1245,7 +1297,7 @@ function memberActionCard(host,item,action,slot,question,receipts){
   const submit=memberElement('button',null,'smallbtn');
   submit.type='button';submit.disabled=true;
   section.append(title);host.append(section);
-  let file=null;
+  let file=null,form=null;
   const lessonHref='../workouts#lesson='+item.id+'-'+slot;
   if(action.kind==='workout'){
     title.textContent=action.plan.title;
@@ -1263,6 +1315,13 @@ function memberActionCard(host,item,action,slot,question,receipts){
     if(action.mode==='append')submit.textContent='追加到今日计划并开练';
     else if(action.has_plan)submit.textContent='替换今日计划并开练';
     else submit.textContent='保存并开练';
+  }else if(action.kind==='site_action'){
+    title.textContent=action.title;
+    if(action.detail)section.append(memberElement('p',action.detail,'subtle'));
+    form=actionFields(action.fields);
+    section.append(form);
+    submit.type='submit';
+    submit.textContent=action.button;
   }else if(action.kind==='profile'){
     const field=action.field;
     title.textContent={avatar:'更换我的头像',real_name:'修改我的真实姓名',nickname:'修改我的昵称'}[field];
@@ -1297,7 +1356,7 @@ function memberActionCard(host,item,action,slot,question,receipts){
     if(action.comment)labels.push('发表评论');
     submit.textContent=labels.join('并');
   }
-  controls.append(submit);section.append(controls,status);
+  controls.append(submit);(form || section).append(controls,status);
   function showReceipt(result){
     const href=action.kind==='workout' && result.href.includes('#ready=')?result.href+'&from='+item.id+'-'+slot:result.href;
     const link=memberLink(result.label,href);
@@ -1315,7 +1374,7 @@ function memberActionCard(host,item,action,slot,question,receipts){
   async function apply(){
     submit.disabled=true;status.textContent='正在保存…';
     try{
-      const result=await group.transport.applyAction(item.id,slot,file);
+      const result=await group.transport.applyAction(item.id,slot,file,form && new FormData(form));
       const href=showReceipt(result);
       if(action.kind==='profile')void syncGroup(true);
       if(action.kind==='workout')location.assign(href);
@@ -1323,7 +1382,8 @@ function memberActionCard(host,item,action,slot,question,receipts){
       showProblem(error.message,error.status);
     }
   }
-  submit.onclick=apply;
+  if(form)form.onsubmit=event=>{event.preventDefault();void apply();};
+  else submit.onclick=apply;
   if(action.outcome && !action.outcome.error){
     showReceipt(action.outcome);
     if(action.kind==='profile' && pendingAgentNavigation.has(item.replyTo))void syncGroup(true);
@@ -1340,7 +1400,8 @@ function memberActionCard(host,item,action,slot,question,receipts){
 }
 
 function renderAgentTurn(item,question,mine){
-  const host=bot(item.body,'','filing');
+  const pose=item.actions.length?'filing':item.sticker && Object.hasOwn(alingActions,item.sticker)?item.sticker:'reply';
+  const host=bot(item.body,'',pose);
   let receipts=null;
   for(const [slot,action] of item.actions.entries()){
     if(action.kind==='link')host.append(memberLink(action.label,action.href));
@@ -1352,7 +1413,7 @@ function renderAgentTurn(item,question,mine){
       }finally{cardDetail=prior;}
     }else if(mine && action.kind==='training'){
       clubPractice('',action,host,slot);
-    }else if(mine && ['workout','moment','profile'].includes(action.kind)){
+    }else if(mine && ['workout','moment','profile','site_action'].includes(action.kind)){
       if(action.mode!=='session' && (!action.outcome || action.outcome.error))receipts??=group.transport.receipts(item.id);
       memberActionCard(host,item,action,slot,question,receipts);
     }
@@ -1373,6 +1434,7 @@ const group={transport:null,me:null,members:new Map(),scope:'球队成员可见'
 let drawingTurn=null;
 let cardDetail=null;
 let readingPosition=null;
+let lastRoomScroll=0;
 let historyContainer=null, olderBefore=null, olderRequest=null, resumeUntil=0;
 const olderButton=document.getElementById('room-older');
 const newerButton=document.getElementById('room-newer');
@@ -1398,7 +1460,15 @@ window.addEventListener('pagehide',()=>{
 });
 function groupQuestion(text) {
   if(!groupPatterns.mention.test(text)) return null;
-  return text.replace(groupPatterns.mention,'').replace(/^[\s，,、]+|[\s，,、]+$/g,'') || '在吗？';
+  let addressed=false,offset=0,question='';
+  const actor=new RegExp(groupPatterns.mention.source,'gi');
+  const strip=part=>part.replace(actor,()=>{addressed=true;return '';});
+  for(const tag of roomTags(text)){
+    if(tag.person.id==='actor') continue;
+    question+=strip(text.slice(offset,tag.start))+text.slice(tag.start,tag.end);offset=tag.end;
+  }
+  question+=strip(text.slice(offset));
+  return addressed?(question.replace(/^[\s，,、]+|[\s，,、]+$/g,'') || '在吗？'):null;
 }
 function quoteText(item) {
   const node=group.turns.get(item.id)?.node;
@@ -1410,7 +1480,7 @@ function quoteMessage(item) {
   document.getElementById('reply-draft').hidden=!item;
   document.getElementById('quote-author').textContent=item?'回复 '+item.name:'';
   document.getElementById('quote-excerpt').textContent=item?quoteText(item):'';
-  chat.placeholder=item?'回复'+item.name+'…':'发群消息，@影帝 提问…';
+  chat.placeholder=item?'回复'+item.name+'…':defaultChatPlaceholder;
   syncComposer();
 }
 document.getElementById('cancel-quote').onclick=()=>{quoteMessage(null);chat.focus({preventScroll:true});};
@@ -1479,13 +1549,15 @@ function memberState(owner) {
   return group.states.get(owner);
 }
 function updateSenderAvatar(avatar,person) {
+  avatar.setAttribute('aria-label','提及'+person.name);
+  avatar.title='长按提及'+person.name;
   const initials=Array.from(person.name.trim())[0] || '队';
   if(avatar.dataset.initial!==initials) avatar.dataset.initial=initials;
   const current=avatar.firstElementChild;
   if(current?.getAttribute('src')===person.avatar) return;
   if(!person.avatar) {avatar.replaceChildren();return;}
   const image=new Image(32,32);
-  image.alt='';image.loading='lazy';image.decoding='async';
+  image.alt='';image.loading='lazy';image.decoding='async';image.draggable=false;
   image.onload=()=>image.classList.add('loaded');
   image.src=person.avatar;
   avatar.replaceChildren(image);
@@ -1497,10 +1569,20 @@ function roomSenderGroup(item) {
   if(previous?.dataset.sender===sender) return previous;
   const section=document.createElement('div');section.className='sender-group';section.dataset.sender=sender;
   if(sender!==String(group.me.id)) {
-    const track=document.createElement('div');track.className='avatar-track';track.setAttribute('aria-hidden','true');
-    const avatar=document.createElement('span');avatar.className='sender-avatar';
-    updateSenderAvatar(avatar,item.member===null?{name:mascotName,avatar:'../static/companion-moments/actor.webp?v=6a05fba97792'}:
+    const track=document.createElement('div');track.className='avatar-track';
+    const avatar=document.createElement('button');avatar.type='button';avatar.className='sender-avatar';
+    updateSenderAvatar(avatar,item.member===null?actorMention:
       group.members.get(sender) || {name:item.name});
+    const mention=()=>insertMention(group.members.get(sender)?.name || (item.member===null?mascotName:item.name));
+    bindChatHold(avatar,mention);
+    if(item.member===null){
+      avatar.setAttribute('aria-label','查看影帝的群聊回复');
+      avatar.title='查看影帝的群聊回复，长按提及';
+    }
+    avatar.addEventListener('click',event=>{
+      if(item.member===null)openCompanionPanel('profile',avatar);
+      else if(!event.detail || !touchInput.matches || event.pointerType==='mouse') mention();
+    });
     track.append(avatar);section.append(track);section.classList.add('incoming');
   }
   container.append(section);
@@ -1534,7 +1616,7 @@ function prependHistory(chunk) {
     const a=group.turns.get(Number(last.dataset.groupId)).item;
     const b=group.turns.get(Number(anchor.dataset.groupId)).item;
     if(Math.floor(a.sentAt/60000)===Math.floor(b.sentAt/60000)) last.classList.add('shared-minute');
-    anchor.querySelector('.sender-name')?.remove();
+    if(!last.classList.contains('private-reply')) anchor.querySelector('.sender-name')?.remove();
     older.append(...first.querySelectorAll(':scope > .message'));
     first.remove();
   }
@@ -1563,7 +1645,7 @@ function loadNewerPage() {
 if(olderButton) {
   olderButton.onclick=loadOlderPage;
   newerButton.onclick=loadNewerPage;
-  let lastScroll=0, readerMoved=false;
+  let readerMoved=false;
   const nearEnd=scroller=>scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<140;
   document.addEventListener('wheel',event=>{
     readerMoved=true;
@@ -1576,9 +1658,9 @@ if(olderButton) {
     const scroller=chatScroller();
     if(event.target!==document && event.target!==scroller)return;
     const top=scroller.scrollTop;
-    if(top<lastScroll && top<160)void loadOlderPage();
-    if(readerMoved && top>lastScroll && resumeUntil && nearEnd(scroller))loadNewerPage();
-    lastScroll=top;
+    if(top<lastRoomScroll && top<160)void loadOlderPage();
+    if(readerMoved && top>lastRoomScroll && resumeUntil && nearEnd(scroller))loadNewerPage();
+    lastRoomScroll=top;
   },{capture:true,passive:true});
 }
 function messageContext(node) {
@@ -1598,7 +1680,7 @@ function placeMessageMeta(node,item) {
      Math.floor(previous.item.sentAt/60000)===Math.floor(item.sentAt/60000)) {
     previous.node.classList.add('shared-minute');
   }
-  if(node.parentElement.classList.contains('incoming') && !node.previousElementSibling?.matches('.message')) {
+  if(node.parentElement.classList.contains('incoming') && !item.privateFor && !node.previousElementSibling?.matches('.message:not(.private-reply)')) {
     const name=document.createElement('span');name.className='sender-name';name.textContent=item.member===null?mascotName:item.name;
     (surface || node).prepend(name);
   }
@@ -1621,6 +1703,36 @@ function useCard(target,action) {
   cardDetail=cardDetails(host);
   try {return action();} finally {state=previous;cardDetail=prior;}
 }
+function replyTrail(item,label){
+  const trail=memberElement('details',null,'reply-trail');
+  const summary=memberElement('summary',label);
+  const turns=memberElement('div');
+  const questionLink=(id,text)=>{
+    const link=memberElement('a',text);
+    link.href='?at='+id;
+    link.onclick=event=>{event.preventDefault();jumpToRoomId(id);};
+    return link;
+  };
+  turns.append(questionLink(item.replyTo,'查看群里的原消息'));
+  trail.append(summary,turns);
+  trail.ontoggle=async()=>{
+    if(!trail.open || !group.transport.replyThread)return;
+    try{
+      const result=await group.transport.replyThread(item.id);
+      if(!trail.open)return;
+      const list=memberElement('ol');
+      for(const turn of result.turns){
+        const row=memberElement('li');
+        row.append(questionLink(turn.question,turn.name+'的提问'),memberElement('span',turn.status+' · '+roomTime.format(turn.sentAt)));
+        list.append(row);
+      }
+      turns.replaceChildren(memberElement('small',result.turns.length+' 轮回复'),list);
+    }catch(error){
+      turns.replaceChildren(questionLink(item.replyTo,'查看群里的原消息'),memberElement('small',error.message));
+    }
+  };
+  return trail;
+}
 function actorPost(item) {
   const post=group.turns.get(item.replyTo);
   const question=post?.item || item.replyContext;
@@ -1630,6 +1742,12 @@ function actorPost(item) {
   drawingTurn=item;
   state=memberState(owner);
   try {
+    if(item.privateFor){
+      const node=bot('');
+      node.classList.add('private-reply');
+      node.append(replyTrail(item,'影帝已私下回复'+item.privateFor));
+      return node;
+    }
     if(item.kind==='agent' && item.actions){
       renderAgentTurn(item,question,mine);
     } else if(item.kind==='card') {
@@ -1652,6 +1770,7 @@ function actorPost(item) {
     const name=question?.name;
     if(item.private){
       const scope=document.createElement('span');scope.textContent='仅你可见';messageContext(node).append(scope);
+      node.append(replyTrail(item,'查看回复链'));
     }
     if(item.kind==='weekly' || item.kind==='notice'){
       node.classList.add(item.kind==='weekly'?'weekly-post':'notice-post');
@@ -1678,7 +1797,7 @@ function actorPost(item) {
     }
     const practice=mine && node.querySelector('.site-practice');
     const quotedPhoto=group.turns.get(question?.quote)?.item || question?.quoteContext;
-    if(practice && !practice.dataset.photoId){
+    if(practice && item.kind!=='agent' && !practice.dataset.photoId){
       if(question?.hasPhoto)void groupEvidence(practice,question.id);
       else if(quotedPhoto?.hasPhoto && String(quotedPhoto.member)===owner)void groupEvidence(practice,quotedPhoto.id);
     }
@@ -1713,7 +1832,7 @@ function renderGroupTurn(item) {
     const bubble=document.createElement('div');bubble.className='room-bubble';
     if(item.hasPhoto) addSentPhoto(bubble,{src:group.transport.imageUrl(item.id),label:item.name+'发的群聊图片'});
     if(item.body) {
-      const text=document.createElement('p');text.className='chat-caption';text.textContent=item.body;bubble.append(text);
+      const text=document.createElement('p');text.className='chat-caption';appendMentionText(text,item);bubble.append(text);
     }
     node.append(bubble);roomSenderGroup(item).append(node);
     if(!historyContainer && mine && item.hasPhoto && !item.body) {
@@ -1724,7 +1843,7 @@ function renderGroupTurn(item) {
   node.dataset.groupId=item.id;
   placeMessageMeta(node,item);
   group.turns.set(item.id,{node,item});
-  bindQuote(node,item);
+  if(!item.privateFor)bindQuote(node,item);
   if(group.reactions.has(item.id)) paintMessageReactions(item.id);
   group.cursor=item.id;
 }
@@ -1756,6 +1875,7 @@ function applyGroupIdentity(info) {
     }
   }
   group.me=info.me;group.members=members;group.scope=info.scope || '球队成员可见';
+  if(changedSenders.size) updateMention();
   updateAccountInNav(info.me.name,members.get(String(info.me.id))?.avatar);
   if(changedSenders.size && companionPanel.open && companionPanel.dataset.mode==='profile' && !panelContent.querySelector('.preview-nick:focus-within')) {
     const expanded=panelContent.querySelector('.group-roster')?.open;renderProfile();
@@ -1766,7 +1886,7 @@ function clearGroup() {
   setOlderBefore(null);resumeUntil=0;forwardRequested=false;
   if(newerButton)newerButton.hidden=true;
   document.getElementById('room-opening')?.remove();
-  closeReactionPicker();readingPosition=null;group.reactionCursor=0;group.reactions.clear();
+  closeReactionPicker();closeMentions();readingPosition=null;group.reactionCursor=0;group.reactions.clear();
   visibleCards.disconnect();artifactQueue.clear();
   messages.replaceChildren();sentPhotos.clear();group.turns.clear();group.states.clear();group.members.clear();group.cursor=0;group.hydrated=false;
   updateAccountInNav('队员',null);
@@ -1801,9 +1921,16 @@ async function syncGroup(refreshIdentity=false) {
           scrollBeforeInsert=chatScroller().scrollTop;
           follow=atEndOfChat() || !group.hydrated;
         }
+        const animateLatest=group.hydrated && follow && !resumeUntil && !alingReduceMotion.matches;
         for(const item of chunk.messages) {
+          const fresh=!group.turns.has(item.id);
           renderGroupTurn(item);
-          firstNew??=group.turns.get(item.id).node;
+          const node=group.turns.get(item.id).node;
+          firstNew??=node;
+          if(fresh && animateLatest && item===chunk.messages.at(-1)){
+            node.firstElementChild?.animate([{opacity:.4,transform:'translateY(5px)'},{opacity:1,transform:'none'}],
+              {duration:180,easing:'cubic-bezier(.2,.7,.3,1)'});
+          }
           if(item.member===null) newReply=true;
           else if(group.hydrated && !group.members.has(String(item.member))) group.refreshAgain=true;
         }
@@ -1828,6 +1955,8 @@ async function syncGroup(refreshIdentity=false) {
         else if(!group.hydrated && lastRoomMessage()) readFromMessage(lastRoomMessage());
         else if(follow && firstNew) readFromMessage(firstNew);
       }
+      // WebKit can coalesce the initial scroll with a quick jump back to the top.
+      if(!group.hydrated)lastRoomScroll=chatScroller().scrollTop;
       readingPosition=null;
       const wasWorking=group.working;group.working=chunk.working;
       if(group.working && !wasWorking) headerAling('think',{play:true});
@@ -1891,26 +2020,14 @@ async function sendToGroup(text,photo,fromCard=false) {
     return false;
   } finally {group.sending=false;syncComposer();}
 }
-function updateMention() {
-  const control=document.getElementById('mention-pick');
-  control.hidden=!/[@＠](?:禁区|影)?$/.test(chat.value);
-}
-function mentionActor() {
-  const start=chat.selectionStart,end=chat.selectionEnd;
-  const before=chat.value.slice(0,start).replace(/[@＠](?:禁区|影)?$/,'');
-  const inserted=before+(before && !/\s$/.test(before)?' ':'')+'@影帝 ';
-  chat.value=inserted+chat.value.slice(end);
-  chat.focus({preventScroll:true});chat.setSelectionRange(inserted.length,inserted.length);
-  chat.dispatchEvent(new Event('input',{bubbles:true}));
-}
 function groupRoster() {
   const list=document.createElement('details');list.className='group-roster';
   const summary=document.createElement('summary');summary.textContent='群成员 · '+(group.members.size+1);list.append(summary);
-  for(const person of group.members.values()) {
-    const row=document.createElement('p');row.textContent=person.name+(String(person.id)===String(group.me?.id)?'（我）':'');list.append(row);
+  for(const person of [actorMention,...group.members.values()]) {
+    const row=document.createElement('button');row.type='button';row.className='mention-member';
+    row.textContent='@'+person.name+(String(person.id)===String(group.me?.id)?'（我）':'');
+    row.onclick=()=>closeCompanionPanel(()=>insertMention(person.name));list.append(row);
   }
-  const actor=document.createElement('button');actor.type='button';actor.className='mention-member';
-  actor.textContent='@'+mascotName;actor.onclick=()=>closeCompanionPanel(mentionActor);list.append(actor);
   panelContent.append(list);
   if(group.transport?.rename) {
     const profile=document.createElement('form');profile.className='preview-nick';profile.innerHTML='<label>预览昵称<input name="nick" required maxlength="40" autocomplete="off"></label><button class="outline" type="submit">保存</button>';
@@ -1918,6 +2035,120 @@ function groupRoster() {
     profile.onsubmit=async e=>{e.preventDefault();const name=profile.elements.nick.value.trim();if(!name)return;applyGroupIdentity(await group.transport.rename(name));renderProfile();};
     list.append(profile);
   }
+}
+
+const actorMention={id:'actor',name:mascotName,avatar:'../static/companion-moments/actor.webp?v=6a05fba97792'};
+const mentionList=document.getElementById('mention-pick');
+let selectedMention=-1;
+
+function mentionQuery() {
+  if(chat.selectionStart!==chat.selectionEnd) return null;
+  const before=chat.value.slice(0,chat.selectionStart);
+  const match=/(?:^|[^a-z0-9_.+@＠-])([@＠]([^@＠\n]{0,40}))$/iu.exec(before);
+  if(!match || /\s$/.test(match[2])) return null;
+  return {start:before.length-match[1].length,query:match[2].toLocaleLowerCase()};
+}
+function closeMentions() {
+  mentionList.hidden=true;
+  mentionList.replaceChildren();
+  selectedMention=-1;
+  chat.removeAttribute('aria-activedescendant');
+}
+function insertMention(name,fromList=false) {
+  const query=mentionQuery();
+  const start=query && (fromList || !mentionList.hidden || !query.query)?query.start:chat.selectionStart;
+  let end=chat.selectionEnd;
+  if(chat.value[end]===' ') end++;
+  const gap=start && !/\s/u.test(chat.value[start-1])?' ':'';
+  chat.setRangeText(gap+'@'+name+' ',start,end,'end');
+  closeMentions();
+  chat.focus({preventScroll:true});
+  chat.dispatchEvent(new Event('input',{bubbles:true}));
+}
+function selectMention(index) {
+  const options=mentionList.children;
+  options[selectedMention]?.setAttribute('aria-selected','false');
+  selectedMention=(index+options.length)%options.length;
+  const option=options[selectedMention];
+  option.setAttribute('aria-selected','true');
+  chat.setAttribute('aria-activedescendant',option.id);
+  // Only scroll the list; scrollIntoView would also move the chat history.
+  if(option.offsetTop<mentionList.scrollTop) mentionList.scrollTop=option.offsetTop;
+  else if(option.offsetTop+option.offsetHeight>mentionList.scrollTop+mentionList.clientHeight)
+    mentionList.scrollTop=option.offsetTop+option.offsetHeight-mentionList.clientHeight;
+}
+function updateMention() {
+  const token=mentionQuery();
+  if(document.activeElement!==chat || composing || !token){closeMentions();return;}
+  const people=[actorMention,...group.members.values()].filter(p=>p.name.toLocaleLowerCase().includes(token.query));
+  if(!people.length){closeMentions();return;}
+  const fragment=document.createDocumentFragment();
+  for(const person of people){
+    const option=document.createElement('button');
+    option.type='button';option.tabIndex=-1;option.setAttribute('role','option');
+    option.id='mention-option-'+person.id;option.dataset.name=person.name;
+    option.setAttribute('aria-selected','false');
+    const face=document.createElement('span');face.className='mention-face';face.setAttribute('aria-hidden','true');
+    if(person.avatar){
+      const img=new Image(24,24);img.alt='';img.loading='lazy';
+      img.onerror=()=>{face.textContent=Array.from(person.name)[0] || '';};
+      img.src=person.avatar;face.append(img);
+    }else face.textContent=Array.from(person.name)[0] || '';
+    option.append(face,person.name);fragment.append(option);
+  }
+  mentionList.replaceChildren(fragment);mentionList.hidden=false;
+  selectedMention=-1;selectMention(0);
+}
+function handleMentionKey(event) {
+  if(mentionList.hidden || composing || event.isComposing || event.keyCode===229) return false;
+  switch(event.key){
+    case 'ArrowDown': selectMention(selectedMention+1);break;
+    case 'ArrowUp': selectMention(selectedMention-1);break;
+    case 'Enter':
+      if(event.shiftKey) return false;
+      insertMention(mentionList.children[selectedMention].dataset.name,true);break;
+    case 'Escape': closeMentions();break;
+    default:return false;
+  }
+  event.preventDefault();return true;
+}
+function bindRoomMentions() {
+  mentionList.addEventListener('mousedown',event=>event.preventDefault());
+  mentionList.addEventListener('click',event=>{
+    const option=event.target.closest('[role=option]');
+    if(option) insertMention(option.dataset.name,true);
+  });
+  chat.addEventListener('click',updateMention);
+  chat.addEventListener('keyup',event=>{
+    if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) updateMention();
+  });
+  chat.addEventListener('focus',updateMention);
+  chat.addEventListener('blur',closeMentions);
+  chat.addEventListener('compositionstart',closeMentions);
+  chat.addEventListener('compositionend',updateMention);
+  bindChatHold(document.querySelector('[data-aling-header]'),()=>insertMention(mascotName));
+}
+function roomTags(body,members=group.members.values()) {
+  if(!/[@＠]/u.test(body))return [];
+  const people=[actorMention,{id:'actor',name:'影帝'},...members].sort((a,b)=>b.name.length-a.name.length);
+  const tags=[];
+  for(const at of body.matchAll(/[@＠]/gu)){
+    if(at.index<(tags.at(-1)?.end || 0) || (at.index && /[\w.+@＠-]/u.test(body[at.index-1])))continue;
+    const tail=body.slice(at.index+1);
+    const person=people.find(p=>tail.startsWith(p.name) && !/^[A-Za-z0-9_]/.test(tail.slice(p.name.length)));
+    if(person)tags.push({person,start:at.index,end:at.index+1+person.name.length});
+  }
+  return tags;
+}
+function appendMentionText(paragraph,item) {
+  let offset=0;
+  for(const {person,start,end} of roomTags(item.body,item.mentions)){
+    const mark=document.createElement('span');mark.className='chat-mention';
+    if(String(person.id)===String(group.me?.id))mark.classList.add('mentions-me');
+    mark.textContent=item.body.slice(start,end);
+    paragraph.append(item.body.slice(offset,start),mark);offset=end;
+  }
+  paragraph.append(item.body.slice(offset));
 }
 
 const messages = document.getElementById('messages');
@@ -2376,6 +2607,7 @@ function handle(text,photo=null) {
   bot('你想练哪项？');
 }
 const composer=document.getElementById('composer');
+const defaultChatPlaceholder=chat.placeholder;
 const sendButton=composer.querySelector('.send-message');
 const agentNav=document.getElementById('agent-nav');
 const trainingNav=document.getElementById('guide-nav-home');
@@ -2384,6 +2616,7 @@ const agentTitle=document.getElementById('agent-title');
 const touchInput=matchMedia('(pointer:coarse)');
 const mobileRoom=matchMedia('(max-width:959px)');
 const keyboardViewport=window.visualViewport;
+let restingViewportHeight=0,restingViewportWidth=0;
 let composing=false;
 let trainingScroll=0;
 let conversationScroll=0;
@@ -2418,7 +2651,14 @@ function syncViewport(){
   document.body.style.setProperty('--agent-viewport',Math.floor(height)+'px');
   const inset=Math.max(0,innerHeight-height-(keyboardViewport?.offsetTop || 0));
   document.body.style.setProperty('--keyboard-inset',Math.round(inset)+'px');
-  document.body.classList.toggle('chat-keyboard',touchInput.matches && document.activeElement===chat);
+  const typing=touchInput.matches && document.activeElement===chat;
+  if(!typing || restingViewportWidth!==innerWidth || !restingViewportHeight){
+    restingViewportWidth=innerWidth;restingViewportHeight=height;
+  }
+  // Native WebView resizes its layout for the IME. Safari can resize just the visual viewport.
+  const obscured=Math.max(inset,restingViewportHeight-height);
+  const keyboardOpen=typing && obscured>Math.max(90,restingViewportHeight*.15);
+  document.body.classList.toggle('chat-keyboard',keyboardOpen);
   if(nearEnd && !atEndOfChat()) chatScroller().scrollTop=chatScroller().scrollHeight;
 }
 new ResizeObserver(()=>{
@@ -2537,6 +2777,7 @@ const retire=form=>{
   form.querySelectorAll('input,select,textarea,button').forEach(element=>element.disabled=true);
 };
 chat.addEventListener('keydown',event=>{
+  if(handleMentionKey(event)) return;
   if(event.key==='Enter'&&!touchInput.matches&&!event.shiftKey&&!event.isComposing&&!composing&&event.keyCode!==229){
     event.preventDefault();
     if(!sendButton.disabled) composer.requestSubmit();
@@ -2613,6 +2854,6 @@ function activateGroupCard(button) {
     case 'review-to-plan': beginPlan('排一周计划');break;
   }
 }
-document.getElementById('mention-pick').onclick=mentionActor;
+bindRoomMentions();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden && group.started) void syncGroup(true);});
 window.addEventListener('online',()=>{if(group.started) void syncGroup(true);});

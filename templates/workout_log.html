@@ -5,7 +5,7 @@
 {% set training_day=(log.started_at or log.created)[:10] %}
 <a class="back" href="{{ url_for('workout_history',day=training_day,_anchor='agenda') if log.user_id == me.id else url_for('admin',section='review') }}">{{ '训练日历与记录' if log.user_id == me.id else '审核列表' }}</a>
 <header class="studio-title"><p>{{ training_day }}{% if log.started_at and log.ended_at %} · {{ log.started_at[11:16] }}–{% if log.ended_at[:10]!=training_day %}{{ log.ended_at[5:10] }} {% endif %}{{ log.ended_at[11:16] }}{% endif %} · {{ '训练已保存' if not log.status else status_label(log.status) }}</p><h1>{{ log.title }}</h1></header>
-<div class="result-strip"><div><strong>{{ (log.seconds//60) }}<small>分</small>{{ log.seconds%60 }}<small>秒</small></strong><span>训练计时</span></div><div><strong>{{ summary.totals.sets }}<small>组</small></strong><span>实际完成</span></div>
+<div class="result-strip"><div><strong>{{ (log.seconds//60) }}<small>分</small>{{ log.seconds%60 }}<small>秒</small></strong><span>训练场计时</span></div><div><strong>{{ summary.totals.sets }}<small>组</small></strong><span>实际完成</span></div>
 {% if summary.totals.reps %}<div><strong>{{ summary.totals.reps }}<small>次</small></strong><span>累计重复</span></div>{% endif %}
 {% if summary.totals.kg %}<div><strong>{{ '%g'|format(summary.totals.kg) }}<small>kg</small></strong><span>外加重量 × 次数合计</span></div>{% endif %}
 {% if summary.totals.meters %}<div><strong>{{ '%g'|format(summary.totals.meters/1000) }}<small>km</small></strong><span>记录距离</span></div>{% endif %}

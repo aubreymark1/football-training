@@ -134,7 +134,7 @@
           <div class="listrow">
             <div>
               <strong>{{ r.title }}</strong>
-              <p class="mono">{{ r.sport }} · {{ r.minutes }} min · {{ r.created[5:10] }}</p>
+              <p class="mono">{{ r.sport }} · {{ r.minutes }} min · {{ (r.trained_on or r.created)[5:10] }}</p>
               {% if r.review_note %}
                 <p>备注：{{ r.review_note }}</p>
               {% endif %}{% include '_record_points.html' %}

@@ -18,7 +18,7 @@ from pathlib import Path
 from flask import Flask
 from PIL import Image
 
-from companion_queue import ChatQueue, RequestConflict
+from companion_queue import ChatQueue, RequestConflict, resolve_member_mentions
 
 
 ROOT = Path(__file__).resolve().parent
@@ -72,6 +72,57 @@ def wait_until(condition, timeout=15):
 
 
 class QueueSemantics(unittest.TestCase):
+    def test_member_mentions_survive_reopen_and_do_not_summon_the_actor(self):
+        roster=[{'name':'影帝球迷','id':2},{'name':'阿远','id':3},{'name':'alice','id':4}]
+        body='@影帝球迷今晚来吗 ＠阿远看一下，@阿远 明天见 @alice2'
+        mentions=resolve_member_mentions(body,roster)
+        self.assertEqual(mentions,[{'name':'影帝球迷','id':2},{'name':'阿远','id':3}])
+        with tempfile.TemporaryDirectory() as directory:
+            room=ChatQueue(Path(directory))
+            first=room.post(1,'小林','mention',body,mentions=mentions)
+            self.assertEqual(first,room.post(1,'小林','mention',body,mentions=[]))
+            messages=ChatQueue(Path(directory)).feed(0)['messages']
+            self.assertEqual(len(messages),1)
+            self.assertEqual(messages[0]['mentions'],mentions)
+            self.assertFalse(room.feed(0)['working'])
+
+    def test_prepared_action_exception_records_error_and_unblocks_feed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def broken(*args):
+                raise RuntimeError('transient db failure')
+            room = ChatQueue(Path(directory), submit_action=broken)
+            source = room.post(1, '小林', 'tok1', '请假')
+            with room.connection() as db:
+                room.append_reply(db, source, '影帝已私下回复小林', 'agent', agent_data={
+                    'private': True, 'body': '已帮你提交', 'actions': [{'kind': 'site_action', 'direct': True}],
+                })
+                db.execute('INSERT INTO member_submissions(source,slot) VALUES(?,0)', (source,))
+            self.assertEqual(len(room.feed(0, member=1)['messages']), 1)
+            self.assertTrue(room.submit_prepared_action())
+            self.assertFalse(room.submit_prepared_action())
+            msgs = room.feed(0, member=1)['messages']
+            self.assertEqual(len(msgs), 2)
+            self.assertEqual(msgs[1]['body'], '')
+            self.assertEqual(msgs[1]['actions'][0]['outcome'], {'error': '自动办理失败，请在卡片上重试。', 'status': 500})
+
+    def test_reference_context_preserves_private_sticker_only_for_recipient(self):
+        with tempfile.TemporaryDirectory() as directory:
+            room = ChatQueue(Path(directory))
+            source = room.post(1, '小林', 'q1', '@影帝 查积分', model_ready=False)
+            with room.connection() as db:
+                db.execute('DELETE FROM messages WHERE reply_to=?', (source,))
+                room.append_reply(db, source, '影帝已私下回复小林', 'agent', agent_data={
+                    'private': True, 'body': '', 'actions': [], 'sticker': 'reply', 'stickerCaption': '仅本人可见贴纸',
+                })
+                reply_id = db.execute('SELECT id FROM messages WHERE reply_to=?', (source,)).fetchone()[0]
+            for i in range(30):
+                room.post(2, '阿远', f'pad-{i}', f'聊天 {i}')
+            room.post(1, '小林', 'q2', '看这张', quote=reply_id)
+            owner_ctx = room.feed(0, member=1, latest=10)['messages'][-1]['quoteContext']
+            other_ctx = room.feed(0, member=2, latest=10)['messages'][-1]['quoteContext']
+            self.assertEqual((owner_ctx['sticker'], owner_ctx['stickerCaption']), ('reply', '仅本人可见贴纸'))
+            self.assertEqual((other_ctx['sticker'], other_ctx['stickerCaption']), (None, None))
+
     def test_tail_backfill_restore_and_live_updates_have_independent_cursors(self):
         with tempfile.TemporaryDirectory() as directory:
             room = ChatQueue(Path(directory))

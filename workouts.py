@@ -509,7 +509,7 @@ def register(app, *, db, current, login_required, now, week):
         today = now()[:10]
         return render_template('workout_log.html', log=row, summary=summary, dimensions=CATALOG['dimensions'],
                                body_parts=CATALOG['bodyParts'], muscle_groups=anatomy.GROUPS, muscle_regions=anatomy.REGIONS,
-                               tasks=tasks, minutes=max(1, math.ceil(row['seconds']/60)),
+                               tasks=tasks, minutes=math.ceil(row['seconds']/60) if row['seconds']>=60 else '',
                                today=today, schedule_day=diary.day_after(diary.read_day(today)), form_id=str(uuid.uuid4()))
 
     @app.post('/workouts/logs/<log_id>/feedback')

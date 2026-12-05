@@ -6,6 +6,7 @@ const group={transport:null,me:null,members:new Map(),scope:'球队成员可见'
 let drawingTurn=null;
 let cardDetail=null;
 let readingPosition=null;
+let lastRoomScroll=0;
 let historyContainer=null, olderBefore=null, olderRequest=null, resumeUntil=0;
 const olderButton=document.getElementById('room-older');
 const newerButton=document.getElementById('room-newer');
@@ -31,7 +32,15 @@ window.addEventListener('pagehide',()=>{
 });
 function groupQuestion(text) {
   if(!groupPatterns.mention.test(text)) return null;
-  return text.replace(groupPatterns.mention,'').replace(/^[\s，,、]+|[\s，,、]+$/g,'') || '在吗？';
+  let addressed=false,offset=0,question='';
+  const actor=new RegExp(groupPatterns.mention.source,'gi');
+  const strip=part=>part.replace(actor,()=>{addressed=true;return '';});
+  for(const tag of roomTags(text)){
+    if(tag.person.id==='actor') continue;
+    question+=strip(text.slice(offset,tag.start))+text.slice(tag.start,tag.end);offset=tag.end;
+  }
+  question+=strip(text.slice(offset));
+  return addressed?(question.replace(/^[\s，,、]+|[\s，,、]+$/g,'') || '在吗？'):null;
 }
 function quoteText(item) {
   const node=group.turns.get(item.id)?.node;
@@ -43,7 +52,7 @@ function quoteMessage(item) {
   document.getElementById('reply-draft').hidden=!item;
   document.getElementById('quote-author').textContent=item?'回复 '+item.name:'';
   document.getElementById('quote-excerpt').textContent=item?quoteText(item):'';
-  chat.placeholder=item?'回复'+item.name+'…':'发群消息，@影帝 提问…';
+  chat.placeholder=item?'回复'+item.name+'…':defaultChatPlaceholder;
   syncComposer();
 }
 document.getElementById('cancel-quote').onclick=()=>{quoteMessage(null);chat.focus({preventScroll:true});};
@@ -112,13 +121,15 @@ function memberState(owner) {
   return group.states.get(owner);
 }
 function updateSenderAvatar(avatar,person) {
+  avatar.setAttribute('aria-label','提及'+person.name);
+  avatar.title='长按提及'+person.name;
   const initials=Array.from(person.name.trim())[0] || '队';
   if(avatar.dataset.initial!==initials) avatar.dataset.initial=initials;
   const current=avatar.firstElementChild;
   if(current?.getAttribute('src')===person.avatar) return;
   if(!person.avatar) {avatar.replaceChildren();return;}
   const image=new Image(32,32);
-  image.alt='';image.loading='lazy';image.decoding='async';
+  image.alt='';image.loading='lazy';image.decoding='async';image.draggable=false;
   image.onload=()=>image.classList.add('loaded');
   image.src=person.avatar;
   avatar.replaceChildren(image);
@@ -130,10 +141,20 @@ function roomSenderGroup(item) {
   if(previous?.dataset.sender===sender) return previous;
   const section=document.createElement('div');section.className='sender-group';section.dataset.sender=sender;
   if(sender!==String(group.me.id)) {
-    const track=document.createElement('div');track.className='avatar-track';track.setAttribute('aria-hidden','true');
-    const avatar=document.createElement('span');avatar.className='sender-avatar';
-    updateSenderAvatar(avatar,item.member===null?{name:mascotName,avatar:'__CHAT_ACTOR_AVATAR__'}:
+    const track=document.createElement('div');track.className='avatar-track';
+    const avatar=document.createElement('button');avatar.type='button';avatar.className='sender-avatar';
+    updateSenderAvatar(avatar,item.member===null?actorMention:
       group.members.get(sender) || {name:item.name});
+    const mention=()=>insertMention(group.members.get(sender)?.name || (item.member===null?mascotName:item.name));
+    bindChatHold(avatar,mention);
+    if(item.member===null){
+      avatar.setAttribute('aria-label','查看影帝的群聊回复');
+      avatar.title='查看影帝的群聊回复，长按提及';
+    }
+    avatar.addEventListener('click',event=>{
+      if(item.member===null)openCompanionPanel('profile',avatar);
+      else if(!event.detail || !touchInput.matches || event.pointerType==='mouse') mention();
+    });
     track.append(avatar);section.append(track);section.classList.add('incoming');
   }
   container.append(section);
@@ -167,7 +188,7 @@ function prependHistory(chunk) {
     const a=group.turns.get(Number(last.dataset.groupId)).item;
     const b=group.turns.get(Number(anchor.dataset.groupId)).item;
     if(Math.floor(a.sentAt/60000)===Math.floor(b.sentAt/60000)) last.classList.add('shared-minute');
-    anchor.querySelector('.sender-name')?.remove();
+    if(!last.classList.contains('private-reply')) anchor.querySelector('.sender-name')?.remove();
     older.append(...first.querySelectorAll(':scope > .message'));
     first.remove();
   }
@@ -196,7 +217,7 @@ function loadNewerPage() {
 if(olderButton) {
   olderButton.onclick=loadOlderPage;
   newerButton.onclick=loadNewerPage;
-  let lastScroll=0, readerMoved=false;
+  let readerMoved=false;
   const nearEnd=scroller=>scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<140;
   document.addEventListener('wheel',event=>{
     readerMoved=true;
@@ -209,9 +230,9 @@ if(olderButton) {
     const scroller=chatScroller();
     if(event.target!==document && event.target!==scroller)return;
     const top=scroller.scrollTop;
-    if(top<lastScroll && top<160)void loadOlderPage();
-    if(readerMoved && top>lastScroll && resumeUntil && nearEnd(scroller))loadNewerPage();
-    lastScroll=top;
+    if(top<lastRoomScroll && top<160)void loadOlderPage();
+    if(readerMoved && top>lastRoomScroll && resumeUntil && nearEnd(scroller))loadNewerPage();
+    lastRoomScroll=top;
   },{capture:true,passive:true});
 }
 function messageContext(node) {
@@ -231,7 +252,7 @@ function placeMessageMeta(node,item) {
      Math.floor(previous.item.sentAt/60000)===Math.floor(item.sentAt/60000)) {
     previous.node.classList.add('shared-minute');
   }
-  if(node.parentElement.classList.contains('incoming') && !node.previousElementSibling?.matches('.message')) {
+  if(node.parentElement.classList.contains('incoming') && !item.privateFor && !node.previousElementSibling?.matches('.message:not(.private-reply)')) {
     const name=document.createElement('span');name.className='sender-name';name.textContent=item.member===null?mascotName:item.name;
     (surface || node).prepend(name);
   }
@@ -254,6 +275,36 @@ function useCard(target,action) {
   cardDetail=cardDetails(host);
   try {return action();} finally {state=previous;cardDetail=prior;}
 }
+function replyTrail(item,label){
+  const trail=memberElement('details',null,'reply-trail');
+  const summary=memberElement('summary',label);
+  const turns=memberElement('div');
+  const questionLink=(id,text)=>{
+    const link=memberElement('a',text);
+    link.href='?at='+id;
+    link.onclick=event=>{event.preventDefault();jumpToRoomId(id);};
+    return link;
+  };
+  turns.append(questionLink(item.replyTo,'查看群里的原消息'));
+  trail.append(summary,turns);
+  trail.ontoggle=async()=>{
+    if(!trail.open || !group.transport.replyThread)return;
+    try{
+      const result=await group.transport.replyThread(item.id);
+      if(!trail.open)return;
+      const list=memberElement('ol');
+      for(const turn of result.turns){
+        const row=memberElement('li');
+        row.append(questionLink(turn.question,turn.name+'的提问'),memberElement('span',turn.status+' · '+roomTime.format(turn.sentAt)));
+        list.append(row);
+      }
+      turns.replaceChildren(memberElement('small',result.turns.length+' 轮回复'),list);
+    }catch(error){
+      turns.replaceChildren(questionLink(item.replyTo,'查看群里的原消息'),memberElement('small',error.message));
+    }
+  };
+  return trail;
+}
 function actorPost(item) {
   const post=group.turns.get(item.replyTo);
   const question=post?.item || item.replyContext;
@@ -263,6 +314,12 @@ function actorPost(item) {
   drawingTurn=item;
   state=memberState(owner);
   try {
+    if(item.privateFor){
+      const node=bot('');
+      node.classList.add('private-reply');
+      node.append(replyTrail(item,'影帝已私下回复'+item.privateFor));
+      return node;
+    }
     if(item.kind==='agent' && item.actions){
       renderAgentTurn(item,question,mine);
     } else if(item.kind==='card') {
@@ -285,6 +342,7 @@ function actorPost(item) {
     const name=question?.name;
     if(item.private){
       const scope=document.createElement('span');scope.textContent='仅你可见';messageContext(node).append(scope);
+      node.append(replyTrail(item,'查看回复链'));
     }
     if(item.kind==='weekly' || item.kind==='notice'){
       node.classList.add(item.kind==='weekly'?'weekly-post':'notice-post');
@@ -311,7 +369,7 @@ function actorPost(item) {
     }
     const practice=mine && node.querySelector('.site-practice');
     const quotedPhoto=group.turns.get(question?.quote)?.item || question?.quoteContext;
-    if(practice && !practice.dataset.photoId){
+    if(practice && item.kind!=='agent' && !practice.dataset.photoId){
       if(question?.hasPhoto)void groupEvidence(practice,question.id);
       else if(quotedPhoto?.hasPhoto && String(quotedPhoto.member)===owner)void groupEvidence(practice,quotedPhoto.id);
     }
@@ -346,7 +404,7 @@ function renderGroupTurn(item) {
     const bubble=document.createElement('div');bubble.className='room-bubble';
     if(item.hasPhoto) addSentPhoto(bubble,{src:group.transport.imageUrl(item.id),label:item.name+'发的群聊图片'});
     if(item.body) {
-      const text=document.createElement('p');text.className='chat-caption';text.textContent=item.body;bubble.append(text);
+      const text=document.createElement('p');text.className='chat-caption';appendMentionText(text,item);bubble.append(text);
     }
     node.append(bubble);roomSenderGroup(item).append(node);
     if(!historyContainer && mine && item.hasPhoto && !item.body) {
@@ -357,7 +415,7 @@ function renderGroupTurn(item) {
   node.dataset.groupId=item.id;
   placeMessageMeta(node,item);
   group.turns.set(item.id,{node,item});
-  bindQuote(node,item);
+  if(!item.privateFor)bindQuote(node,item);
   if(group.reactions.has(item.id)) paintMessageReactions(item.id);
   group.cursor=item.id;
 }
@@ -389,6 +447,7 @@ function applyGroupIdentity(info) {
     }
   }
   group.me=info.me;group.members=members;group.scope=info.scope || '球队成员可见';
+  if(changedSenders.size) updateMention();
   updateAccountInNav(info.me.name,members.get(String(info.me.id))?.avatar);
   if(changedSenders.size && companionPanel.open && companionPanel.dataset.mode==='profile' && !panelContent.querySelector('.preview-nick:focus-within')) {
     const expanded=panelContent.querySelector('.group-roster')?.open;renderProfile();
@@ -399,7 +458,7 @@ function clearGroup() {
   setOlderBefore(null);resumeUntil=0;forwardRequested=false;
   if(newerButton)newerButton.hidden=true;
   document.getElementById('room-opening')?.remove();
-  closeReactionPicker();readingPosition=null;group.reactionCursor=0;group.reactions.clear();
+  closeReactionPicker();closeMentions();readingPosition=null;group.reactionCursor=0;group.reactions.clear();
   visibleCards.disconnect();artifactQueue.clear();
   messages.replaceChildren();sentPhotos.clear();group.turns.clear();group.states.clear();group.members.clear();group.cursor=0;group.hydrated=false;
   updateAccountInNav('队员',null);
@@ -434,9 +493,16 @@ async function syncGroup(refreshIdentity=false) {
           scrollBeforeInsert=chatScroller().scrollTop;
           follow=atEndOfChat() || !group.hydrated;
         }
+        const animateLatest=group.hydrated && follow && !resumeUntil && !alingReduceMotion.matches;
         for(const item of chunk.messages) {
+          const fresh=!group.turns.has(item.id);
           renderGroupTurn(item);
-          firstNew??=group.turns.get(item.id).node;
+          const node=group.turns.get(item.id).node;
+          firstNew??=node;
+          if(fresh && animateLatest && item===chunk.messages.at(-1)){
+            node.firstElementChild?.animate([{opacity:.4,transform:'translateY(5px)'},{opacity:1,transform:'none'}],
+              {duration:180,easing:'cubic-bezier(.2,.7,.3,1)'});
+          }
           if(item.member===null) newReply=true;
           else if(group.hydrated && !group.members.has(String(item.member))) group.refreshAgain=true;
         }
@@ -461,6 +527,8 @@ async function syncGroup(refreshIdentity=false) {
         else if(!group.hydrated && lastRoomMessage()) readFromMessage(lastRoomMessage());
         else if(follow && firstNew) readFromMessage(firstNew);
       }
+      // WebKit can coalesce the initial scroll with a quick jump back to the top.
+      if(!group.hydrated)lastRoomScroll=chatScroller().scrollTop;
       readingPosition=null;
       const wasWorking=group.working;group.working=chunk.working;
       if(group.working && !wasWorking) headerAling('think',{play:true});
@@ -524,26 +592,14 @@ async function sendToGroup(text,photo,fromCard=false) {
     return false;
   } finally {group.sending=false;syncComposer();}
 }
-function updateMention() {
-  const control=document.getElementById('mention-pick');
-  control.hidden=!/[@＠](?:禁区|影)?$/.test(chat.value);
-}
-function mentionActor() {
-  const start=chat.selectionStart,end=chat.selectionEnd;
-  const before=chat.value.slice(0,start).replace(/[@＠](?:禁区|影)?$/,'');
-  const inserted=before+(before && !/\s$/.test(before)?' ':'')+'@影帝 ';
-  chat.value=inserted+chat.value.slice(end);
-  chat.focus({preventScroll:true});chat.setSelectionRange(inserted.length,inserted.length);
-  chat.dispatchEvent(new Event('input',{bubbles:true}));
-}
 function groupRoster() {
   const list=document.createElement('details');list.className='group-roster';
   const summary=document.createElement('summary');summary.textContent='群成员 · '+(group.members.size+1);list.append(summary);
-  for(const person of group.members.values()) {
-    const row=document.createElement('p');row.textContent=person.name+(String(person.id)===String(group.me?.id)?'（我）':'');list.append(row);
+  for(const person of [actorMention,...group.members.values()]) {
+    const row=document.createElement('button');row.type='button';row.className='mention-member';
+    row.textContent='@'+person.name+(String(person.id)===String(group.me?.id)?'（我）':'');
+    row.onclick=()=>closeCompanionPanel(()=>insertMention(person.name));list.append(row);
   }
-  const actor=document.createElement('button');actor.type='button';actor.className='mention-member';
-  actor.textContent='@'+mascotName;actor.onclick=()=>closeCompanionPanel(mentionActor);list.append(actor);
   panelContent.append(list);
   if(group.transport?.rename) {
     const profile=document.createElement('form');profile.className='preview-nick';profile.innerHTML='<label>预览昵称<input name="nick" required maxlength="40" autocomplete="off"></label><button class="outline" type="submit">保存</button>';

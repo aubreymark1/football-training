@@ -738,4 +738,23 @@ class Flow(unittest.TestCase):
    c.execute('INSERT INTO ledger(user_id,amount,note,created) VALUES(?,?,?,?)',(uid,12,'测试加分',m.now()))
   page=member.get('/rewards').get_data(as_text=True)
   self.assertNotIn('还差',page); self.assertIn('兑换后还剩 2 分',page)
+ def test_redeem_settles_required_penalties_before_spending(self):
+  import datetime as dt
+  member=m.app.test_client(); self.join_member(member)
+  prev=(dt.date.fromisoformat(m.week())-dt.timedelta(days=7)).isoformat()
+  self.login('coach')
+  self.post('/admin/task',{'title':'上周必做','detail':'','week':prev,'kind':'required','points':'0','cap':'1'})
+  self.post('/admin/reward',{'name':'训练背心','cost':'10','stock':'1'})
+  with m.db() as c:
+   uid=c.execute("SELECT id FROM users WHERE name='player'").fetchone()[0]
+   rid=c.execute('SELECT id FROM rewards').fetchone()[0]
+   c.execute('UPDATE users SET joined_week=? WHERE id=?',(prev,uid))
+   c.execute('INSERT INTO ledger(user_id,amount,note,created) VALUES(?,10,?,?)',(uid,'测试加分',m.now()))
+  # Directly POST /redeem without visiting /rewards first; penalty must settle and block redemption.
+  response=self.post('/redeem/%d'%rid,{},member)
+  self.assertEqual(response.status_code,302)
+  self.assertTrue(response.headers['Location'].endswith('/rewards'))
+  with m.db() as c:
+   self.assertEqual(c.execute('SELECT count(*) FROM redemptions').fetchone()[0],0)
+   self.assertEqual(c.execute('SELECT sum(amount) FROM ledger WHERE user_id=?',(uid,)).fetchone()[0],0)
 if __name__=='__main__': unittest.main()

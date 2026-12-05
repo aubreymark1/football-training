@@ -20,13 +20,26 @@
 .moment-btn{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 10px;border:1px solid var(--line);border-radius:var(--r-xs);background:var(--bg-deep);color:var(--text-2);font-size:12px}
 .moment-btn.is-liked,.moment-btn[data-liked="1"]{border-color:rgba(229,57,88,.35);background:var(--accent-soft);color:var(--accent)}
 .moment-hide,.moment-comment form button{border:0;background:none;padding:4px 6px;color:var(--text-3);font-size:12px}
-.moment-interactions{border-top:1px solid var(--line);padding:8px 0;margin-top:10px}
+.moment-interactions{padding:5px 9px;margin-top:10px;border-radius:10px;background:color-mix(in srgb,var(--bg-raised) 66%,var(--bg-page))}
 .moment-likes{color:var(--text-2);font-size:12.5px;overflow-wrap:anywhere}
 .moment-likes span{color:var(--accent);margin-right:4px}
 .moment-likes+.moment-comment{border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
 .moment-comment{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .moment-comment p{margin:2px 0;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0;color:var(--text-2);font-size:13px}
 .moment-comment strong{color:var(--text-1)}
+.moment-comment-line{flex:1;min-width:0;display:block;padding:5px 2px;border:0;border-radius:5px;background:none;text-align:start;font:inherit;font-size:13.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text-2)}
+.moment-comment-line:active{background:var(--bg-raised)}
+.moment-reply-target{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 5px;color:var(--text-2);font-size:13px}
+.moment-reply-target[hidden],.moment-comment-status:empty{display:none}
+.moment-reply-target [data-clear-reply]{border:0;background:none;padding:4px;color:var(--text-2);font:inherit}
+.moment-comment-status{margin:5px 0;color:var(--warn);font-size:13px}
+@media(pointer:coarse){.moment-comment-line{min-height:34px}.moment-comment-box input[name=content]{font-size:16px}}
+@media(prefers-reduced-motion:no-preference){
+  .moment-comment-box.is-open,.moment-reply-target:not([hidden]){animation:moment-reveal .16s ease-out}
+  .moment-btn,.moment-comment-line{transition:background-color .15s ease-out,transform .12s ease-out}
+  .moment-btn:active{transform:scale(.96)}
+  @keyframes moment-reveal{from{opacity:.3;transform:translateY(4px)}to{opacity:1;transform:none}}
+}
 .moment-comment form{flex:none}
 .moment-comment-box{display:none;margin-top:10px}
 .moment-comment-box.is-open,.moment-comment-box:target{display:block}

@@ -189,11 +189,14 @@ function panelRows(items,title) {
     const heading=document.createElement('h3');heading.textContent=title;panelContent.append(heading);
   }
   const list=document.createElement('ul');list.className='panel-list';
-  for(const {label,detail,target} of items) {
+  for(const {label,detail,target,openTrail} of items) {
     const li=document.createElement('li'),button=document.createElement('button'),name=document.createElement('span');
     button.className='panel-row';button.type='button';name.textContent=label;
     if(detail) {const small=document.createElement('small');small.textContent=detail;name.append(small);}
-    button.append(name);button.onclick=()=>closeCompanionPanel(()=>jumpToMessage(target));
+    button.append(name);button.onclick=()=>closeCompanionPanel(()=>{
+      if(openTrail)target.querySelector('.reply-trail').open=true;
+      jumpToMessage(target);
+    });
     li.append(button);list.append(li);
   }
   panelContent.append(list);
@@ -231,6 +234,11 @@ function renderProfile() {
     entries.push({label,detail,target:message});
   }
   panelRows(entries,'最近事项');
+  const privateReplies=[...messages.querySelectorAll('.message:has(.reply-trail)')].reverse();
+  panelRows(privateReplies.map(target=>{
+    const item=group.turns.get(Number(target.dataset.groupId)).item;
+    return {label:item.privateFor?'回复'+item.privateFor:'回复我',detail:roomTime.format(item.sentAt),target,openTrail:true};
+  }),'已载入的私下回复（'+privateReplies.length+'）');
 }
 function syncCompanionPanel(mode) {
   if(!mode) {
