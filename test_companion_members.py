@@ -428,6 +428,28 @@ class MemberActions(unittest.TestCase):
         self.assertEqual(self.apply(changed).status_code,200)
         self.assertEqual(self.me.get('/workouts/plan').json['title'],'冲刺课')
 
+    def test_new_machine_prescriptions_keep_assistance_in_the_room_and_the_plan(self):
+        rows=[dict(id='assisted-dip',sets=2,target=6,rest=45,per_set={'2':{'assist_kg':15}}),
+              dict(id='machine-assisted-pull-up',sets=1,target=5,rest=30,assist_kg=20)]
+        lesson=self.propose('@影帝 安排辅助双杠和辅助引体',call('prepare_workout',mode='today',title='器械辅助',items=rows))
+        prescriptions=self.room.member_actions(lesson['id'],self.uid)['actions'][0]['rows']
+        self.assertIn('助力 0 kg',prescriptions[0])
+        self.assertIn('助力 20 kg',prescriptions[1])
+        self.assertEqual(self.apply(lesson).status_code,200)
+        dip,pull=self.me.get('/workouts/plan').json['items']
+        self.assertEqual((dip['kg'],dip['assist_kg'],pull['kg'],pull['assist_kg']),(0,0,0,20))
+        self.assertEqual(dip['per_set'],{'2':{'assist_kg':15}})
+
+    def test_room_prescriptions_preserve_total_sets_and_the_requested_side(self):
+        move=dict(id='dumbbell-row',sets=3,target=8,rest=45)
+        lesson=self.propose('@影帝 排一节单侧力量课',call('prepare_workout',mode='session',title='单侧力量',
+                          items=[move,dict(move,sets=1,sides=['right'])]))
+        action=self.room.member_actions(lesson['id'],self.uid)['actions'][0]
+        self.assertIn('左 2 组 · 右 1 组',action['rows'][0])
+        self.assertIn('左 0 组 · 右 1 组',action['rows'][1])
+        plan=self.me.get(f"/club-agent/group/messages/{lesson['id']}/workout/0").json
+        self.assertEqual([row['sides'] for row in plan['items']],[['left','right','left'],['right']])
+
     def test_standalone_lesson_stays_with_its_owner_and_leaves_today_intact(self):
         move=dict(id='squat',sets=2,target=8,rest=45)
         self.me.post('/workouts/plan',data=dict(csrf='test',revision='0',payload=json.dumps(dict(title='今日原计划',items=[move]))))
@@ -516,6 +538,24 @@ class MemberActions(unittest.TestCase):
             self.assertEqual(c.execute('SELECT record_id FROM workout_logs WHERE id=?',(log_id,)).fetchone()[0],rid)
         rejected=self.propose('@影帝 登记',call('training_checkin',log_id=log_id),who=self.other)
         self.assertEqual(rejected['kind'],'text')
+
+    def test_member_logs_use_started_at_and_self_reported_rpe_and_kcal(self):
+        from datetime import datetime
+        log_id=str(uuid.uuid4())
+        entry=dict(id='squat',sets=1,target=8,rest=30,done=[dict(target=8,kg=0)])
+        old_start=int(datetime.fromisoformat('2024-02-29T23:58:00+08:00').timestamp()*1000)
+        res=self.me.post('/workouts/logs',data=dict(csrf='test',payload=json.dumps({
+            'title':'跨午夜训练','items':[entry],'token':log_id,'seconds':600,
+            'started_at':old_start,'ended_at':old_start+600000})))
+        self.assertEqual(res.status_code,200)
+        self.assertEqual(self.me.post(f'/workouts/logs/{log_id}/feedback',data=dict(csrf='test',rpe='7',kcal='240')).status_code,303)
+        self.propose('@影帝 我最近练了啥？',call('my_data',section='logs'),call('my_data',section='week_logs'))
+        logs=json.loads(self.provider_calls[1][0][-1]['content'])
+        week_logs=json.loads(self.provider_calls[2][0][-1]['content'])
+        self.assertEqual(week_logs,[])
+        self.assertEqual(len(logs),1)
+        self.assertEqual((logs[0]['effort'],logs[0]['device_kcal'],logs[0]['load']),(7,240,70.0))
+        self.assertTrue(logs[0]['created'].startswith('2024-02-29'))
 
     def test_missing_effort_reuses_earlier_photo_and_missing_photo_only_needs_one_upload(self):
         proof=self.room.post(self.uid,'本人',str(uuid.uuid4()),'今天的训练图',picture(),picture())

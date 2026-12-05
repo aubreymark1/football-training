@@ -56,14 +56,19 @@ def exercises(terms):
         word = string(term, 40, '动作关键词').casefold()
         ranked = []
         for ex in workouts.EXERCISES.values():
-            names = (ex['id'].casefold(), ex['name'].casefold())
+            names = [name.casefold() for name in (ex['id'], ex['name'], *ex.get('aliases', []))]
             detail = [ex['gear'], workouts.CATALOG['groups'][ex['group']], *ex['muscles'],
-                      *(workouts.CATALOG['bodyParts'][p] for p in ex['parts']), *ex.get('aliases', [])]
+                      *(workouts.CATALOG['bodyParts'][p] for p in ex['parts'])]
             score = 3 if word in names else 2 if any(word in n for n in names) else int(any(word in str(n).casefold() for n in detail))
             if score:
                 ranked.append((score, ex))
         for _, ex in sorted(ranked, key=lambda pair: -pair[0])[:5]:
             result[ex['id']] = {k: ex[k] for k in ('id','name','unit','sets','target','rest','gear')}
+            if ex.get('assisted'):
+                result[ex['id']]['assist_kg'] = 0
+            if ex.get('sideMode') == 'separate':
+                sides = ['left','right'] * ((ex['sets']+1)//2)
+                result[ex['id']].update(sets=len(sides), sides=sides)
             result[ex['id']]['units'] = list(dict.fromkeys([ex['unit'], *ex.get('paces', {})]))
     return list(result.values())
 
@@ -72,8 +77,14 @@ def exercises(terms):
 def dose_description(item):
     exercise = workouts.EXERCISES.get(item['id'],item)
     unit = workouts.UNITS[item.get('unit') or exercise['unit']]
-    text = f"{exercise['name']} · {item['sets']} 组 × {item['target']} {unit}"
-    if item['kg']:
+    sets = f"{item['sets']} 组"
+    if item.get('sides'):
+        left, right = item['sides'].count('left'), item['sides'].count('right')
+        sets = f'每侧 {left} 组' if left == right else f'左 {left} 组 · 右 {right} 组'
+    text = f"{exercise['name']} · {sets} × {item['target']} {unit}"
+    if 'assist_kg' in item:
+        text += f" · 助力 {item['assist_kg']} kg"
+    elif item['kg']:
         text += f" · {item['kg']} kg"
     text += f" · 休息 {item['rest']} 秒"
     if item.get('per_set'):
@@ -244,11 +255,15 @@ class MemberTurn:
                 return [dict(row) for row in rows]
             if section in ('logs','week_logs'):
                 since = self.club.week() if section=='week_logs' else ''
-                sql = '''SELECT w.id,w.title,w.created,w.seconds,w.items,r.minutes,r.effort FROM workout_logs w
-                    LEFT JOIN records r ON r.id=w.record_id WHERE w.user_id=? AND w.created>=? ORDER BY w.created DESC,w.rowid DESC'''
+                sql = '''SELECT w.id,w.title,coalesce(w.started_at,w.created) AS created,w.seconds,w.items,r.minutes,
+                    coalesce(r.effort,w.rpe) AS effort,w.device_kcal FROM workout_logs w
+                    LEFT JOIN records r ON r.id=w.record_id WHERE w.user_id=? AND coalesce(w.started_at,w.created)>=?
+                    ORDER BY coalesce(w.started_at,w.created) DESC,w.rowid DESC'''
                 rows = c.execute(sql + (' LIMIT 20' if not since else ''),(self.uid,since))
                 return [{'id':r['id'],'title':r['title'],'created':r['created'],'seconds':r['seconds'],
-                         '登记分钟':r['minutes'],'计时来源':'训练场页面计时','effort':r['effort'],'load':r['minutes']*r['effort'] if r['effort'] is not None else None,
+                         '登记分钟':r['minutes'],'计时来源':'训练场页面计时',
+                         'effort':r['effort'],'device_kcal':r['device_kcal'],
+                         'load':round((r['minutes'] if r['minutes'] is not None else r['seconds']/60)*r['effort'],2) if r['effort'] is not None else None,
                          'sets':sum(len(item['done']) for item in json.loads(r['items'])),
                          'source':self.link('log/'+r['id'],r['title'],'../workouts/logs/'+r['id'])} for r in rows]
         raise ValueError('未知的个人资料。')
@@ -338,7 +353,7 @@ class MemberTurn:
             mode = args['mode']
             if mode not in ('today','append','replace','preview','session') or type(args.get('open_now',False)) is not bool:
                 raise ValueError('请指定训练课的保存方式。')
-            plan = workouts.normalize(args)
+            plan = workouts.normalize(args, new_prescription=True)
             if not plan['items']:
                 raise ValueError('训练课需要至少一个动作。')
             base = self.personal_data('plan')

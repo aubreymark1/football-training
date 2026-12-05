@@ -1,6 +1,46 @@
-{% extends 'base.html' %}{% block title %}训练手记 · LINGNAN UNITED{% endblock %}
+{% extends 'base.html' %}{% block title %}训练日历与记录 · LINGNAN UNITED{% endblock %}
 {% block head %}<link rel="stylesheet" href="{{ url_for('static',filename='workout/studio.css') }}">{% endblock %}
-{% block content %}<a class="back" href="{{ url_for('workout_studio') }}">个人训练场</a>
-<header class="studio-title"><h1>我的训练手记</h1></header>
-{% if rows %}{% include '_workout_rows.html' %}{% else %}<p class="plan-empty">还没有训练记录。</p>{% endif %}
-<nav class="studio-topline">{% if page>1 %}<a href="{{ url_for('workout_history',page=page-1) }}">上一页</a>{% endif %}{% if more %}<a href="{{ url_for('workout_history',page=page+1) }}">下一页</a>{% endif %}</nav>{% endblock %}
+{% block main_class %}studio-page diary-page{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('workout_studio') }}">个人训练场</a>
+<header class="studio-title"><h1>训练日历与记录</h1></header>
+<section aria-label="训练日历" class="training-calendar">
+  <div class="calendar-head">
+    <h2>{{ month.year }} 年 {{ month.month }} 月</h2>
+    <nav aria-label="切换月份">
+      {% if previous %}<a aria-label="上个月" href="{{ url_for('workout_history',month=previous) }}">‹</a>{% endif %}
+      <a href="{{ url_for('workout_history',day=today) }}">今天</a>
+      {% if following %}<a aria-label="下个月" href="{{ url_for('workout_history',month=following) }}">›</a>{% endif %}
+    </nav>
+  </div>
+  <div class="calendar-grid">
+    {% for weekday in '一二三四五六日' %}<span class="weekday">{{ weekday }}</span>{% endfor %}
+    {% for week in weeks %}{% for d in week %}{% if d.n %}
+      <a href="{{ url_for('workout_history',day=d.date,_anchor='agenda') }}" class="calendar-day{% if d.date==today %} is-today{% endif %}{% if selected and d.date==selected.isoformat() %} is-selected{% endif %}"
+         aria-label="{{ d.date }}，已练 {{ d.done }} 次，待练 {{ d.planned }} 次"{% if d.date==today %} aria-current="date"{% endif %}>
+        {{ d.n }}<span class="day-marks" aria-hidden="true">{% if d.done %}<i></i>{% endif %}{% if d.planned %}<i class="pending"></i>{% endif %}</span>
+      </a>{% else %}<span></span>{% endif %}{% endfor %}{% endfor %}
+  </div>
+  <div class="calendar-foot"><span>本月已练 {{ count }} 次{% if count %} · {{ minutes }} 分钟{% endif %}</span><span class="calendar-legend"><i></i> 已练 <i class="pending"></i> 待练</span></div>
+</section>
+<section id="agenda" aria-labelledby="agenda-title">
+  <div class="studio-heading"><h2 id="agenda-title">{% if selected %}{{ selected.month }} 月 {{ selected.day }} 日{% elif month_filter %}{{ month.month }} 月日程{% else %}最近训练{% endif %}</h2>
+    {% if selected and selected.isoformat()>=today %}<a class="text-action" href="{{ url_for('workout_studio',on=selected.isoformat()) }}">安排训练</a>{% elif not rows %}<a class="text-action" href="{{ url_for('workout_studio') }}">去训练场</a>{% endif %}
+  </div>
+  {% if rows %}<ul class="diary-entries">
+    {% for row in rows %}<li>
+      {% if row.kind=='planned' %}
+        <div><strong>{{ row.title }}</strong><small>{{ row.day }} · 待练</small></div>
+        <div class="entry-actions"><a class="studio-outline" href="{{ url_for('workout_studio',booking=row.id) }}">开始训练</a>
+        <form method="post" action="{{ url_for('workout_cancel',booking=row.id) }}" data-confirm="取消这次训练安排？" data-confirm-action="取消安排">{{ csrf_field() }}<button class="text-action" type="submit">取消安排</button></form></div>
+      {% else %}
+        <a class="entry-link" href="{{ url_for('workout_log', log_id=row.id) }}"><span><strong>{{ row.title }}</strong><small>{{ row.day }} · {{ (row.seconds+59)//60 }} 分钟{% if row.status %} · {{ status_label(row.status) }}{% endif %}</small></span><span>已完成 ›</span></a>
+      {% endif %}
+    </li>{% endfor %}
+  </ul>{% else %}<p class="empty-line">{{ '当天没有训练安排或记录。' if selected else '这个月没有训练安排或记录。' if month_filter else '保存第一场训练后，可以在这里回看。' }}</p>{% endif %}
+</section>
+<nav class="diary-nav" aria-label="训练记录翻页">
+  {% if page>1 %}<a href="{{ url_for('workout_history',page=page-1,month=month_filter,day=selected,_anchor='agenda') }}">上一页</a>{% endif %}
+  {% if more %}<a href="{{ url_for('workout_history',page=page+1,month=month_filter,day=selected,_anchor='agenda') }}">下一页</a>{% endif %}
+  {% if selected or month_filter %}<a href="{{ url_for('workout_history',_anchor='agenda') }}">全部训练记录</a>{% endif %}
+</nav>{% endblock %}
