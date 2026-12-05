@@ -316,6 +316,24 @@ class MemberActions(unittest.TestCase):
         rejected=self.propose('@影帝 登记',call('training_checkin',log_id=log_id),who=self.other)
         self.assertEqual(rejected['kind'],'text')
 
+    def test_member_logs_use_started_at_and_self_reported_rpe_and_kcal(self):
+        from datetime import datetime
+        log_id=str(uuid.uuid4())
+        entry=dict(id='squat',sets=1,target=8,rest=30,done=[dict(target=8,kg=0)])
+        old_start=int(datetime.fromisoformat('2024-02-29T23:58:00+08:00').timestamp()*1000)
+        res=self.me.post('/workouts/logs',data=dict(csrf='test',payload=json.dumps({
+            'title':'跨午夜训练','items':[entry],'token':log_id,'seconds':600,
+            'started_at':old_start,'ended_at':old_start+600000})))
+        self.assertEqual(res.status_code,200)
+        self.assertEqual(self.me.post(f'/workouts/logs/{log_id}/feedback',data=dict(csrf='test',rpe='7',kcal='240')).status_code,303)
+        self.propose('@影帝 我最近练了啥？',call('my_data',section='logs'),call('my_data',section='week_logs'))
+        logs=json.loads(self.provider_calls[1][0][-1]['content'])
+        week_logs=json.loads(self.provider_calls[2][0][-1]['content'])
+        self.assertEqual(week_logs,[])
+        self.assertEqual(len(logs),1)
+        self.assertEqual((logs[0]['effort'],logs[0]['device_kcal'],logs[0]['load']),(7,240,70.0))
+        self.assertTrue(logs[0]['created'].startswith('2024-02-29'))
+
     def test_missing_effort_reuses_earlier_photo_and_missing_photo_only_needs_one_upload(self):
         proof=self.room.post(self.uid,'本人',str(uuid.uuid4()),'今天的训练图',picture(),picture())
         card=self.propose('@影帝 用刚才传的那张图登记跑步 25 分钟',

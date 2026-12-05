@@ -3,7 +3,7 @@ import json
 import math
 import secrets
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
 
@@ -67,7 +67,7 @@ def number(value, low, high, *, whole=False):
 def label(value, limit):
     if not isinstance(value, str) or not value.strip() or len(value.strip()) > limit:
         raise ValueError('请检查训练名称')
-    return value.strip()
+    return ' '.join(value.split())
 
 
 def normalize(payload, *, completed=False, new_prescription=False):
@@ -379,11 +379,14 @@ def register(app, *, db, current, login_required, now, week):
             started = ended = None
             stamp = now()
             if 'started_at' in payload or 'ended_at' in payload:
-                start_ms = number(payload.get('started_at'),0,253402214399000,whole=True)
-                end_ms = number(payload.get('ended_at'),start_ms,253402214399000,whole=True)
-                zone = datetime.fromisoformat(stamp).tzinfo
-                started,ended = [datetime.fromtimestamp(t/1000,zone).isoformat(timespec='seconds') for t in (start_ms,end_ms)]
-        except (ValueError, AttributeError, TypeError) as exc:
+                current_dt = datetime.fromisoformat(stamp)
+                max_ms = int(current_dt.timestamp()*1000) + 300_000
+                start_ms = number(payload.get('started_at'),1577836800000,max_ms,whole=True)
+                end_ms = number(payload.get('ended_at'),start_ms,max_ms,whole=True)
+                epoch = datetime(1970,1,1,tzinfo=timezone.utc)
+                started,ended = [(epoch + timedelta(milliseconds=t)).astimezone(current_dt.tzinfo).isoformat(timespec='seconds')
+                                 for t in (start_ms,end_ms)]
+        except (ValueError, AttributeError, TypeError, OSError, OverflowError) as exc:
             return jsonify(error=str(exc) or '训练记录格式有误'), 400
         items = json.dumps(plan['items'], ensure_ascii=False)
         with db() as c:

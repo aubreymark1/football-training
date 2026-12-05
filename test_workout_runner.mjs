@@ -206,3 +206,42 @@ test('asymmetric plans preserve side-specific overrides and respect the per-side
   assert.deepEqual(separate.map(r=>r.token),['booked','max']);
   assert.equal(openLesson(separate,scheduled,'retry',100)[0].token,'booked');
 });
+
+test('restoreRun tolerates missing drafts and orphaned weightEdit entries', () => {
+  const withoutDrafts={version:2,token:'nodrafts',title:'恢复',items:[structuredClone(plan.items[0])],index:0,set:1,phase:'ready',since:null,bankedMs:0,rest:0,restHeldMs:0,closed:[]};
+  assert.equal(restoreRun(withoutDrafts)?.token,'nodrafts');
+  const orphaned={...withoutDrafts,token:'orphan',drafts:{'9/1':{weightEdit:{reps:'5',next:'20'}}}};
+  const restored=restoreRun(orphaned);
+  assert.equal(restored.drafts['9/1'].weightEdit,undefined);
+});
+
+test('share-card opens the sheet without eager fetch and caches the lazy image fetch', async () => {
+  const fs=await import('node:fs'), vm=await import('node:vm');
+  let fetches=0, shown=0, shared=null;
+  const sendFile={hidden:true};
+  const elements={
+    report:{dataset:{share:'/share',csrf:'tok'},querySelector:()=>({href:'/card.png'})},
+    'share-card':{},'share-sheet':{showModal(){shown++;},close(){}},
+    'share-url':{value:'',hidden:true,dataset:{url:''}},'copy-card':{},'revoke-card':{hidden:true},
+    'share-status':{textContent:'old'},'send-card-file':sendFile,'close-share':{}
+  };
+  class FakeFile { constructor(parts,name,opts){ this.name=name; this.type=opts?.type; } }
+  const ctx={
+    document:{getElementById:id=>elements[id]}, location:{href:'https://example.test/workouts/logs/1'}, URL,
+    File:FakeFile, navigator:{canShare:()=>true,share:async data=>{shared=data;}},
+    fetch:async()=>{ fetches++; return {ok:true,blob:async()=>({type:'image/png'})}; }
+  };
+  vm.runInNewContext(fs.readFileSync(new URL('./static/workout/share-card.js',import.meta.url),'utf8'),ctx);
+  assert.equal(fetches,0);
+  elements['share-card'].onclick();
+  assert.equal(shown,1);
+  assert.equal(elements['share-status'].textContent,'');
+  await new Promise(r=>setTimeout(r,0));
+  assert.equal(fetches,1);
+  assert.equal(sendFile.hidden,false);
+  elements['share-card'].onclick();
+  assert.equal(shown,2);
+  assert.equal(fetches,1);
+  await sendFile.onclick();
+  assert.equal(shared.files[0].name,'training.png');
+});

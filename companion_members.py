@@ -224,11 +224,14 @@ class MemberTurn:
                 return [dict(row) for row in rows]
             if section in ('logs','week_logs'):
                 since = self.club.week() if section=='week_logs' else ''
-                sql = '''SELECT w.id,w.title,w.created,w.seconds,w.items,r.minutes,r.effort FROM workout_logs w
-                    LEFT JOIN records r ON r.id=w.record_id WHERE w.user_id=? AND w.created>=? ORDER BY w.created DESC,w.rowid DESC'''
+                sql = '''SELECT w.id,w.title,coalesce(w.started_at,w.created) AS created,w.seconds,w.items,r.minutes,
+                    coalesce(r.effort,w.rpe) AS effort,w.device_kcal FROM workout_logs w
+                    LEFT JOIN records r ON r.id=w.record_id WHERE w.user_id=? AND coalesce(w.started_at,w.created)>=?
+                    ORDER BY coalesce(w.started_at,w.created) DESC,w.rowid DESC'''
                 rows = c.execute(sql + (' LIMIT 20' if not since else ''),(self.uid,since))
                 return [{'id':r['id'],'title':r['title'],'created':r['created'],'seconds':r['seconds'],
-                         'effort':r['effort'],'load':r['minutes']*r['effort'] if r['effort'] is not None else None,
+                         'effort':r['effort'],'device_kcal':r['device_kcal'],
+                         'load':round((r['minutes'] if r['minutes'] is not None else r['seconds']/60)*r['effort'],2) if r['effort'] is not None else None,
                          'sets':sum(len(item['done']) for item in json.loads(r['items'])),
                          'source':self.link('log/'+r['id'],r['title'],'../workouts/logs/'+r['id'])} for r in rows]
         raise ValueError('未知的个人资料。')

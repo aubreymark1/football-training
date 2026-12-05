@@ -443,3 +443,55 @@ class Workouts(unittest.TestCase):
             self.assertEqual(c.execute('SELECT title,started_at,ended_at,rpe,device_kcal,share_token FROM workout_logs').fetchone(),
                              ('旧记录',None,None,None,None,None))
             self.assertEqual(c.execute('SELECT count(*) FROM workout_schedule').fetchone()[0],0)
+
+    def test_multiline_labels_bounded_timestamps_weighted_holds_and_generic_muscles(self):
+        from datetime import datetime
+        from workouts import EXERCISES, FAMILY_FOR, normalize, summarize
+        from workout_report import facts, render
+        # Multiline title and custom name normalize whitespace and render PNG safely.
+        custom = dict(id='custom', name='农夫\n行走', unit='m', focus='strength', part='core',
+                      sets=1, target=40, kg=24, rest=60, done=[dict(target=40, kg=24)])
+        hold = dict(id='plank', sets=1, target=60, kg=10, rest=30, done=[dict(target=60, kg=10)])
+        run_move = dict(id='easy-run', sets=1, target=5, rest=0, done=[dict(target=5)])
+        payload = dict(title='周末\n体能\t加练', items=[custom, hold, run_move], seconds=900, token=str(uuid.uuid4()))
+        saved = self.post(self.member, '/workouts/logs', payload=json.dumps(payload))
+        self.assertEqual(saved.status_code, 200, saved.data)
+        log_url = saved.json['url']
+        log_data = self.member.get('/workouts/logs').json['logs'][0]
+        self.assertEqual(log_data['title'], '周末 体能 加练')
+        self.assertEqual(log_data['items'][0]['name'], '农夫 行走')
+        self.assertEqual(self.member.get(log_url + '/card.png').mimetype, 'image/png')
+        # Defensively render PNG even if raw multiline text reaches workout_report.render.
+        items = normalize(payload, completed=True)['items']
+        report_facts = facts(dict(title='原始\n标题', player='队员\r\n一号', seconds=900, started_at=None,
+                                  created=club.now(), device_kcal=None, rpe=None, effort=None),
+                             items, EXERCISES, FAMILY_FOR, summarize(items))
+        self.assertIn('最高负重 24 kg', [g['loads'] for g in report_facts['groups']])
+        self.assertIn('最高负重 10 kg', [g['loads'] for g in report_facts['groups']])
+        self.assertEqual(report_facts['primary']['abs'], 1)
+        self.assertEqual(report_facts['primary']['calves'], 1)
+        png_bytes = render(json.dumps(report_facts, ensure_ascii=False, separators=(',', ':')))
+        with Image.open(io.BytesIO(png_bytes)) as png:
+            self.assertEqual(png.width, 960)
+        # Bounded started_at/ended_at rejects pre-2020, far-future, and reversed timestamps without crashing.
+        now_ms = int(datetime.fromisoformat(club.now()).timestamp() * 1000)
+        for start_ms, end_ms in [(0, 1000), (1577836799000, 1577836800000),
+                                 (now_ms + 600_000, now_ms + 660_000), (253402214399000, 253402214399000),
+                                 (now_ms, now_ms - 1000)]:
+            bad = dict(payload, token=str(uuid.uuid4()), started_at=start_ms, ended_at=end_ms)
+            self.assertEqual(self.post(self.member, '/workouts/logs', payload=json.dumps(bad)).status_code, 400)
+        boundary = dict(payload, token=str(uuid.uuid4()), started_at=1577836800000, ended_at=1577836860000)
+        self.assertEqual(self.post(self.member, '/workouts/logs', payload=json.dumps(boundary)).status_code, 200)
+        # companion_members personal_data('logs'/'week_logs') respects started_at, rpe, device_kcal, and safe load.
+        import companion_members
+        log_id = boundary['token']
+        self.assertEqual(self.post(self.member, f'/workouts/logs/{log_id}/feedback', rpe='7', kcal='240').status_code, 303)
+        with self.member.session_transaction() as sess:
+            uid = sess['uid']
+        turn = companion_members.MemberTurn(club, None, {'member': uid}, 0, {'id': uid, 'name': 'm', 'role': 'member', 'is_captain': 0, 'match_manager': 0})
+        all_logs = turn.personal_data('logs')
+        week_logs = turn.personal_data('week_logs')
+        old_row = next(r for r in all_logs if r['id'] == log_id)
+        self.assertEqual((old_row['effort'], old_row['device_kcal'], old_row['load']), (7, 240, 105.0))
+        self.assertTrue(old_row['created'].startswith('2020-01-01'))
+        self.assertNotIn(log_id, [r['id'] for r in week_logs])

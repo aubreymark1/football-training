@@ -192,10 +192,11 @@ export function setupRunner() {
   }
 
   function showInputs(item,info,dose,draft,work,inactive) {
-    const load=weightField(item), earlier=draft?.segments || [], timed=isTimed(info.unit);
+    const load=weightField(item), segments=draft?.segments || [];
+    const earlier=work?segments:[], timed=isTimed(info.unit);
     const weighted=load==='assist_kg' || info.weighted || (info.group==='strength' && info.unit==='reps') ||
       dose[load]>0 || draft?.kg>0 || earlier.length>0;
-    fields.hidden=inactive || (!work && !weighted);
+    fields.hidden=inactive || (!work && (!weighted || segments.length>0));
     addRow.hidden=inactive || !work || !weighted || info.unit!=='reps';
     addRow.disabled=earlier.length>=1999;
     if (fields.hidden) return;
@@ -349,6 +350,7 @@ export function setupRunner() {
     if (busy || !run) return;
     if (!completed()) { discardEmpty(); return; }
     endRun(run,Date.now()); persist(); busy=true; render();
+    wakeLock?.release().catch(()=>{}); wakeLock=null;
     const saving=run.token;
     try {
       const seconds=Math.min(86400,Math.max(1,Math.round(run.bankedMs/1000)));
@@ -407,8 +409,11 @@ export function setupRunner() {
   function currentWeight() {
     const value=weightInput.valueAsNumber;
     if (Number.isFinite(value) && weightInput.validity.valid) return value;
-    const item=row(), saved=Number(draftFor(run)?.kg ?? setDose(item,run.set-1)[weightField(item)]);
-    return Number.isFinite(saved)?saved:0;
+    const draftKg=draftFor(run)?.kg;
+    const saved=draftKg==null || draftKg===''?NaN:Number(draftKg);
+    if (Number.isFinite(saved) && saved>=0 && saved<=1000) return saved;
+    const item=row(), planned=Number(setDose(item,run.set-1)[weightField(item)]);
+    return Number.isFinite(planned)?planned:0;
   }
   function updateStepper() {
     const kg=currentWeight();

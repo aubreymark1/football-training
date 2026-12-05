@@ -174,17 +174,18 @@ export function restoreRun(saved, isTimedRow) {
   if (!saved?.items?.length) return null;
   if (saved.version === 2) {
     // Older sessions kept an open weight-change form separately from the set.
-    for (const [key,draft] of Object.entries(saved.drafts)) {
-      const edit=draft.weightEdit;
+    for (const [key,draft] of Object.entries(saved.drafts || {})) {
+      const edit=draft?.weightEdit;
       if (!edit) continue;
+      delete draft.weightEdit;
       if (edit.reps!=='' || edit.next!=='') {
         const [index,set]=key.split('/').map(Number), row=saved.items[index];
+        if (!row) continue;
         const load='assist_kg' in row?'assist_kg':'kg', override=row.per_set?.[set];
         appendDose(draft,{kg:draft.kg ?? override?.[load] ?? row[load] ?? 0, target:edit.reps},
           override?.target ?? row.target);
         draft.kg=edit.next;
       }
-      delete draft.weightEdit;
     }
     return saved;
   }

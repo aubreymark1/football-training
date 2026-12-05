@@ -4,31 +4,27 @@
   const sheet=document.getElementById('share-sheet'), input=document.getElementById('share-url');
   const copy=document.getElementById('copy-card'), revoke=document.getElementById('revoke-card');
   const status=document.getElementById('share-status');
-  let imageFile, supportsFiles=false;
+  let imageFile, loadingFile, supportsFiles=false;
   const sendFile=document.getElementById('send-card-file');
   const imageUrl=root.querySelector('.report-thumb').href;
-  try {supportsFiles=navigator.canShare?.({files:[new File([''],'training.png',{type:'image/png'})]});} catch {}
-  if (supportsFiles) {
-    fetch(imageUrl).then(r=>{if(!r.ok)throw Error();return r.blob();})
+  try {supportsFiles=Boolean(navigator.share && navigator.canShare?.({files:[new File([''],'training.png',{type:'image/png'})]}));} catch {}
+  function prepareImage(){
+    if(!supportsFiles || imageFile || loadingFile)return;
+    loadingFile=fetch(imageUrl).then(r=>{if(!r.ok)throw Error();return r.blob();})
       .then(blob=>{if(blob.type==='image/png'){
         imageFile=new File([blob],'training.png',{type:'image/png'});sendFile.hidden=false;
-      }}).catch(()=>{});
+      }}).catch(()=>{loadingFile=null;});
   }
   function setLink(url){
     input.value=url?new URL(url,location.href).href:'';input.hidden=!url;revoke.hidden=!url;
   }
   setLink(input.dataset.url);
   sendFile.onclick=async()=>{
+    if(!imageFile)return;
     try{await navigator.share({files:[imageFile]});sheet.close();}
     catch(error){if(error.name!=='AbortError')status.textContent='也可以复制链接或保存图片。';}
   };
-  open.onclick=async()=>{
-    if(!input.value && imageFile && navigator.share){
-      try{await navigator.share({files:[imageFile]});return;}
-      catch(error){if(error.name==='AbortError')return;}
-    }
-    status.textContent='';sheet.showModal();
-  };
+  open.onclick=()=>{status.textContent='';prepareImage();sheet.showModal();};
   document.getElementById('close-share').onclick=()=>sheet.close();
   async function update(action){
     const response=await fetch(root.dataset.share,{method:'POST',body:new URLSearchParams({csrf:root.dataset.csrf,action})});

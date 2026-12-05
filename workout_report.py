@@ -1,6 +1,7 @@
 """A shareable PNG built from completed sets, including the unit actually recorded."""
 import io
 import json
+import threading
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
@@ -65,14 +66,14 @@ def facts(log, items, catalog, families, summary):
             amount = s['target']
             if unit=='reps':
                 g['reps'] += amount
-                for part in s.get('segments',[s]):
-                    g['max_kg'] = max(g['max_kg'],part.get('kg',0))
-                    if 'assist_kg' in part:
-                        g['assistance'].append(part['assist_kg'])
             elif unit in ('min','sec'):
                 g['seconds'] += amount*(60 if unit=='min' else 1)
             else:
                 g['meters'] += amount*(1000 if unit=='km' else 1)
+            for part in s.get('segments',[s]):
+                g['max_kg'] = max(g['max_kg'],part.get('kg',0))
+                if 'assist_kg' in part:
+                    g['assistance'].append(part['assist_kg'])
     lines = []
     for name,g in groups.items():
         amounts = [f"{g['sets']} 组"]
@@ -100,12 +101,14 @@ def facts(log, items, catalog, families, summary):
                 kg=round(summary['totals']['kg'],2),rpe=log['effort'] or log['rpe'],kcal=log['device_kcal'],
                 groups=lines,primary=dict(roles[2].most_common()),support=dict(roles[1].most_common()))
 
+_RENDER_LOCK = threading.Lock()
+
 @lru_cache(maxsize=20)
 def font(size):
     return ImageFont.truetype(str(ASSETS/'workout-sc.otf'),size)
 
 def fit(draw, value, size, width):
-    value=str(value)
+    value=' '.join(str(value).split())
     if draw.textlength(value,font=font(size))<=width:
         return value
     low,high=0,len(value)
@@ -146,7 +149,7 @@ def muscle_image(primary,support):
     return body.resize((330,320),Image.Resampling.LANCZOS)
 
 @lru_cache(maxsize=32)
-def render(serialized):
+def _render(serialized):
     f = json.loads(serialized)
     extra = []
     if f['kg']:
@@ -198,3 +201,7 @@ def render(serialized):
         draw.line((44,y+69,916,y+69),fill=LINE,width=1)
     out=io.BytesIO();image.save(out,format='PNG')
     return out.getvalue()
+
+def render(serialized):
+    with _RENDER_LOCK:
+        return _render(serialized)
