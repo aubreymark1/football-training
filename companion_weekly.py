@@ -37,8 +37,9 @@ def collect(club_db, room, stamp, plans_enabled):
     with club_db() as db:
         db.execute('BEGIN')
         visible = '''FROM moment_posts p JOIN records r ON r.id=p.record_id JOIN users u ON u.id=r.user_id
-                     WHERE p.hidden=0 AND u.active=1 AND u.deleted=0 AND r.created>=? AND r.created<?'''
-        bounds = (previous.isoformat(), start.isoformat())
+                     WHERE p.hidden=0 AND u.active=1 AND u.deleted=0
+                       AND coalesce(r.trained_on,substr(r.created,1,10))>=? AND coalesce(r.trained_on,substr(r.created,1,10))<?'''
+        bounds = (previous.date().isoformat(), start.date().isoformat())
         players, sessions, minutes = db.execute('SELECT COUNT(DISTINCT r.user_id),COUNT(*),SUM(r.minutes) '+visible, bounds).fetchone()
         if sessions:
             sport, count = db.execute('SELECT r.sport,COUNT(*) '+visible+' GROUP BY r.sport ORDER BY COUNT(*) DESC, r.sport LIMIT 1', bounds).fetchone()

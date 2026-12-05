@@ -13,15 +13,16 @@ from uuid import UUID
 from flask import Blueprint, Response, abort, jsonify, render_template, request, send_from_directory, session, url_for
 from markupsafe import Markup, escape
 from PIL import Image, ImageOps, UnidentifiedImageError
-from werkzeug.exceptions import NotFound
+from werkzeug.exceptions import BadRequest, Forbidden, NotFound
 
 import app as club
 import avatars
 from companion_agent import MANAGER_VOICE, RoomAgent
-from companion_members import apply_action, training_result
+from companion_members import apply_action, reply_status, training_result, training_source_key
 from companion_provider import completion
+from companion_stickers import STICKER_TILES
 import workouts
-from companion_queue import ChatQueue, QuoteNotFound, RequestConflict
+from companion_queue import ChatQueue, QuoteNotFound, RequestConflict, resolve_member_mentions
 from companion_comments import MomentCommenter, provider_ready
 from companion_weekly import WeeklyReporter
 from companion_stickers import STICKERS
@@ -97,8 +98,8 @@ def club_reply(history, question):
         "不要逢回必贴。同一张已经发过就换个角度。可用编号及画面为 "
         + "，".join(key+"="+entry[1] for key,entry in STICKERS.items()) + "。"
         "不同队员的发言前有昵称。用本次提问之前可见的群消息作上下文，分清谁说了什么。"
-        "只在信息充分时给出个人训练建议，遇到伤病建议找专业人员评估。你能看到附图标记，"
-        "不能读取图像数据、其他聊天或私人训练档案。不要声称已经替队员提交记录。"
+        "只在信息充分时给出个人训练建议，遇到伤病建议找专业人员评估。"
+        "依据本轮实际收到的资料回答。队员确认后才正式登记。"
     )
     answer = club.ai_call([{"role": "system", "content": role}, *history, {"role": "user", "content": question}])
     return club.AI_REFUSAL if club.restricted_ai_output(answer) else answer
@@ -136,7 +137,8 @@ def group_photo(upload):
 def create_app(model=None, comment_model=None, weekly_model=None, agent_provider=None):
     site = club.app
     provider = agent_provider or (completion if model is None and provider_ready() else None)
-    queue = ChatQueue(club.DATA, RoomAgent(club,provider) if provider else None)
+    agent = RoomAgent(club,provider)
+    queue = ChatQueue(club.DATA,agent if provider else None,submit_action=agent.submit_member_action)
     ui = club.ROOT / "companion-ui"
     api = Blueprint("club_companion", __name__, url_prefix="/club-agent", template_folder=str(ui))
 
@@ -162,7 +164,7 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         groups = [(sender, list(items)) for sender, items in groupby(recent["messages"][-8:], itemgetter("member"))]
         return render_template("agent.html", opening={"session": identity, "feed": recent},
                                opening_groups=groups, portraits={m["id"]: m["avatar"] for m in identity["members"]},
-                               opening_emphasis=opening_emphasis,
+                               opening_emphasis=opening_emphasis,sticker_tiles=STICKER_TILES,
                                room_clock=lambda ms: datetime.fromtimestamp(ms / 1000, club.TZ).strftime("%H:%M"))
 
     @api.get("/pet-assets/<name>")
@@ -249,8 +251,12 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
             return jsonify(error="引用的群消息无效。"), 400
         photo, preview = group_photo(request.files.get("image"))
         ready = bool(queue.agent or model or provider_ready())
+        mentions = None
+        if '@' in body or '＠' in body:
+            with club.db() as db:
+                mentions = resolve_member_mentions(body, db.execute('SELECT id,name FROM users WHERE active=1 AND deleted=0'))
         try:
-            message_id = queue.post(user["id"], user["name"], token, body, photo, preview, ready, int(quote) if quote else None)
+            message_id = queue.post(user["id"], user["name"], token, body, photo, preview, ready, int(quote) if quote else None, mentions)
         except QuoteNotFound:
             return jsonify(error="找不到引用的群消息。"), 404
         except RequestConflict:
@@ -270,7 +276,14 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
     @api.get("/group/messages/<int:message_id>/training")
     def training_draft(message_id):
         uid = member()["id"]
-        source = queue.training_source(message_id, uid)
+        if 'slot' in request.args:
+            slot = request.args.get('slot',type=int)
+            proposal = queue.member_actions(message_id,uid)
+            if not proposal or slot is None or not 0<=slot<len(proposal['actions']) or proposal['actions'][slot]['kind']!='training':
+                abort(404)
+            source = training_source_key(proposal['source'],proposal['actions'][slot])
+        else:
+            source = queue.training_source(message_id, uid)
         if source is None:
             abort(404)
         receipt = club.group_training_receipt(uid,source)
@@ -298,10 +311,20 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         results = {row['slot']:json.loads(row['result']) for row in rows}
         for slot, action in enumerate(proposal['actions']):
             if action['kind']=='training':
-                record = club.group_training_receipt(uid,proposal['source'])
+                record = club.group_training_receipt(uid,training_source_key(proposal['source'],action))
                 if record:
                     results[slot] = training_result(record)
         return jsonify(results)
+
+    @api.get('/group/messages/<int:reply>/thread')
+    def reply_thread(reply):
+        member()
+        chain = queue.reply_chain(reply)
+        if not chain:
+            abort(404)
+        with club.db() as db:
+            return jsonify(turns=[dict(question=r['question'],reply=r['id'],name=r['name'],sentAt=r['sent_at'],
+                                      status=reply_status(db,r)) for r in chain])
 
     @api.post('/group/messages/<int:reply>/actions/<int:slot>')
     def commit_action(reply,slot):
@@ -317,6 +340,8 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
             action.update(sport=club.textfield('sport',40),minutes=club.positive('minutes',1,1440),
                           effort=club.positive('effort',1,10),note=club.textfield('note'),
                           task_id=None if task=='free' else club.positive('task',1,2**53-1))
+            if 'trained_on' in request.form:
+                action['trained_on'] = request.form['trained_on'] or None
             if 'photo_message' in request.form:
                 action['photo_id'] = club.positive('photo_message',1,2**63-1)
             upload = request.files.get('image')
@@ -324,13 +349,15 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
             upload = request.files.get('avatar') if action.get('field')=='avatar' else None
         raw = upload.read() if upload and upload.filename else queue.action_photo(action,uid,proposal['origin'],proposal['quote'])
         try:
-            return jsonify(apply_action(club,uid,proposal['source'],slot,action,raw))
+            return jsonify(apply_action(club,uid,proposal['source'],slot,action,raw,submitted=request.form))
         except workouts.PlanConflict as exc:
             return jsonify(error=str(exc)),409
         except ValueError as exc:
             return jsonify(error=str(exc)),400
+        except (BadRequest, Forbidden) as exc:
+            return jsonify(error=exc.description),exc.code
         except NotFound:
-            return jsonify(error='这条动态已不可见。'),404
+            return jsonify(error='这条官网记录已不可用。'),404
 
     site.register_blueprint(api)
     stopping = threading.Event()

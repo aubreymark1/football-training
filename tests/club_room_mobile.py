@@ -34,6 +34,8 @@ with room.connection() as db:
                    ((i, peer if i % 4 else uid, '小周' if i % 4 else '小林',
                      f'球场集合 {i}', 1796112000000 + i * 30000) for i in range(1,1001)))
     db.execute('UPDATE messages SET quoted_id=321 WHERE id=997')
+    db.execute('UPDATE messages SET body=? WHERE id=995',('昨天手记里有一条胸肌力量，计时 17 秒。请按截图看看每次实际训练的日期、时长和组数。'*4,))
+    db.execute('UPDATE messages SET quoted_id=995 WHERE id=996')
 with club.app.test_request_context('/', headers={'User-Agent': UA}):
     club.start_login(uid, 0)
     signed = club.app.session_interface.get_signing_serializer(club.app).dumps(dict(club.session))
@@ -71,10 +73,14 @@ async def verify(browser_type, device):
     assert await page.locator('#messages [data-group-id]').count() == 24
     assert not await page.locator('#room-opening').count()
     assert not any('/group/history?' in url for url in requests)
+    before_navigation=len(errors)
     await page.locator('.app-rail a[href="/football/"]:visible').first.click()
     await page.wait_for_url(origin + '/football/')
     await page.locator('.app-rail a[href="/football/club-agent/"]:visible').first.click()
     await page.locator('[data-group-id="1000"]').wait_for()
+    # The room opts out of the shell's cross-document view transition.
+    navigation_cancellations={'Transition was aborted because of invalid state. ViewTransition opt-in disabled','Transition was skipped'}
+    errors[before_navigation:]=[msg for msg in errors[before_navigation:] if msg not in navigation_cancellations]
     assert await page.locator('#messages [data-group-id]').count() == 24
     assert not any('messages?after=0&' in url for url in requests)
     state = await context.storage_state()
@@ -116,10 +122,53 @@ async def verify(browser_type, device):
     await live.locator(f'[data-group-id="{new_id}"]').wait_for(timeout=8000)
     assert await live.evaluate("""window.keptBubble === document.querySelector('[data-group-id="1000"]')""")
     assert await live.locator('#messages [data-group-id]').count() == 25
-    # Chromium cancels a native cross-document transition when the destination room opts out.
-    expected_cancel = 'Transition was aborted because of invalid state. ViewTransition opt-in disabled'
-    unexpected = [error for error in errors if error != expected_cancel]
-    assert not unexpected, unexpected
+    chat=live.locator('#chat')
+    avatar=live.get_by_role('button',name='提及小周',exact=True).last
+    await chat.fill('今晚再练')
+    await chat.evaluate('(input)=>input.setSelectionRange(2,2)')
+    if mobile:
+        assert (await live.locator('.agent-heading').bounding_box())['y'] <= 8
+        await live.locator('[data-group-id="995"] .chat-caption').tap()
+        await live.locator('#reply-draft').wait_for(state='visible')
+        assert await live.evaluate("""() => {
+          const width=document.documentElement.clientWidth;
+          return document.documentElement.scrollWidth===width &&
+            ['[data-group-id="996"] .quoted-source','#composer','#cancel-quote','.send-message'].every(s=>{
+              const r=document.querySelector(s).getBoundingClientRect();
+              return r.width>0 && r.left>=0 && r.right<=width+1;
+            });
+        }""")
+        await live.locator('#cancel-quote').tap()
+        await chat.evaluate('(input)=>input.setSelectionRange(2,2)')
+        down={'pointerType':'touch','isPrimary':True,'clientX':32,'clientY':300}
+        await avatar.dispatch_event('pointerdown',down)
+        await avatar.dispatch_event('pointermove',{**down,'clientY':325})
+        await live.wait_for_timeout(500)
+        await avatar.dispatch_event('pointerup',down)
+        assert await chat.input_value()=='今晚再练'
+        await avatar.dispatch_event('pointerdown',down)
+        await live.wait_for_function("document.getElementById('chat').value.includes('@小周')")
+        await avatar.dispatch_event('pointerup',down)
+        await avatar.dispatch_event('click',{'detail':1})
+    else:
+        await avatar.press('Enter')
+    assert await chat.input_value()=='今晚 @小周 再练'
+    await chat.fill('＠小周')
+    await live.get_by_role('option',name='小周',exact=True).wait_for()
+    await chat.press('Enter')
+    assert await chat.input_value()=='@小周 '
+    assert not await live.locator('#reaction-picker').is_visible()
+    if mobile:
+        await chat.fill('晚点 ＠')
+        await live.get_by_role('option',name='小周',exact=True).tap()
+        assert await chat.input_value()=='晚点 @小周 '
+        assert await chat.evaluate('(input)=>input===document.activeElement')
+        await live.set_viewport_size({'width':390,'height':500})
+        await live.wait_for_function("document.body.classList.contains('chat-keyboard')")
+        await live.set_viewport_size(options['viewport'])
+        await live.wait_for_function("!document.body.classList.contains('chat-keyboard')")
+        assert await live.locator('.app-rail .bottom').is_visible()
+    assert not errors, errors
     await context.close()
     with room.connection() as db:
         db.execute('DELETE FROM messages WHERE id=?', (new_id,))

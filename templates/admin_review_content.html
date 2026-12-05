@@ -16,7 +16,7 @@
             <strong>{{ r.name }}{% if r.real_name %}（{{ r.real_name }}）{% endif %}</strong><span class="status status-{{ r.status }}">{{ status_label(r.status) }}</span>
           </div>
           <p><strong>{{ r.title }}</strong>{% if r.late %} <span class="tag">补交</span>{% endif %}</p>
-          <p>{{ r.sport }}，{{ r.minutes }} 分钟，用力 {{ r.effort }}/10，{{ r.created[:10] }}</p>
+          <p>{{ r.sport }}，{{ r.minutes }} 分钟，用力 {{ r.effort }}/10，{% if r.trained_on and r.trained_on != r.created[:10] %}训练 {{ r.trained_on }}，提交 {% endif %}{{ r.created[:10] }}</p>
           {% if r.workout_id %}<a class="section-link" href="{{ url_for('workout_log',log_id=r.workout_id) }}">查看逐组训练记录</a>{% endif %}
           {% if r.note %}
             <p>备注：{{ r.note }}</p>

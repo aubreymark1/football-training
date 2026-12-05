@@ -1,11 +1,22 @@
+function setMomentReply(box,ref='',name='') {
+  box.querySelector('[name=reply_to]').value=ref;
+  const target=box.querySelector('.moment-reply-target');
+  target.hidden=!ref;
+  target.querySelector('span').textContent=ref?'回复 '+name:'';
+  box.querySelector('[name=content]').placeholder=ref?'回复'+name+'…':'写评论';
+  box.querySelector('.moment-comment-status').textContent='';
+}
 document.addEventListener('click',event=>{
-  const link=event.target.closest('[data-comment-open]');
-  if(!link)return;
-  const box=document.getElementById(link.dataset.commentOpen);
-  if(!box)return;
-  event.preventDefault();box.classList.toggle('is-open');
-  const menu=link.closest('.moment-actions');if(menu)menu.open=false;
-  if(box.classList.contains('is-open'))box.querySelector('input[name=content]')?.focus();
+  const link=event.target.closest('[data-comment-open],[data-clear-reply]');
+  if(!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const box=link.closest('.moment')?.querySelector('.moment-comment-box');
+  if(!box) return;
+  event.preventDefault();
+  const replying=Boolean(link.dataset.replyTo),wasReplying=Boolean(box.querySelector('[name=reply_to]').value);
+  const open=replying || wasReplying || link.hasAttribute('data-clear-reply') || !box.classList.contains('is-open');
+  setMomentReply(box,link.dataset.replyTo,link.dataset.replyName);
+  box.classList.toggle('is-open',open);
+  if(open) box.querySelector('[name=content]').focus();
 });
 
 // An open feed receives the new comment in place, including while its author is typing.

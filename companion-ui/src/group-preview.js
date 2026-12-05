@@ -207,6 +207,11 @@ function createGroupPreview() {
     if(quote!=null && !target)throw new Error('找不到引用的群消息。');
     const explicit=groupQuestion(text),addressed=explicit ?? (target?.member===null && text?text:null),request=me.id+'/'+token;
     const row={member:me.id,name:me.name,body:text,sentAt:Date.now(),kind:'text',request,quote,hasPhoto:Boolean(photo)};
+    if(/[@＠]/u.test(text)){
+      const people=new Map();
+      for(const {person} of roomTags(text)) if(person.id!=='actor')people.set(person.id,{id:person.id,name:person.name});
+      row.mentions=[...people.values()];
+    }
     if(photo) row.file=await storeFile(photo.file);
     if(!db) {
       const previous=memory.find(x=>x.request===request);
@@ -357,72 +362,122 @@ function createGroupPreview() {
     const posts=db?await read(db.transaction('moments').objectStore('moments').getAll()):localPosts;
     return posts.map(post=>post.art?post:{...post,file:loadFile(post.file)});
   }
-  async function artInteraction(id,action,value){
+  async function momentInteraction(id,action,value,replyTo=''){
     const change=post=>{
-      if(!post?.art)throw Error('找不到这条动态。');
+      if(!post)throw Error('找不到这条动态。');
+      post.likes??=[];post.replies??=[];
       if(action==='like'){
         const index=post.likes.findIndex(person=>person.id===me.id);
         if(index>=0)post.likes.splice(index,1);else post.likes.push({id:me.id,name:me.name});
       }else if(action==='comment' && value.trim() && value.trim().length<=300){
-        post.replies.push({id:crypto.randomUUID(),user:me.id,name:me.name,text:value.trim()});
+        if(replyTo && !(replyTo==='actor' && post.comment) && !post.replies.some(reply=>reply.id===replyTo))
+          throw Error('这条评论已不可回复。可以取消回复，继续评论这条动态。');
+        post.replies.push({id:crypto.randomUUID(),user:me.id,name:me.name,text:value.trim(),replyTo});
       }else if(action==='delete')post.replies=post.replies.filter(reply=>reply.user!==me.id||reply.id!==value);
     };
     await ready;
     if(!db){change(localPosts.find(post=>post.id===id));markFeed();return;}
     await new Promise((resolve,reject)=>{
       const tx=db.transaction(['moments','feedUpdates'],'readwrite'),store=tx.objectStore('moments'),request=store.get(id);
-      request.onsuccess=()=>{if(!request.result?.art){tx.abort();return;}change(request.result);store.put(request.result);markFeed(tx);};
+      request.onsuccess=()=>{
+        try{change(request.result);store.put(request.result);markFeed(tx);}
+        catch(error){tx.abort();reject(error);}
+      };
       tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('这条动态未能更新。'));
     });
     channel?.postMessage('moment');
   }
-  return {sessionInfo,post,feed,react,rename,localReceipt,moments,feedRevision,artInteraction,imageUrl:id=>photos.get(id)?.src,evidence:async id=>photos.get(id)?.file};
+  return {sessionInfo,post,feed,react,rename,localReceipt,moments,feedRevision,momentInteraction,imageUrl:id=>photos.get(id)?.src,evidence:async id=>photos.get(id)?.file};
 }
 
 const momentImages=new Map();
-function localArtMoment(post,viewer){
-  const art=previewArt.art[post.art],article=document.createElement('article');
+function localMoment(post){
+  const article=document.createElement('article');
   article.className='moment';article.id='moment-'+post.id;
-  article.innerHTML='<span class="moment-avatar moment-actor"><img alt="" width="36" height="36"></span><div class="moment-body"><div class="moment-head"><span class="moment-author"></span><time></time></div><p class="moment-note"></p><a class="moment-image moment-art"><img width="480" height="480" decoding="async"></a><div class="moment-meta"><div class="moment-bar-actions"><button class="moment-btn" type="button" data-like></button><button class="moment-btn" type="button" data-comment>评论</button></div></div><div class="moment-interactions"></div><div class="moment-comment-box"><form><input maxlength="300" required aria-label="评论内容" placeholder="写评论"><button class="smallbtn">发送</button></form></div><p class="moment-note" role="alert" hidden></p></div>';
-  const find=selector=>article.querySelector(selector),box=find('.moment-comment-box'),input=box.querySelector('input');
-  async function act(action,value){
-    try{await group.transport.artInteraction(post.id,action,value);if(action==='comment')input.value='';await showLocalMoments();}
-    catch(error){const alert=find('[role=alert]');alert.hidden=false;alert.textContent=error.message;}
-  }
-  find('.moment-actor img').src=previewArt.avatar;
-  find('.moment-author').textContent=post.name;find('.moment-note').textContent=post.note;
+  article.innerHTML=`<span class="moment-avatar"></span><div class="moment-body">
+    <div class="moment-head"><span class="moment-author"></span><time></time></div>
+    <p class="moment-note"></p><div class="moment-image"><img></div>
+    <div class="moment-meta"><div class="moment-bar-actions"><button class="moment-btn" type="button" data-like></button>
+    <button class="moment-btn" type="button" data-comment-open>评论</button></div></div>
+    <div class="moment-interactions"></div><div class="moment-comment-box">
+    <div class="moment-reply-target" hidden><span></span><button type="button" data-clear-reply>取消</button></div>
+    <form><input type="hidden" name="reply_to"><input name="content" maxlength="300" required aria-label="评论内容" placeholder="写评论">
+    <button class="smallbtn" type="submit">发送</button></form><p class="moment-comment-status" role="status"></p></div></div>`;
+  const find=selector=>article.querySelector(selector),box=find('.moment-comment-box'),form=box.querySelector('form');
+  const face=find('.moment-avatar'),note=find('.moment-note'),picture=find('.moment-image img');
+  find('.moment-author').textContent=post.name;note.textContent=post.note || '';
   const time=find('time');time.dateTime=new Date(post.when).toISOString();
   time.textContent=new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(post.when);
-  const link=find('.moment-art'),img=link.firstElementChild;
-  img.alt=art.alt;img.src=art.src;link.href=art.src;link.setAttribute('aria-label','放大'+art.title);
-  link.onclick=event=>{
-    event.preventDefault();
-    const dialog=document.createElement('dialog');dialog.className='local-art-zoom';
-    const full=img.cloneNode(),close=document.createElement('button');close.type='button';close.textContent='×';close.setAttribute('aria-label','关闭大图');
-    dialog.setAttribute('aria-label',art.title);dialog.append(full,close);document.body.append(dialog);
-    close.onclick=()=>dialog.close();dialog.onclick=e=>{if(e.target===dialog)dialog.close();};
-    dialog.addEventListener('close',()=>{dialog.remove();link.focus({preventScroll:true});},{once:true});dialog.showModal();
-  };
-  const liked=post.likes.some(person=>String(person.id)===String(viewer.id)),like=find('[data-like]');
-  like.textContent=liked?'♥ 取消':'♡ 赞';like.setAttribute('aria-label',liked?'取消点赞':'点赞');
-  like.classList.toggle('is-liked',liked);like.onclick=()=>act('like');
-  find('[data-comment]').onclick=()=>{box.classList.toggle('is-open');if(box.classList.contains('is-open'))input.focus();};
-  box.querySelector('form').onsubmit=async e=>{e.preventDefault();if(input.value.trim())await act('comment',input.value);};
-  const interactions=find('.moment-interactions');
-  if(post.likes.length){
-    const names=document.createElement('p');names.className='moment-likes';names.textContent='♡ '+post.likes.map(p=>p.name).join('，');interactions.append(names);
+  if(post.art){
+    face.classList.add('moment-actor');const actor=new Image(36,36);actor.alt='';actor.src=previewArt.avatar;face.append(actor);
+    const art=previewArt.art[post.art],link=document.createElement('a');
+    link.className='moment-image moment-art';link.href=art.src;link.setAttribute('aria-label','放大'+art.title);
+    picture.parentElement.replaceWith(link);link.append(picture);
+    picture.alt=art.alt;picture.src=art.src;picture.width=picture.height=480;
+    link.onclick=event=>{
+      event.preventDefault();
+      const dialog=document.createElement('dialog');dialog.className='local-art-zoom';
+      const close=document.createElement('button');close.type='button';close.textContent='×';close.setAttribute('aria-label','关闭大图');
+      dialog.setAttribute('aria-label',art.title);dialog.append(picture.cloneNode(),close);document.body.append(dialog);
+      close.onclick=()=>dialog.close();dialog.onclick=e=>{if(e.target===dialog)dialog.close();};
+      dialog.addEventListener('close',()=>{dialog.remove();link.focus({preventScroll:true});},{once:true});dialog.showModal();
+    };
+  }else{
+    face.classList.add('local-player');face.textContent=Array.from(post.name)[0];face.setAttribute('aria-hidden','true');
+    const training=document.createElement('p');training.className='moment-training';
+    const title=document.createElement('strong'),meta=document.createElement('span');
+    title.textContent=post.task;meta.className='moment-meta-tag';meta.textContent=post.sport+' · '+post.minutes+' min';
+    training.append(title,' ',meta);note.before(training);if(!post.note)note.remove();
+    if(!momentImages.has(post.id)) momentImages.set(post.id,URL.createObjectURL(post.file));
+    picture.src=momentImages.get(post.id);picture.alt='训练截图';
   }
-  for(const reply of post.replies){
-    const row=document.createElement('div'),line=document.createElement('p'),name=document.createElement('strong');
-    row.className='moment-comment';name.textContent=reply.name+'：';line.append(name,reply.text);row.append(line);
-    if(String(reply.user)===String(viewer.id)){
-      const button=document.createElement('button');button.className='moment-hide';button.type='button';button.textContent='删除';
-      button.onclick=()=>act('delete',reply.id);row.append(button);
-    }
-    interactions.append(row);
+  const status=box.querySelector('.moment-comment-status');
+  async function act(control,action,value,replyTo=''){
+    if(control.disabled)return;
+    control.disabled=true;
+    try{
+      await group.transport.momentInteraction(post.id,action,value,replyTo);
+      if(action==='comment' && form.elements.content.value===value && form.elements.reply_to.value===replyTo){
+        form.elements.content.value='';setMomentReply(box);
+      }
+      await showLocalMoments();
+    }catch(error){box.classList.add('is-open');status.textContent=error.message;}
+    finally{control.disabled=false;}
   }
-  if(!interactions.childElementCount)interactions.remove();
+  find('[data-like]').onclick=e=>act(e.currentTarget,'like');
+  form.onsubmit=e=>{e.preventDefault();if(form.elements.content.value.trim())void act(form.querySelector('button'),'comment',form.elements.content.value,form.elements.reply_to.value);};
+  article.addEventListener('click',e=>{
+    const remove=e.target.closest('[data-delete-comment]');
+    if(remove)void act(remove,'delete',remove.dataset.deleteComment);
+  });
   return article;
+}
+function updateLocalComments(article,post,viewer){
+  const likes=post.likes || [],replies=post.replies || [];
+  const liked=likes.some(person=>String(person.id)===String(viewer.id)),like=article.querySelector('[data-like]');
+  like.textContent=liked?'♥ 取消':'♡ 赞';like.setAttribute('aria-label',liked?'取消点赞':'点赞');like.classList.toggle('is-liked',liked);
+  const slot=article.querySelector('.moment-interactions'),fragment=document.createDocumentFragment();
+  if(likes.length){
+    const names=document.createElement('p');names.className='moment-likes';names.textContent='♡ '+likes.map(p=>p.name).join('，');fragment.append(names);
+  }
+  const all=post.comment?[{id:'actor',name:mascotName,text:post.comment},...replies]:replies;
+  const names=new Map(all.map(reply=>[reply.id,reply.name]));
+  for(const reply of all){
+    const row=document.createElement('div'),line=document.createElement('button'),name=document.createElement('strong');
+    row.className='moment-comment';row.dataset.commentId=reply.id;if(reply.id==='actor')row.dataset.companionComment='';
+    line.type='button';line.className='moment-comment-line';line.dataset.commentOpen='';line.dataset.replyTo=reply.id;
+    line.dataset.replyName=reply.name;line.title='回复'+reply.name;name.textContent=reply.name;line.append(name);
+    if(names.has(reply.replyTo)){
+      const target=document.createElement('strong');target.textContent=names.get(reply.replyTo);line.append(' 回复 ',target);
+    }
+    line.append('：'+reply.text);row.append(line);
+    if(String(reply.user)===String(viewer.id)){
+      const remove=document.createElement('button');remove.className='moment-hide';remove.type='button';
+      remove.textContent='删除';remove.dataset.deleteComment=reply.id;row.append(remove);
+    }
+    fragment.append(row);
+  }
+  slot.replaceChildren(fragment);slot.hidden=!slot.childElementCount;
 }
 let localFeedTimer,localFeedRender=0,lastFeedRevision,lastFeedRoute;
 async function showLocalMoments() {
@@ -435,37 +490,28 @@ async function showLocalMoments() {
     if(render!==localFeedRender || (lastFeedRoute===route && lastFeedRevision===revision))return;
     const [posts,identity]=await Promise.all([group.transport.moments(),group.transport.sessionInfo()]);
     if(render!==localFeedRender || location.hash!==route || page.closest('main').hidden)return;
-    const fragment=document.createDocumentFragment();
     const date=location.hash.slice('#moments/'.length);
     const start=/^\d{4}-\d\d-\d\d$/.test(date)?Date.parse(date+'T00:00:00+08:00'):NaN;
     const single=/^art-\d+$/.test(date);
     const visible=single?posts.filter(p=>p.id===date):Number.isFinite(start)?posts.filter(p=>!p.art && p.when>=start && p.when<start+7*86400000):posts;
-    if(single){const all=document.createElement('a');all.className='section-link';all.href='#moments';all.textContent='全部动态';fragment.append(all);}
-    for(const post of visible.slice().sort((a,b)=>b.when-a.when)) {
-      if(post.art){fragment.append(localArtMoment(post,identity.me));continue;}
-      const article=document.createElement('article');article.className='moment';
-      article.innerHTML='<span class="moment-avatar local-player" aria-hidden="true"></span><div class="moment-body"><div class="moment-head"><span class="moment-author"></span><time></time></div><p class="moment-training"><strong></strong> <span class="moment-meta-tag"></span></p><p class="moment-note"></p><div class="moment-image"><img alt="训练截图"></div><div class="moment-interactions"><div class="moment-comment" data-companion-comment><p><strong>禁区影帝：</strong><span></span></p></div></div></div>';
-      article.querySelector('.local-player').textContent=Array.from(post.name)[0];
-      article.querySelector('.moment-author').textContent=post.name;
-      article.querySelector('time').textContent=new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(post.when);
-      article.querySelector('.moment-training strong').textContent=post.task;
-      article.querySelector('.moment-meta-tag').textContent=post.sport+' · '+post.minutes+' min';
-      const note=article.querySelector('.moment-note');if(post.note) note.textContent=post.note;else note.remove();
-      if(!momentImages.has(post.id)) momentImages.set(post.id,URL.createObjectURL(post.file));
-      article.querySelector('img').src=momentImages.get(post.id);
-      article.querySelector('.moment-comment span').textContent=post.comment;fragment.append(article);
+    if(lastFeedRoute!==route)page.replaceChildren();
+    if(single && !page.querySelector('.section-link')){
+      const all=document.createElement('a');all.className='section-link';all.href='#moments';all.textContent='全部动态';page.prepend(all);
     }
-    if(!visible.length) {
-      const message=document.createElement('p');message.className='empty';message.textContent='还没有动态';fragment.append(message);
+    const byId=new Map([...page.querySelectorAll('article')].map(article=>[article.id,article]));
+    page.querySelector('.empty')?.remove();
+    let next=page.querySelector('article');
+    for(const post of visible.slice().sort((a,b)=>b.when-a.when)){
+      const article=byId.get('moment-'+post.id) || localMoment(post);
+      byId.delete(article.id);updateLocalComments(article,post,identity.me);
+      if(article!==next)page.insertBefore(article,next);
+      next=article.nextElementSibling;
     }
-    const active=document.activeElement,hadDraft=page.contains(active) && active.matches('.moment-comment-box input');
-    const draft=hadDraft?{id:active.closest('article').id,value:active.value,start:active.selectionStart,end:active.selectionEnd}:null;
-    page.replaceChildren(fragment);
+    for(const stale of byId.values())stale.remove();
+    if(!visible.length){
+      const empty=document.createElement('p');empty.className='empty';empty.textContent='还没有动态';page.append(empty);
+    }
     lastFeedRoute=route;lastFeedRevision=revision;
-    if(draft){
-      const input=document.getElementById(draft.id)?.querySelector('.moment-comment-box input');
-      if(input){input.closest('.moment-comment-box').classList.add('is-open');input.value=draft.value;input.focus({preventScroll:true});input.setSelectionRange(draft.start,draft.end);}
-    }
   } catch {if(render===localFeedRender){lastFeedRoute=null;page.textContent='本机球队动态读取失败。';}}
   finally {
     if(render===localFeedRender && !page.closest('main').hidden)localFeedTimer=setTimeout(showLocalMoments,2200);

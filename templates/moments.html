@@ -24,7 +24,7 @@
               <span class="moment-author">{{ mascot if post.is_art else post.author }}</span>
               <time datetime="{{ post.created }}">{{ post.created[5:16]|replace('T',' ') }}</time>
             </div>
-            {% if not post.is_art %}<p class="moment-training"><strong>{{ post.title }}</strong> <span class="moment-meta-tag">{{ post.sport }} · {{ post.minutes }} min</span></p>{% endif %}
+            {% if not post.is_art %}<p class="moment-training"><strong>{{ post.title }}</strong> <span class="moment-meta-tag">{% if post.trained_on %}{{ post.trained_on }} · {% endif %}{{ post.sport }} · {{ post.minutes }} min</span></p>{% endif %}
             {% if post.note %}
               <p class="moment-note">{{ post.note }}</p>
             {% endif %}
@@ -51,11 +51,17 @@
               {% with like_names=like_names[post.id], comments=comments[post.id] %}{% include '_moment_interactions.html' %}{% endwith %}
             {% endif %}
             <div class="moment-comment-box" id="comment-{{ post.id }}">
+              <div class="moment-reply-target"{% if not reply_to %} hidden{% endif %}>
+                <span>{% if reply_name %}回复 {{ reply_name }}{% endif %}</span>
+                <a href="{{ url_for('moments_feed',rid=post.id,_anchor='comment-' ~ post.id) }}" data-clear-reply aria-label="取消定向回复">取消</a>
+              </div>
               <form method="post" action="{{ url_for('moments_comment',rid=post.id) }}" data-remote="comment" data-replace=".moment-interactions" data-anchor=".moment-comment-box">
                 {{ csrf_field() }}<input type="hidden" name="before" value="{{ before }}">{% if feed_week %}<input type="hidden" name="week" value="{{ feed_week }}">{% endif %}
+                <input type="hidden" name="reply_to" value="{{ reply_to }}">
                 <label class="sr-only" for="comment-input-{{ post.id }}">评论内容</label>
                 <input id="comment-input-{{ post.id }}" name="content" maxlength="300" required placeholder="写评论"><button type="submit" class="smallbtn">发送</button>
               </form>
+              <p class="moment-comment-status" role="status"></p>
             </div>
           </div>
         </article>

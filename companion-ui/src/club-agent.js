@@ -99,6 +99,11 @@ function clubPractice(text, supplied=null, target, slot) {
     <p class="practice-error" data-practice-error role="status" hidden></p>
   </form>`),'filing',target);
   const form=message.querySelector('form');
+  if(supplied){
+    const label=document.createElement('label');label.className='field';label.textContent='训练日期';
+    const date=document.createElement('input');date.type='date';date.name='trained_on';date.value=supplied.trained_on || '';
+    label.append(date);form.prepend(label);
+  }
   if(slot!==undefined)form.dataset.slot=slot;
   if(supplied?.photo_id){
     form.dataset.photoId=supplied.photo_id;
@@ -112,6 +117,7 @@ function clubPractice(text, supplied=null, target, slot) {
     details.append(summary);
     const taskField=form.elements.task.closest('label');
     taskField.before(details);details.append(taskField);
+    if(!supplied.trained_on)details.append(form.elements.trained_on.closest('label'));
     const doseRow=form.querySelector('.record-row');
     for(const input of doseRow.querySelectorAll('input')){
       if(input.value)details.append(input.closest('label'));
@@ -232,7 +238,7 @@ async function submitClubPractice(form) {
 function showGroupReceipt(form,record) {
   form.dataset.completed='true';
   const receipt=document.createElement('div');receipt.className='practice-receipt';
-  const text=document.createElement('p');text.textContent=record.sport+' · '+record.minutes+' 分钟';
+  const text=document.createElement('p');text.textContent=[record.trained_on,record.sport,record.minutes+' 分钟'].filter(Boolean).join(' · ');
   const status=document.createElement('span');status.className='status status-'+record.status;status.textContent=record.label;
   receipt.append(text,status);
   const link=document.createElement('a');link.className='section-link';link.textContent='查看我的训练记录';
