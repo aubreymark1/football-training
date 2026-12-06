@@ -350,6 +350,11 @@ dialog.drawer{max-width:none;max-height:none;width:min(440px,100vw);height:100dv
 .realname{margin-left:8px;font-size:13px;color:var(--text-3)}
 .bottom-row .rank{color:var(--accent)}
 .badge-warn{display:inline-block;margin-left:8px;border-radius:var(--r-xs);padding:1px 6px;background:var(--accent-soft);color:var(--accent);font-size:11.5px}
+.rank-row.is-birthday{position:relative;padding-inline:12px;margin-inline:-12px;border-radius:var(--r-md);background:linear-gradient(90deg,rgba(229,57,88,.11),rgba(245,200,92,.09) 55%,transparent);border-bottom-color:rgba(245,200,92,.24)}
+.rank-row.is-birthday .team-avatar{box-shadow:0 0 0 2px #f5c85c,0 0 14px rgba(229,57,88,.35)}
+.badge-birthday{display:inline-flex;align-items:center;gap:4px;margin-left:8px;padding:1px 7px;border-radius:var(--r-xs);border:1px solid rgba(245,200,92,.4);background:linear-gradient(135deg,rgba(245,200,92,.18),rgba(229,57,88,.16));color:#f5c85c;font-size:11.5px;font-weight:500;vertical-align:middle}
+:root[data-theme="light"] .badge-birthday{color:#9a5b00;border-color:rgba(180,83,9,.35)}
+.badge-birthday svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .score-inline{display:flex;flex-direction:column;align-items:flex-end;flex:none;gap:2px}
 .score-inline .green{font:500 15px/1.2 var(--mono);color:var(--text-1)}
 .score-inline .ok{color:var(--ok)}

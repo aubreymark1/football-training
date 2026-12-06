@@ -3,6 +3,10 @@
 {% block main_class %}wide{% endblock %}
 {% block head %}
   <link rel="stylesheet" href="{{ url_for('static',filename='home.css') }}">
+  {% if birthday %}
+    <link rel="stylesheet" href="{{ url_for('static',filename='birthday.css') }}">
+    <script src="{{ url_for('static',filename='birthday.js') }}" defer></script>
+  {% endif %}
 {% endblock %}
 {% block content %}
   {% set todo=required|rejectattr('done')|rejectattr('exempt')|rejectattr('pending')|list|length %}{% set waiting=required|length - required_done - todo %}
@@ -21,6 +25,22 @@
       <a class="smallbtn" href="{{ url_for('free_training') }}" data-open-submit data-task-title="自主训练" data-task-sub="单次上限 50 分，由管理员审核给分"><span aria-hidden="true">+</span> 自主训练</a>
     </div>
   </header>
+
+  {% if birthday %}
+    <section class="birthday-banner" aria-label="队内生日祝福">
+      <div class="birthday-banner-main">
+        <span class="birthday-pill">{% if birthday.primary.jersey %}#{{ birthday.primary.jersey }}{% else %}{{ birthday.date_label }}{% endif %}</span>
+        <div class="birthday-banner-copy">
+          <strong>{% if birthday.is_self %}{{ birthday.primary.name }}，生日快乐{% else %}今天是 {{ birthday.names_text }} 的生日{% endif %}</strong>
+          <span>{{ birthday.date_label }}{% if birthday.primary.jersey_name %} · {{ birthday.primary.jersey_name }}{% endif %} · LINGNAN UNITED</span>
+        </div>
+      </div>
+      <button type="button" class="birthday-replay-btn" data-birthday-replay>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="7 5 19 12 7 19 7 5"/></svg>
+        <span>重播开场</span>
+      </button>
+    </section>
+  {% endif %}
 
   <section class="week-progress" aria-labelledby="week-progress-title">
     <header>
@@ -163,4 +183,7 @@
       {% include '_record_form.html' %}
     </div>
   </dialog>
+  {% if birthday %}
+    {% include '_birthday_celebration.html' %}
+  {% endif %}
 {% endblock %}

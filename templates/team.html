@@ -20,12 +20,12 @@
 
   <div class="rank-list mt-16">
     {% for row in rows %}
-      <div class="listrow rank-row{% if row.bottom %} bottom-row{% endif %}{% if row.id==me.id %} is-me{% endif %}">
+      <div class="listrow rank-row{% if row.bottom %} bottom-row{% endif %}{% if row.id==me.id %} is-me{% endif %}{% if row.birthday %} is-birthday{% endif %}">
         <div>
           <span class="rank">{{ row.rank }}</span>
           <a class="avatar-link" href="{{ url_for('avatar_image',uid=row.id) }}" data-zoom aria-label="查看{{ row.name }}的头像"><img class="team-avatar" src="{{ url_for('avatar_image',uid=row.id) }}" alt="" width="32" height="32" loading="lazy"></a>
           <div>
-            <strong><span class="nametip">{{ row.name }}</span>{% if row.real_name %}<span class="realname">{{ row.real_name }}</span>{% endif %}{% if row.id==me.id %}<span class="me-tag">我</span>{% endif %}{% if row.bottom %}<span class="badge-warn">后 20%</span>{% endif %}</strong>
+            <strong><span class="nametip">{{ row.name }}</span>{% if row.real_name %}<span class="realname">{{ row.real_name }}</span>{% endif %}{% if row.id==me.id %}<span class="me-tag">我</span>{% endif %}{% if row.birthday %}<span class="badge-birthday"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18M5 18l-1.5-8.5 5 3.5L12 6l3.5 7 5-3.5L19 18Z"/></svg>{% if row.birthday.jersey %}#{{ row.birthday.jersey }} {% endif %}今日寿星</span>{% endif %}{% if row.bottom %}<span class="badge-warn">后 20%</span>{% endif %}</strong>
             <p class="mono">必做 {{ row.required_met }}/{{ required_total }}{% if row.bottom %} · 附加 {{ row.bonus }} 项{% endif %}</p>
           </div>
         </div>
