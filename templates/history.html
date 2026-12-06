@@ -15,7 +15,7 @@
       <div class="empty mt-16">还没有周分析。管理员生成后会出现在这里。</div>
     {% endfor %}
   {% elif section=='past' %}
-    <p class="page-lede mt-16">往周的任务还可以补交，补交的记录会标出来给管理员审核。</p>
+    <p class="page-lede mt-16">选择未完成的必做任务，提交补做内容供管理员审核。</p>
     <div class="card mt-12">
       {% for t in past_tasks %}
         <div class="listrow">
@@ -23,10 +23,10 @@
             <strong>{{ t.title }}</strong>
             <p>{{ t.week }} 这周，{{ "必做" if t.kind=="required" else "附加" }}</p>
           </div>
-          <a class="outline" href="{{ url_for('submit',tid=t.id) }}" aria-label="补交{{ t.title }}">补交</a>
+          {% if t.pending %}<span>待审核</span>{% else %}<a class="outline" href="{{ url_for('submit',tid=t.id) }}" aria-label="补做{{ t.title }}">补做</a>{% endif %}
         </div>
       {% else %}
-        <p class="muted">没有历史任务。</p>
+        <p class="muted">没有待补做的必做任务。</p>
       {% endfor %}
     </div>
   {% else %}

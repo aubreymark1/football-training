@@ -78,6 +78,8 @@ def init():
     CREATE INDEX IF NOT EXISTS chat_messages_thread ON chat_messages(thread_id,id);
     CREATE TABLE IF NOT EXISTS assistant_actions(id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, payload TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS weekly_settlements(week TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY(week,user_id,kind));
+    CREATE TABLE IF NOT EXISTS lap_settlements(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), reviewer INTEGER REFERENCES users(id), laps INTEGER NOT NULL, points INTEGER NOT NULL, created TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS lap_settlement_tasks(settlement_id INTEGER NOT NULL REFERENCES lap_settlements(id), user_id INTEGER NOT NULL REFERENCES users(id), task_id INTEGER NOT NULL REFERENCES tasks(id), PRIMARY KEY(user_id,task_id));
     CREATE TABLE IF NOT EXISTS announcement_sends(week TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), sent_at TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY(week,user_id));
     CREATE TABLE IF NOT EXISTS team_training_plans(id INTEGER PRIMARY KEY, week TEXT NOT NULL UNIQUE, draft TEXT NOT NULL, published TEXT, revision INTEGER NOT NULL DEFAULT 0, updated_by INTEGER REFERENCES users(id), updated_at TEXT NOT NULL, published_at TEXT);
     ''')
@@ -155,11 +157,25 @@ def settle_required_penalties():
                     # 交了但还没审核：先不结算，等审核结果出来再扣，避免误扣按时提交的人
                     if c.execute("SELECT 1 FROM records WHERE user_id=? AND task_id=? AND status='pending'",(uid,tid)).fetchone():
                         deferred=True; break
-                    missed=True; break
+                    missed=True
                 if deferred: continue
                 if missed:
                     c.execute('INSERT INTO ledger(user_id,amount,note,created) VALUES(?,?,?,?)',(uid,-MISSED_REQUIRED_PENALTY,wk+' 周未完成必做任务',now()))
                 c.execute("INSERT OR IGNORE INTO weekly_settlements(week,user_id,kind,created) VALUES(?,?,?,?)",(wk,uid,'missed_required',now()))
+def outstanding_required(c, uid):
+    """已截止、属于队员且未通过、未豁免、未跑圈结清的必做任务。"""
+    return c.execute("""
+        SELECT t.*, EXISTS(SELECT 1 FROM records r WHERE r.user_id=? AND r.task_id=t.id AND r.status='pending') pending
+        FROM tasks t JOIN users u ON u.id=?
+        WHERE t.kind='required' AND t.deleted=0 AND t.week<?
+          AND (t.week>=COALESCE(u.joined_week,(SELECT value FROM app_settings WHERE key='legacy_penalty_start_week'))
+               OR (u.joined_week IS NULL AND EXISTS(SELECT 1 FROM ledger l WHERE l.user_id=u.id AND l.amount=-10 AND l.note=t.week||' 周未完成必做任务')))
+          AND NOT EXISTS(SELECT 1 FROM records r WHERE r.user_id=u.id AND r.task_id=t.id AND r.status='approved')
+          AND NOT EXISTS(SELECT 1 FROM exemptions e WHERE e.user_id=u.id AND e.task_id=t.id)
+          AND NOT EXISTS(SELECT 1 FROM lap_settlement_tasks s WHERE s.user_id=u.id AND s.task_id=t.id)
+        ORDER BY t.week,t.id
+    """,(uid,uid,week())).fetchall()
+
 def team_standings():
     """累计训练积分排名；取后 20% 作为本周需加练的队员。"""
     w=week()
@@ -173,13 +189,14 @@ def team_standings():
             FROM users u WHERE u.deleted=0 AND u.active=1 ORDER BY points DESC,done DESC,u.name''',(w,w))]
         bonus={r['user_id']:r['n'] for r in c.execute("SELECT r.user_id,count(DISTINCT r.task_id) n FROM records r JOIN tasks t ON t.id=r.task_id WHERE t.week=? AND t.kind='bonus' AND r.status='approved' GROUP BY r.user_id",(w,))}
         required_total=c.execute("SELECT count(*) FROM tasks WHERE deleted=0 AND week=? AND kind='required'",(w,)).fetchone()[0]
-    # 所有人积分与本周完成数都一样时没有区分度，暂不标注后 20%，避免随机点到人。
-    differentiated=len({(r['points'],r['done']) for r in rows})>1
-    count=max(1,math.ceil(len(rows)*BOTTOM_SHARE)) if rows and differentiated else 0
-    bottom_ids={r['id'] for r in rows[-count:]} if count else set()
+        for row in rows:
+            missing=outstanding_required(c,row['id'])
+            row['laps']=2*sum(not t['pending'] for t in missing) if row['points']<0 else 0
+            row['lap_pending']=sum(bool(t['pending']) for t in missing) if row['points']<0 else 0
+    count=sum(row['points']<0 for row in rows)
     for index,row in enumerate(rows):
         row['rank']=index+1
-        row['bottom']=row['id'] in bottom_ids
+        row['bottom']=row['points']<0
         row['bonus']=bonus.get(row['id'],0)
         row['extra_done']=row['bonus']>=BOTTOM_EXTRA_BONUS
     return rows,required_total,count
@@ -587,7 +604,7 @@ def submit(tid):
     if not task: abort(404)
     if request.method=='POST':
         return record_training(tid)
-    return render_template('submit.html',task=task)
+    return render_template('submit.html',task=task,current_week=week())
 
 
 @app.route('/free', methods=['GET','POST'])
@@ -671,9 +688,17 @@ def admin(section=None):
         overview=c.execute("SELECT u.name, u.real_name, t.title, t.week, EXISTS(SELECT 1 FROM exemptions e WHERE e.user_id=u.id AND e.task_id=t.id) exempt, EXISTS(SELECT 1 FROM records r WHERE r.user_id=u.id AND r.task_id=t.id AND r.status='approved') done FROM users u CROSS JOIN tasks t WHERE u.deleted=0 AND u.active=1 AND t.deleted=0 AND t.week=? AND t.kind='required' ORDER BY u.name,t.id",(week(),)).fetchall()
     if section is None:
         return render_template('admin.html',pending_records=pending_records,pending_orders=pending_orders,pending_reminders=pending_reminders,missing_required=missing_required)
+    lap_rows=[]
+    if section=='overview':
+        standings,_,_=team_standings()
+        with db() as c:
+            for row in standings:
+                if row['points']<0:
+                    row['missing_tasks']=outstanding_required(c,row['id'])
+                    lap_rows.append(row)
     details={'overview':('本周完成情况','查看队员必做任务的进展。'),'review':('训练记录审核','查看凭证，确认任务并核对强度。'),'tasks':('训练任务','发布和调整每周训练。'),'members':('成员与邀请','管理队员、邀请码和个人分析。'),'shop':('礼品与兑换','维护礼品及处理兑换申请。')}
     title,description=details[section]
-    return render_template('admin_section.html',section=section,title=title,description=description,records=records,tasks=tasks,users=users,rewards=rewards,orders=orders,invites=invites,overview=overview,view=view,pending_records=pending_records,players=players,who=who)
+    return render_template('admin_section.html',section=section,title=title,description=description,records=records,tasks=tasks,users=users,rewards=rewards,orders=orders,invites=invites,overview=overview,view=view,pending_records=pending_records,players=players,who=who,lap_rows=lap_rows)
 def review_page():
     """审核页里的操作做完后回到原来的筛选（待审核 / 已处理 / 全部）。"""
     view=request.form.get('view'); who=request.form.get('user','')
@@ -896,6 +921,8 @@ def member_joined_week(uid):
         penalties=c.execute('SELECT DISTINCT substr(note,1,10) AS week FROM ledger WHERE user_id=? AND amount=? AND note LIKE ?', (uid,-MISSED_REQUIRED_PENALTY,'% 周未完成必做任务')).fetchall()
         for row in penalties:
             wk=row['week']; correction=wk+' 周入队时间更正'; exemption=wk+' 周必做已完成或免除，退回扣分'
+            if c.execute('SELECT 1 FROM lap_settlement_tasks s JOIN tasks t ON t.id=s.task_id WHERE s.user_id=? AND t.week=?',(uid,wk)).fetchone():
+                continue
             original=c.execute('SELECT coalesce(sum(amount),0) FROM ledger WHERE user_id=? AND note IN (?,?)',(uid,wk+' 周未完成必做任务',exemption)).fetchone()[0]
             prior=c.execute('SELECT coalesce(sum(amount),0) FROM ledger WHERE user_id=? AND note=?',(uid,correction)).fetchone()[0]
             desired=-original if wk<joined else 0
@@ -922,7 +949,7 @@ def history(section=None):
     with db() as c:
         records=c.execute("SELECT r.*,(SELECT w.id FROM workout_logs w WHERE w.record_id=r.id) workout_id,coalesce(l.amount,0) AS earned_points,(l.id IS NOT NULL) AS has_points_entry,coalesce(t.kind,'free') AS task_kind,coalesce(t.title,'自主训练') AS title,coalesce(t.week,r.trained_on,substr(r.created,1,10)) AS week FROM records r LEFT JOIN tasks t ON t.id=r.task_id LEFT JOIN ledger l ON l.record_id=r.id WHERE r.user_id=? ORDER BY r.id DESC",(current()['id'],)).fetchall()
         reports=c.execute('SELECT * FROM reports WHERE user_id=? ORDER BY week DESC',(current()['id'],)).fetchall()
-        past_tasks=c.execute('SELECT * FROM tasks WHERE deleted=0 AND week<? ORDER BY week DESC,id DESC LIMIT 100',(week(),)).fetchall()
+        past_tasks=outstanding_required(c,current()['id'])
         trend=training_trend(c,current()['id'])
     return render_template('history.html',section=section,records=records,reports=reports,past_tasks=past_tasks,trend=trend)
 @app.post('/admin/review/<int:rid>')
@@ -995,7 +1022,7 @@ def order(oid):
 def refund_exempt_penalty(c,uid,wk):
     user=c.execute('SELECT joined_week FROM users WHERE id=?',(uid,)).fetchone()
     if user and user['joined_week'] and wk<user['joined_week']: return
-    if not c.execute('SELECT 1 FROM exemptions e JOIN tasks t ON t.id=e.task_id WHERE e.user_id=? AND t.week=?',(uid,wk)).fetchone(): return
+    if c.execute('SELECT 1 FROM lap_settlement_tasks s JOIN tasks t ON t.id=s.task_id WHERE s.user_id=? AND t.week=?',(uid,wk)).fetchone(): return
     unresolved=c.execute("""SELECT 1 FROM tasks t WHERE t.week=? AND t.kind='required' AND t.deleted=0
         AND NOT EXISTS(SELECT 1 FROM records r WHERE r.task_id=t.id AND r.user_id=? AND r.status='approved')
         AND NOT EXISTS(SELECT 1 FROM exemptions e WHERE e.task_id=t.id AND e.user_id=?) LIMIT 1""",(wk,uid,uid)).fetchone()
@@ -1004,6 +1031,27 @@ def refund_exempt_penalty(c,uid,wk):
         refunded=c.execute("INSERT OR IGNORE INTO weekly_settlements(week,user_id,kind,created) VALUES(?,?,?,?)",(wk,uid,'exempt_refund',now()))
         if refunded.rowcount:
             c.execute('INSERT INTO ledger(user_id,amount,note,created) VALUES(?,?,?,?)',(uid,MISSED_REQUIRED_PENALTY,wk+' 周必做已完成或免除，退回扣分',now()))
+
+@app.post('/admin/laps/<int:uid>/settle')
+@admin_required
+def settle_laps(uid):
+    settle_required_penalties()
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        user=c.execute('SELECT id FROM users WHERE id=? AND active=1 AND deleted=0',(uid,)).fetchone()
+        if not user: abort(404)
+        points=c.execute("SELECT coalesce(sum(amount),0) FROM ledger WHERE user_id=? AND category='training'",(uid,)).fetchone()[0]
+        tasks=outstanding_required(c,uid)
+        submitted_tasks=request.form.getlist('task_id')
+        if points>=0 or not tasks or any(t['pending'] for t in tasks) or submitted_tasks!=[str(t['id']) for t in tasks]:
+            flash('积分或任务状态已变化，请核对待审核记录后重试。','error')
+            return redirect(url_for('admin',section='overview'))
+        laps=2*len(tasks)
+        entry=c.execute('INSERT INTO lap_settlements(user_id,reviewer,laps,points,created) VALUES(?,?,?,?,?)',(uid,current()['id'],laps,-points,now()))
+        c.executemany('INSERT INTO lap_settlement_tasks(settlement_id,user_id,task_id) VALUES(?,?,?)',[(entry.lastrowid,uid,t['id']) for t in tasks])
+        c.execute('INSERT INTO ledger(user_id,amount,note,created) VALUES(?,?,?,?)',(uid,-points,'跑圈结清 %s 圈'%laps,now()))
+    flash('已确认跑圈并将训练积分恢复为 0。')
+    return redirect(url_for('admin',section='overview'))
 @app.post('/admin/exempt')
 @admin_required
 def exempt():

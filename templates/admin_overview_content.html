@@ -1,4 +1,21 @@
 <section>
+  <h2>跑圈结清</h2>
+  <div class="card mt-12">
+    {% for row in lap_rows %}
+      <div class="listrow">
+        <div>
+          <strong>{{ row.name }}</strong><p>{{ row.points }} 分 · 待跑 {{ row.laps }} 圈{% if row.lap_pending %} · {{ row.lap_pending }} 项待审核{% endif %}</p>
+          {% for task in row.missing_tasks %}<p>{{ task.week }} · {{ task.title }}{% if task.pending %} · 待审核{% endif %}</p>{% endfor %}
+        </div>
+        {% if row.laps and not row.lap_pending %}
+          <form method="post" action="{{ url_for('settle_laps',uid=row.id) }}" data-lock="处理中">
+            {{ csrf_field() }}{% for task in row.missing_tasks %}<input type="hidden" name="task_id" value="{{ task.id }}">{% endfor %}
+            <button class="outline">确认跑完 {{ row.laps }} 圈</button>
+          </form>
+        {% endif %}
+      </div>
+    {% else %}<p class="muted">当前没有负分队员。</p>{% endfor %}
+  </div>
   {% set left=overview|rejectattr('done')|rejectattr('exempt')|list|length %}{% if overview %}
     <p class="page-lede mt-12">
       {% if left %}还有 {{ left }} 项没完成，共 {{ overview|length }} 项。{% else %}{{ overview|length }} 项全部完成或已免除。{% endif %}

@@ -13,6 +13,8 @@ class Flow(unittest.TestCase):
  def setUp(self):
   self.client=m.app.test_client()
   with m.db() as c:
+   c.execute('DELETE FROM lap_settlement_tasks')
+   c.execute('DELETE FROM lap_settlements')
    c.executescript('DELETE FROM lottery_settings; DELETE FROM lottery_draws; DELETE FROM passkeys; DELETE FROM passkey_challenges; DELETE FROM moment_likes; DELETE FROM moment_comments; DELETE FROM moment_posts; DELETE FROM user_avatars; DELETE FROM team_training_plans; DELETE FROM announcement_sends; DELETE FROM weekly_settlements; DELETE FROM reminder_sends; DELETE FROM reports; DELETE FROM exemptions; DELETE FROM email_codes; DELETE FROM email_dispatches; DELETE FROM chat_messages; DELETE FROM chat_threads; DELETE FROM assistant_actions; DELETE FROM login_failures; DELETE FROM ledger; DELETE FROM redemptions; DELETE FROM rewards; DELETE FROM level_changes; DELETE FROM records; DELETE FROM tasks; DELETE FROM invites; DELETE FROM users;')
    c.execute('INSERT INTO users(name,password,role) VALUES(?,?,?)',('coach',generate_password_hash('testpassword123'),'admin'))
    c.execute("INSERT INTO app_settings(key,value) VALUES('team_invite',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",('invite',))
@@ -348,22 +350,22 @@ class Flow(unittest.TestCase):
   with m.db() as c:
    self.assertEqual(c.execute('SELECT count(*) FROM ledger WHERE user_id=?',(uid2,)).fetchone()[0],0)
    self.assertEqual(c.execute('SELECT count(*) FROM ledger WHERE user_id=?',(uid3,)).fetchone()[0],0)
- def test_bottom_20_percent_marked(self):
+ def test_negative_points_marked_for_laps(self):
   first=m.app.test_client();second=m.app.test_client();third=m.app.test_client()
   self.join_member(first,'aaa');self.join_member(second,'bbb');self.join_member(third,'ccc')
   with m.db() as c:
    ids={r['name']:r['id'] for r in c.execute('SELECT id,name FROM users')}
    ids['coach']=c.execute("SELECT id FROM users WHERE name='coach'").fetchone()[0]
-   for name,amount in (('coach',100),('aaa',30),('bbb',20),('ccc',0)):
+   for name,amount in (('coach',100),('aaa',30),('bbb',20),('ccc',-1)):
     c.execute('INSERT INTO ledger(user_id,amount,note,created) VALUES(?,?,?,?)',(ids[name],amount,'测试',m.now()))
   self.login('coach')
   page=self.client.get('/team').get_data(as_text=True)
   self.assertEqual(page.count('badge-warn'),1)
-  self.assertIn('ccc',page);self.assertIn('需加练',page);self.assertIn('后 20%',page)
+  self.assertIn('ccc',page);self.assertIn('需跑圈',page)
   home=third.get('/').get_data(as_text=True)
-  self.assertIn('积分后 20%',home)
+  self.assertIn('待跑 0 圈',home)
   other=first.get('/').get_data(as_text=True)
-  self.assertNotIn('积分后 20%',other)
+  self.assertNotIn('待跑 0 圈',other)
  def test_update_notice_once_per_account_and_version(self):
   member=m.app.test_client(); self.join_member(member)
   home=member.get('/').get_data(as_text=True)

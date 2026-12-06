@@ -1,6 +1,9 @@
 <form method="post"{% if action_url %} action="{{ action_url }}"{% endif %} enctype="multipart/form-data" class="card stack" data-record-form data-lock="上传中">
   {{ csrf_field() }}
   <input type="hidden" name="moments_notice" value="1">
+  {% if task and task.week < current_week %}
+    <label>实际训练日期<input type="date" name="trained_on" required></label>
+  {% endif %}
   {% if log %}
     <input type="hidden" name="workout_id" value="{{ log.id }}">
     <label>打卡任务<select name="workout_task"><option value="">自主训练</option>{% for task in tasks %}<option value="{{ task.id }}">{{ task.title }}</option>{% endfor %}</select></label>
