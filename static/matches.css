@@ -2,9 +2,6 @@
 .match-header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:20px;border-bottom:1px solid var(--line);margin-bottom:24px}
 .match-header h1,.match-page>h1{margin:0}
 .match-header p{color:var(--text-3);margin:4px 0}
-.match-review-entry{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px;padding:8px 0 8px 16px;border-left:2px solid var(--accent);border-radius:var(--r-xs);text-underline-offset:4px}
-.match-review-entry small{display:block;margin-top:4px;color:var(--text-2);font-size:13px}
-.match-review-entry:hover strong,.match-review-entry:focus-visible strong{text-decoration:underline}
 .match-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .match-list-item,.match-panel{background:var(--bg-card);border:1px solid var(--line);border-radius:var(--r-md);padding:20px;margin-bottom:12px}
 .match-list-item{display:block;color:inherit;margin:0;transition:border-color .15s var(--ease)}

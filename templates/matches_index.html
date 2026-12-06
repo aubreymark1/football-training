@@ -21,10 +21,6 @@
       <h1>比赛中心</h1>
       {% if can_manage %}<a class="smallbtn" href="{{ url_for('matches_edit') }}">＋ 添加比赛</a>{% endif %}
     </header>
-    <a class="match-review-entry" href="{{ url_for('matches_video_review') }}">
-      <span><strong>录像复盘</strong><small>八人制比赛分析、战术演示和教学视频</small></span>
-      <span aria-hidden="true">→</span>
-    </a>
     {% if latest %}
       <section class="match-feature">
         <div class="match-feature-title">
