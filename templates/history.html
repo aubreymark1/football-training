@@ -21,7 +21,7 @@
         <div class="listrow">
           <div>
             <strong>{{ t.title }}</strong>
-            <p>{{ t.week }} 这周，{{ "必做" if t.kind=="required" else "附加" }}</p>
+            <p>{{ t.week }} 这周，必做{% if t.lap_settled %} · 已跑圈结清{% endif %}</p>
           </div>
           {% if t.pending %}<span>待审核</span>{% else %}<a class="outline" href="{{ url_for('submit',tid=t.id) }}" aria-label="补做{{ t.title }}">补做</a>{% endif %}
         </div>

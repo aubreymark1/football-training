@@ -162,19 +162,20 @@ def settle_required_penalties():
                 if missed:
                     c.execute('INSERT INTO ledger(user_id,amount,note,created) VALUES(?,?,?,?)',(uid,-MISSED_REQUIRED_PENALTY,wk+' 周未完成必做任务',now()))
                 c.execute("INSERT OR IGNORE INTO weekly_settlements(week,user_id,kind,created) VALUES(?,?,?,?)",(wk,uid,'missed_required',now()))
-def outstanding_required(c, uid):
+def outstanding_required(c, uid, include_settled=False):
     """已截止、属于队员且未通过、未豁免、未跑圈结清的必做任务。"""
     return c.execute("""
-        SELECT t.*, EXISTS(SELECT 1 FROM records r WHERE r.user_id=? AND r.task_id=t.id AND r.status='pending') pending
+        SELECT t.*, EXISTS(SELECT 1 FROM records r WHERE r.user_id=? AND r.task_id=t.id AND r.status='pending') pending,
+          EXISTS(SELECT 1 FROM lap_settlement_tasks s WHERE s.user_id=? AND s.task_id=t.id) lap_settled
         FROM tasks t JOIN users u ON u.id=?
         WHERE t.kind='required' AND t.deleted=0 AND t.week<?
           AND (t.week>=COALESCE(u.joined_week,(SELECT value FROM app_settings WHERE key='legacy_penalty_start_week'))
                OR (u.joined_week IS NULL AND EXISTS(SELECT 1 FROM ledger l WHERE l.user_id=u.id AND l.amount=-10 AND l.note=t.week||' 周未完成必做任务')))
           AND NOT EXISTS(SELECT 1 FROM records r WHERE r.user_id=u.id AND r.task_id=t.id AND r.status='approved')
           AND NOT EXISTS(SELECT 1 FROM exemptions e WHERE e.user_id=u.id AND e.task_id=t.id)
-          AND NOT EXISTS(SELECT 1 FROM lap_settlement_tasks s WHERE s.user_id=u.id AND s.task_id=t.id)
+          AND (? OR NOT EXISTS(SELECT 1 FROM lap_settlement_tasks s WHERE s.user_id=u.id AND s.task_id=t.id))
         ORDER BY t.week,t.id
-    """,(uid,uid,week())).fetchall()
+    """,(uid,uid,uid,week(),include_settled)).fetchall()
 
 def team_standings():
     """累计训练积分排名；取后 20% 作为本周需加练的队员。"""
@@ -949,7 +950,7 @@ def history(section=None):
     with db() as c:
         records=c.execute("SELECT r.*,(SELECT w.id FROM workout_logs w WHERE w.record_id=r.id) workout_id,coalesce(l.amount,0) AS earned_points,(l.id IS NOT NULL) AS has_points_entry,coalesce(t.kind,'free') AS task_kind,coalesce(t.title,'自主训练') AS title,coalesce(t.week,r.trained_on,substr(r.created,1,10)) AS week FROM records r LEFT JOIN tasks t ON t.id=r.task_id LEFT JOIN ledger l ON l.record_id=r.id WHERE r.user_id=? ORDER BY r.id DESC",(current()['id'],)).fetchall()
         reports=c.execute('SELECT * FROM reports WHERE user_id=? ORDER BY week DESC',(current()['id'],)).fetchall()
-        past_tasks=outstanding_required(c,current()['id'])
+        past_tasks=outstanding_required(c,current()['id'],include_settled=True)
         trend=training_trend(c,current()['id'])
     return render_template('history.html',section=section,records=records,reports=reports,past_tasks=past_tasks,trend=trend)
 @app.post('/admin/review/<int:rid>')
