@@ -1,0 +1,109 @@
+{% set event = board.event %}
+{% set kinds = {'training': '下次训练', 'match': '下场比赛'} %}
+{% set labels = {'going': '确认到场', 'leave': '已请假', 'pending': '未回应'} %}
+{% set face_limit = 4 %}
+{% macro group_line(state, players) %}
+  <span class="availability-label" id="group-{{ state }}">
+    <i class="availability-mark {{ state }}" aria-hidden="true"></i>{{ labels[state] }}
+    <strong>{{ players|length }}</strong><span class="sr-only">人</span>
+  </span>
+  {% if players %}
+    <span class="availability-stack" aria-hidden="true">
+    {% for player in players[:face_limit] %}
+      <img src="{{ player.avatar }}" alt="" width="30" height="30" decoding="async"
+           title="{{ player.name }}{% if state == 'leave' %} · {{ player.tag }}{% endif %}"{% if player.mine %} data-my-avatar{% endif %}>
+    {% endfor %}
+    {% if players|length > face_limit %}<span class="availability-overflow">+{{ players|length - face_limit }}</span>{% endif %}
+    </span>
+    <i class="availability-chevron" aria-hidden="true"></i>
+  {% endif %}
+{% endmacro %}
+{% macro fields(reply) %}
+  {{ csrf_field() }}
+  <input type="hidden" name="start" value="{{ event.start.isoformat() }}">
+  <input type="hidden" name="reply" value="{{ reply }}">
+{% endmacro %}
+<section id="team-availability" aria-labelledby="availability-title" data-refresh-url="{{ url_for('availability_panel') }}"
+         data-event="{{ event.kind if event }}" data-event-id="{{ event.id if event }}" data-feedback="{{ feedback|default('') }}">
+  <header class="availability-heading">
+    <h1 id="availability-title" tabindex="-1">球队出勤</h1>
+    {% if event and board.events|length > 1 %}
+      <nav class="availability-switch" aria-label="选择出勤场次">
+        {% for kind in board.events %}
+          <a href="{{ url_for('home', event=kind, _anchor='team-availability') }}" data-event-link="{{ kind }}"
+             {% if kind == event.kind %}aria-current="true"{% endif %}>{{ kinds[kind] }}</a>
+        {% endfor %}
+      </nav>
+    {% elif event %}
+      <span class="availability-kind">{{ kinds[event.kind] }}</span>
+    {% endif %}
+  </header>
+  {% if event %}
+    {% set action = url_for('availability_reply', kind=event.kind, event_id=event.id) %}
+    {% set own = board.own_reply %}
+    <div class="availability-card">
+      <div class="availability-event">
+        <h2 class="availability-fixture"><a href="{{ url_for('training_session_detail', session_id=event.id) if event.kind == 'training' else url_for('matches_detail', match_id=event.id) }}">{{ event.title }}</a></h2>
+        <p class="availability-meta"><time datetime="{{ event.start.isoformat() }}">{{ event.start.month }}月{{ event.start.day }}日 周{{ '一二三四五六日'[event.start.weekday()] }} {{ event.start.strftime('%H:%M') }}</time>{% if event.location %}<span>{{ event.location }}</span>{% endif %}</p>
+        <div class="availability-actions">
+          {% if own != 'going' %}
+            <form method="post" action="{{ action }}">
+              {{ fields('going') }}
+              <button class="availability-answer" data-answer>{{ '改为到场' if own == 'leave' else '我会到场' }}</button>
+            </form>
+          {% endif %}
+          <details class="availability-picker">
+            <summary>{% if own == 'going' %}<i class="availability-mark going" aria-hidden="true"></i>{% endif %}{{ '修改请假' if own == 'leave' else '已确认到场' if own == 'going' else '请假' }}<i class="availability-chevron" aria-hidden="true"></i></summary>
+            <div class="availability-menu">
+              <form method="post" action="{{ action }}">
+                {{ fields('leave') }}
+                <fieldset>
+                  <legend>{{ '修改请假标签' if own == 'leave' else '选择标签请假' }} <small>队内可见</small></legend>
+                  <div class="availability-options">
+                    {% for tag in board.tags %}
+                      <button name="tag" value="{{ tag }}"{% if own == 'leave' and board.own_tag == tag %} aria-pressed="true"{% endif %}>{{ tag }}</button>
+                    {% endfor %}
+                  </div>
+                </fieldset>
+              </form>
+              {% if own != 'leave' %}
+                <p class="availability-deadline{% if board.late %} late{% endif %}">
+                  {% if board.late %}现在提交将记为逾期请假{% else %}按时请假截止 {{ board.deadline.month }}月{{ board.deadline.day }}日 {{ board.deadline.strftime('%H:%M') }}{% endif %}
+                </p>
+              {% endif %}
+              {% if own != 'pending' %}
+                <form method="post" action="{{ action }}" class="availability-withdraw">
+                  {{ fields('pending') }}<button>{{ '撤回请假' if own == 'leave' else '撤回到场确认' }}</button>
+                </form>
+              {% endif %}
+            </div>
+          </details>
+        </div>
+      </div>
+      <div class="availability-roster">
+        {% for state, players in board.groups.items() %}
+          <section class="availability-group" data-group="{{ state }}" aria-labelledby="group-{{ state }}">
+            {% if players %}
+              <details class="availability-list" name="attendance-roster">
+                <summary id="toggle-{{ state }}" class="availability-line">{{ group_line(state, players) }}</summary>
+                <ul class="availability-names" id="roster-{{ state }}" aria-label="{{ labels[state] }}名单"{% if players|length > 5 %} tabindex="0"{% endif %}>
+                  {% for player in players %}
+                    <li>
+                      <img src="{{ player.avatar }}" alt="" width="26" height="26" loading="lazy" decoding="async">
+                      <span>{{ player.name }}{% if player.mine %}<small class="availability-me">我</small>{% endif %}</span>
+                      {% if state == 'leave' %}<small class="availability-tag">{{ player.tag }}</small>{% endif %}
+                    </li>
+                  {% endfor %}
+                </ul>
+              </details>
+            {% else %}
+              <div class="availability-line">{{ group_line(state, players) }}</div>
+            {% endif %}
+          </section>
+        {% endfor %}
+      </div>
+    </div>
+  {% else %}
+    <p class="availability-empty">暂无即将开始的训练或比赛</p>
+  {% endif %}
+</section>

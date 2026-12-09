@@ -12,7 +12,7 @@
   </p>
   <p class="hint">分别统计有效请假，已取消的请假或场次不计入。</p>
 
-  {% macro leave_event(anchor, title, meta, action, cancel_action, active, reason, kind) %}
+  {% macro leave_event(anchor, title, meta, action, cancel_action, active, reason, public_tag, kind) %}
     <details class="leave-event" id="{{ anchor }}">
       <summary>
         <strong>{{ title }}</strong><span>{{ meta }}{% if active %} · 已请假{% endif %}</span>
@@ -20,10 +20,18 @@
       <form class="training-form" method="post" action="{{ action }}">
         {{ csrf_field() }}
         <label>
-          请假原因<textarea name="reason" rows="2" maxlength="500" required>{{ reason if active else '' }}</textarea>
+          请假标签（队内可见）
+          <select name="tag">
+            {% for tag in public_tags %}
+              <option{% if tag == (public_tag if active and public_tag else '个人原因') %} selected{% endif %}>{{ tag }}</option>
+            {% endfor %}
+          </select>
         </label>
-        <p class="hint">{{ '修改原因不改变原提交时间。' if active else '原因仅本人、队长及管理员可见。' }}</p>
-        <button class="smallbtn">{{ '修改原因' if active else '提交' ~ kind ~ '请假' }}</button>
+        <label>
+          补充原因（选填）<textarea name="reason" rows="2" maxlength="500" aria-describedby="{{ anchor }}-privacy">{{ reason if active else '' }}</textarea>
+        </label>
+        <p class="hint" id="{{ anchor }}-privacy">补充原因仅本人、队长和管理员可见。</p>
+        <button class="smallbtn">{{ '保存修改' if active else '提交' ~ kind ~ '请假' }}</button>
       </form>
       {% if active and cancel_action %}
         <form method="post" action="{{ cancel_action }}">
@@ -49,7 +57,7 @@
   <details class="leave-group" open>
     <summary>训练请假 <span>{{ leave.training|length }} 场可选</span></summary>
     {% for item in leave.training %}
-      {{ leave_event('training-' ~ item.id, item.title, item.starts_at[:16]|replace('T',' '), url_for('training_leave_submit',session_id=item.id), url_for('training_leave_cancel',session_id=item.id) if item.leave_status == 'active' and item.starts_at > leave.now else None, item.leave_status == 'active', item.reason, '训练') }}
+      {{ leave_event('training-' ~ item.id, item.title, item.starts_at[:16]|replace('T',' '), url_for('training_leave_submit',session_id=item.id), url_for('training_leave_cancel',session_id=item.id) if item.leave_status == 'active' and item.starts_at > leave.now else None, item.leave_status == 'active', item.reason, item.public_tag, '训练') }}
     {% else %}
       <p class="hint">暂无可请假的训练。</p>
     {% endfor %}
@@ -58,7 +66,7 @@
   <details class="leave-group">
     <summary>比赛请假 <span>{{ leave.matches|length }} 场可选</span></summary>
     {% for item in leave.matches %}
-      {{ leave_event('match-' ~ item.id, item.home ~ ' vs ' ~ item.away, item.date ~ ' ' ~ item.time, url_for('account_match_leave',match_id=item.id), url_for('account_match_leave_cancel',match_id=item.id) if item.leave_status == 'active' and item.status == 'scheduled' and (item.date ~ 'T' ~ item.time) > leave.now else None, item.leave_status == 'active', item.reason, '比赛') }}
+      {{ leave_event('match-' ~ item.id, item.home ~ ' vs ' ~ item.away, item.date ~ ' ' ~ item.time, url_for('account_match_leave',match_id=item.id), url_for('account_match_leave_cancel',match_id=item.id) if item.leave_status == 'active' and item.status == 'scheduled' and (item.date ~ 'T' ~ item.time) > leave.now else None, item.leave_status == 'active', item.reason, item.public_tag, '比赛') }}
     {% else %}
       <p class="hint">暂无可请假的比赛。</p>
     {% endfor %}

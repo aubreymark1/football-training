@@ -1,6 +1,7 @@
 """Match leave and attendance, separate from team training leave."""
 import datetime
 from flask import abort, flash, redirect, render_template, request, url_for
+from team_events import PUBLIC_TAGS
 from team_events import attendance_roster, change_leave, enabled_at, event_for, match_start, record_attendance
 from team_access import leads_team
 
@@ -32,11 +33,11 @@ def account_data(c, uid, stamp):
     instant=datetime.datetime.fromisoformat(stamp)
     summary=counts(c,uid)
     training_count, match_count = summary['training'], summary['match']
-    training=c.execute('''SELECT s.id,s.title,s.starts_at,s.location,l.status leave_status,l.reason,l.timely
+    training=c.execute('''SELECT s.id,s.title,s.starts_at,s.location,l.status leave_status,l.reason,l.public_tag,l.timely
         FROM training_sessions s LEFT JOIN training_leave_requests l ON l.session_id=s.id AND l.user_id=?
         WHERE s.status='open' ORDER BY CASE WHEN s.starts_at>=? THEN 0 ELSE 1 END,
         CASE WHEN s.starts_at>=? THEN s.starts_at END ASC, CASE WHEN s.starts_at<? THEN s.starts_at END DESC,s.id''',(uid,stamp,stamp,stamp)).fetchall()
-    candidates=c.execute('''SELECT m.*,l.status leave_status,l.reason,l.timely FROM matches m
+    candidates=c.execute('''SELECT m.*,l.status leave_status,l.reason,l.public_tag,l.timely FROM matches m
         LEFT JOIN match_leave_requests l ON l.match_id=m.id AND l.user_id=?
         WHERE m.status IN ('scheduled','finished') ORDER BY m.date,m.time,m.id''',(uid,)).fetchall()
     activated=enabled_at(c)
@@ -72,7 +73,7 @@ def register(app, *, db, current, login_required, now):
     @login_required
     def leave():
         with db() as c: state=account_data(c,current()['id'],now())
-        return render_template('leave.html',leave=state)
+        return render_template('leave.html',leave=state, public_tags=PUBLIC_TAGS)
 
     @app.post('/account/match-leave/<int:match_id>')
     @login_required
@@ -80,7 +81,7 @@ def register(app, *, db, current, login_required, now):
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
             change_leave(c, event_for(c,'match',match_id), current()['id'], 'save',
-                         request.form.get('reason',''), datetime.datetime.fromisoformat(now()))
+                         request.form.get('reason',''), datetime.datetime.fromisoformat(now()), tag=request.form.get('tag'))
         flash('比赛请假已保存。');return back_to(match_id)
 
     @app.post('/account/match-leave/<int:match_id>/cancel')

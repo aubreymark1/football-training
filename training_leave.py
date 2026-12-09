@@ -84,6 +84,8 @@ def register(app, *, db, current, login_required, now, week, plans_enabled):
                     changed=start.isoformat(timespec='seconds')!=session['starts_at']
                     if changed and c.execute("SELECT 1 FROM training_leave_requests WHERE session_id=? AND status='active'",(session_id,)).fetchone():
                         flash('已有队员请假，不能直接修改训练时间；请取消本场后重新创建。','error');return back(session_id)
+                    if changed:
+                        c.execute('DELETE FROM training_confirmations WHERE session_id=?', (session_id,))
                     c.execute('UPDATE training_sessions SET title=?,starts_at=?,ends_at=?,location=? WHERE id=?',(title,start.isoformat(timespec='seconds'),end.isoformat(timespec='seconds'),location,session_id))
                 else:
                     session_id=c.execute('INSERT INTO training_sessions(title,starts_at,ends_at,location,created_by,created_at) VALUES(?,?,?,?,?,?)',
@@ -125,7 +127,7 @@ def register(app, *, db, current, login_required, now, week, plans_enabled):
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
             change_leave(c, event_for(c,'training',session_id), current()['id'], 'save',
-                         request.form.get('reason',''), datetime.datetime.fromisoformat(now()))
+                         request.form.get('reason',''), datetime.datetime.fromisoformat(now()), tag=request.form.get('tag'))
         flash('训练请假已保存。');return redirect(url_for('leave',_anchor='training-%d'%session_id))
 
     @app.post('/training-sessions/<int:session_id>/leave/cancel')

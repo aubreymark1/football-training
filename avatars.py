@@ -23,6 +23,12 @@ def default_number(user_id):
     return digest[0]%4+1
 
 
+def small_avatar_url(user_id, updated_at):
+    if updated_at:
+        return url_for('avatar_image', uid=user_id, v=updated_at)
+    return url_for('static', filename=f'avatars/chat-{default_number(user_id)}.webp')
+
+
 def prepare_avatar(raw):
     if not raw or len(raw)>MAX_BYTES:
         raise ValueError('请选择不超过 7MB 的图片。')

@@ -8,6 +8,8 @@ from werkzeug.exceptions import BadRequest, Forbidden, NotFound
 from team_access import leads_team
 
 TZ = ZoneInfo('Asia/Shanghai')
+PERSONAL = '个人原因'
+PUBLIC_TAGS = ('学业', '工作', '伤病', '家事', '休息', PERSONAL)
 
 
 def leave_deadline(starts_at):
@@ -68,7 +70,7 @@ def event_for(c, kind, event_id):
     raise NotFound('找不到这场训练或比赛。')
 
 
-def change_leave(c, event, uid, operation, reason, instant):
+def change_leave(c, event, uid, operation, reason, instant, *, tag=None):
     """Caller holds a write transaction. An active leave retains its original deadline and timing."""
     table, column = event.kind+'_leave_requests', event.column
     key = (event.id, uid)
@@ -80,28 +82,35 @@ def change_leave(c, event, uid, operation, reason, instant):
         return '请假已取消' if changed else '没有待取消的请假'
     if not event.eligible or event.status == 'cancelled':
         raise BadRequest('这场训练或比赛已取消，或早于比赛请假功能的启用时间。')
-    reason = reason.strip()
-    if not reason or len(reason) > 500:
+    reason = reason.strip() if reason is not None else None
+    if tag is not None and tag not in PUBLIC_TAGS:
+        raise BadRequest('请选择有效的公开请假标签。')
+    if not (reason or tag) or (reason is not None and len(reason) > 500):
         raise BadRequest('请填写 1 至 500 字的请假原因。')
     previous = c.execute(f"SELECT timely FROM {table} WHERE {column}=? AND user_id=? AND status='active'", key).fetchone()
     if previous:
-        c.execute(f'UPDATE {table} SET reason=? WHERE {column}=? AND user_id=?', (reason, *key))
-        return '已更新原因，'+('按时请假' if previous['timely'] else '逾期请假')
-    if operation == 'update':
+        c.execute(f'UPDATE {table} SET reason=COALESCE(?,reason), public_tag=COALESCE(?,public_tag) WHERE {column}=? AND user_id=?',
+                  (reason, tag, *key))
+        timely = previous['timely']
+        message = '已更新原因，'+('按时请假' if timely else '逾期请假')
+    elif operation == 'update':
         raise BadRequest('这场没有可修改的有效请假。')
-    timely = submitted_on_time(event.start, instant)
-    c.execute(f"""INSERT INTO {table}({column},user_id,reason,submitted_at,deadline_at_submission,timely,status)
-        VALUES(?,?,?,?,?,?,'active') ON CONFLICT({column},user_id) DO UPDATE SET reason=excluded.reason,
-        submitted_at=excluded.submitted_at,deadline_at_submission=excluded.deadline_at_submission,
-        timely=excluded.timely,status='active'""",
-        (*key, reason, instant.isoformat(timespec='seconds'), leave_deadline(event.start).isoformat(timespec='seconds'), timely))
-    return '已按时请假' if timely else '已登记逾期请假'
+    else:
+        timely = submitted_on_time(event.start, instant)
+        c.execute(f"""INSERT INTO {table}({column},user_id,reason,public_tag,submitted_at,deadline_at_submission,timely,status)
+            VALUES(?,?,?,?,?,?,?,'active') ON CONFLICT({column},user_id) DO UPDATE SET reason=excluded.reason,
+            public_tag=excluded.public_tag,submitted_at=excluded.submitted_at,
+            deadline_at_submission=excluded.deadline_at_submission,timely=excluded.timely,status='active'""",
+            (*key, reason or '', tag, instant.isoformat(timespec='seconds'), leave_deadline(event.start).isoformat(timespec='seconds'), timely))
+        message = '已按时请假' if timely else '已登记逾期请假'
+    c.execute(f'DELETE FROM {event.kind}_confirmations WHERE {column}=? AND user_id=?', key)
+    return message
 
 
 def attendance_roster(c, event, actor):
     if not leads_team(actor):
         raise Forbidden('队长或管理员可以查看出勤名单。')
-    return c.execute(f'''SELECT u.id,u.name,u.real_name,l.reason,l.timely,l.status leave_status,l.submitted_at,a.attendance
+    return c.execute(f'''SELECT u.id,u.name,u.real_name,l.reason,l.public_tag,l.timely,l.status leave_status,l.submitted_at,a.attendance
         FROM users u LEFT JOIN {event.kind}_leave_requests l ON l.user_id=u.id AND l.{event.column}=?
         LEFT JOIN {event.kind}_attendance a ON a.user_id=u.id AND a.{event.column}=?
         WHERE u.active=1 AND u.deleted=0 ORDER BY u.name''', (event.id, event.id)).fetchall()

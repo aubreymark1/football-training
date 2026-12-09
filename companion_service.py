@@ -191,8 +191,7 @@ def create_app(model=None, comment_model=None, weekly_model=None, agent_provider
         members = []
         for row in roster:
             uid = row["id"]
-            avatar = (url_for("avatar_image", uid=uid, v=row["updated_at"]) if row["updated_at"]
-                      else url_for("static", filename=f"avatars/chat-{avatars.default_number(uid)}.webp"))
+            avatar = avatars.small_avatar_url(uid, row["updated_at"])
             members.append({"id": uid, "name": row["name"], "avatar": avatar})
         return dict(csrf=session["csrf"], me={"id":user["id"],"name":user["name"]},
                     members=members, tasks=[dict(row) for row in tasks])

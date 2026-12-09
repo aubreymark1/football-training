@@ -1,8 +1,10 @@
 {% extends 'base.html' %}
-{% block title %}本周训练 · LINGNAN UNITED{% endblock %}
+{% block title %}球队出勤与本周训练 · LINGNAN UNITED{% endblock %}
 {% block main_class %}wide{% endblock %}
 {% block head %}
   <link rel="stylesheet" href="{{ url_for('static',filename='home.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static',filename='availability.css') }}">
+  <script defer src="{{ url_for('static',filename='availability.js') }}"></script>
   {% if birthday %}
     <link rel="stylesheet" href="{{ url_for('static',filename='birthday.css') }}">
     <script src="{{ url_for('static',filename='birthday.js') }}" defer></script>
@@ -10,10 +12,12 @@
 {% endblock %}
 {% block content %}
   {% set todo=required|rejectattr('done')|rejectattr('exempt')|rejectattr('pending')|list|length %}{% set waiting=required|length - required_done - todo %}
+  {% include '_availability.html' %}
+  <p id="availability-feedback" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
   <header class="home-header">
     <div>
       <p class="home-period">{{ strip.range }}</p>
-      <h1>本周训练</h1>
+      <h2>本周训练</h2>
       <p class="home-summary">
         {% if not required %}本周暂无必做{% elif todo %}还有 {{ todo }} 项必做，{% if strip.days_left %}周日 24:00 截止{% else %}今日 24:00 截止{% endif %}{% elif waiting %}必做已交，待审核{% elif exempt_all %}本周必做已免除{% else %}必做已完成 {{ required_done }}/{{ required|length }}{% endif %}
       </p>
@@ -21,6 +25,7 @@
     <div class="home-actions">
       <a class="smallbtn" href="{{ url_for('workout_studio') }}">个人训练场</a>
       <a class="section-link" href="{{ url_for('training_sessions') }}">集体训练 <span aria-hidden="true">→</span></a>
+      <a class="section-link" href="{{ url_for('matches_index') }}">赛程表</a>
       <a class="smallbtn" href="{{ url_for('free_training') }}" data-open-submit data-task-title="自主训练" data-task-sub="单次上限 50 分，由管理员审核给分"><span aria-hidden="true">+</span> 自主训练</a>
     </div>
   </header>
@@ -131,20 +136,6 @@
     </div>
 
     <aside class="home-side">
-      <section class="home-fixture">
-        <div class="section-head">
-          <h2>下一场比赛</h2>
-          <a class="section-link" href="{{ url_for('matches_index') }}">赛程表 <span aria-hidden="true">→</span></a>
-        </div>
-        {% if fixtures %}{% set game=fixtures[0] %}
-          <a class="next-match-game" href="{{ url_for('matches_detail', match_id=game.id) }}">
-            <time datetime="{{ game.date }}T{{ game.time }}">{{ game.date[5:7]|int }}月{{ game.date[8:10]|int }}日 {{ game.time }}</time>
-            <strong>{{ game.home }} <span>vs</span> {{ game.away }}</strong>
-          </a>
-        {% else %}
-          <p class="muted">近期无赛程</p>
-        {% endif %}
-      </section>
       <div class="section-head" id="guide-records">
         <h2>最近记录</h2>
         <a class="section-link" href="{{ url_for('history') }}">全部 <span aria-hidden="true">→</span></a>

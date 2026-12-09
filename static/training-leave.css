@@ -34,7 +34,7 @@ a.training-entry:hover strong{text-decoration:underline;text-underline-offset:4p
 .training-section h2{margin-top:0}
 .training-form{display:grid;gap:10px}
 .training-form label{display:grid;gap:6px}
-.training-form input,.training-form textarea,.training-attendance select{width:100%;padding:8px 12px;border:1px solid var(--line-strong);border-radius:var(--r-sm);background:var(--bg-deep);color:var(--text-1);font:inherit}
+.training-form input,.training-form textarea,.training-form select,.training-attendance select{width:100%;padding:8px 12px;border:1px solid var(--line-strong);border-radius:var(--r-sm);background:var(--bg-deep);color:var(--text-1);font:inherit}
 .training-form textarea{resize:vertical}
 .training-form .smallbtn{justify-self:start}
 .training-form .hint{margin:0}
