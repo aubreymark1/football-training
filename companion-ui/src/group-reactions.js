@@ -148,30 +148,36 @@ function bindMessageReactions(node,text,id) {
   trigger.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8.5 8.5 0 1 1-8-8.5M17.5 5h5m-2.5-2.5v5M8.5 14c1.6 2 4.3 2.4 6.5.1"/><path d="M8.8 9.5h.1m4.8 0h.1" stroke-width="2.6"/></svg>';
   trigger.onclick=()=>openReactionPicker(id,text,trigger);
   node.append(trigger);
-  let hold=0,origin=null,consumed=false;
-  const cancel=()=>{clearTimeout(hold);origin=null;};
-  text.addEventListener('pointerdown',event=>{
-    cancel();consumed=false;
-    if(event.pointerType==='mouse' || !event.isPrimary) return;
-    origin=[event.clientX,event.clientY];
-    hold=setTimeout(()=>{consumed=true;openReactionPicker(id,text,text);},460);
-  });
-  text.addEventListener('pointermove',event=>{
-    if(origin && Math.hypot(event.clientX-origin[0],event.clientY-origin[1])>9) cancel();
-  });
-  for(const name of ['pointerup','pointercancel','pointerleave']) text.addEventListener(name,cancel);
-  text.addEventListener('contextmenu',event=>{
-    event.preventDefault();cancel();consumed=true;
-    if(picking?.id!==id) openReactionPicker(id,text,text);
-  });
-  text.addEventListener('click',event=>{
-    if(consumed){consumed=false;event.preventDefault();event.stopImmediatePropagation();}
-  },true);
+  bindChatHold(text,()=>openReactionPicker(id,text,text));
   text.addEventListener('keydown',event=>{
     if(event.key==='ContextMenu'||(event.shiftKey && event.key==='F10')){
       event.preventDefault();openReactionPicker(id,text,text);
     }
   });
+}
+function bindChatHold(element,activate) {
+  let hold=0,origin=null,consumed=false;
+  const cancel=()=>{clearTimeout(hold);origin=null;};
+  const fire=()=>{
+    if(consumed || !element.isConnected) return;
+    consumed=true;activate();
+  };
+  element.addEventListener('pointerdown',event=>{
+    cancel();consumed=false;
+    if(event.pointerType==='mouse' || !event.isPrimary) return;
+    origin=[event.clientX,event.clientY];
+    hold=setTimeout(fire,460);
+  });
+  element.addEventListener('pointermove',event=>{
+    if(origin && Math.hypot(event.clientX-origin[0],event.clientY-origin[1])>9) cancel();
+  });
+  for(const name of ['pointerup','pointercancel','pointerleave']) element.addEventListener(name,cancel);
+  element.addEventListener('contextmenu',event=>{
+    event.preventDefault();cancel();fire();
+  });
+  element.addEventListener('click',event=>{
+    if(consumed){consumed=false;event.preventDefault();event.stopImmediatePropagation();}
+  },true);
 }
 document.addEventListener('pointerdown',e=>{
   if(picking && !picker.contains(e.target) && !picking.opener.contains(e.target)) closeReactionPicker();

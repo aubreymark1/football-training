@@ -1,0 +1,9 @@
+<details class="plain-disclosure schedule-picker" id="schedule-picker"{% if chose_day %} open{% endif %}>
+  <summary>{{ '安排下次训练' if log else '安排训练日期' }}</summary>
+  <form method="post" action="{{ url_for('workout_schedule') }}" id="schedule-form">
+    {{ csrf_field() }}<input type="hidden" name="token" value="{{ form_id }}">
+    {% if log %}<input type="hidden" name="log_id" value="{{ log.id }}">{% else %}<input type="hidden" name="payload">{% endif %}
+    <label>训练日期<input type="date" name="day" min="{{ today }}" value="{{ schedule_day }}" required></label>
+    <button class="studio-outline" type="submit">加入日程</button>
+  </form>
+</details>

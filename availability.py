@@ -5,11 +5,10 @@ from zoneinfo import ZoneInfo
 
 from flask import abort, flash, redirect, render_template, request, url_for
 from avatars import small_avatar_url
+from team_events import PUBLIC_TAGS, PERSONAL, change_leave, enabled_at, event_for, leave_deadline, match_start
 
 
 TZ = ZoneInfo('Asia/Shanghai')
-PERSONAL = '个人原因'
-PUBLIC_TAGS = ('学业', '工作', '伤病', '家事', '休息', PERSONAL)
 SOURCES = {'training': ('training_sessions', 'session_id'), 'match': ('matches', 'match_id')}
 
 
@@ -33,52 +32,6 @@ def init_schema(c):
             PRIMARY KEY ({key}, user_id))''')
 
 
-def leave_deadline(starts_at):
-    if starts_at.tzinfo is None or starts_at.utcoffset() is None:
-        raise ValueError('训练开始时间必须包含时区')
-    return starts_at - datetime.timedelta(hours=72)
-
-
-def submitted_on_time(starts_at, submitted_at):
-    if submitted_at.tzinfo is None or submitted_at.utcoffset() is None:
-        raise ValueError('请假提交时间必须包含时区')
-    return submitted_at <= leave_deadline(starts_at)
-
-
-def match_start(game):
-    return datetime.datetime.combine(datetime.date.fromisoformat(game['date']),
-                                     datetime.time.fromisoformat(game['time'])).replace(tzinfo=TZ)
-
-
-def match_leave_enabled_at(c):
-    row = c.execute("SELECT value FROM app_settings WHERE key='match_leave_enabled_at'").fetchone()
-    return datetime.datetime.fromisoformat(row['value'])
-
-
-def save_leave(c, kind, event_id, uid, start, stamp, *, reason, tag):
-    """Update an active leave in place. A new or reactivated leave gets a new deadline snapshot."""
-    if tag is not None and tag not in PUBLIC_TAGS:
-        abort(400)
-    if not (reason or tag) or (reason is not None and len(reason) > 500):
-        abort(400)
-    _, key = SOURCES[kind]
-    table = f'{kind}_leave_requests'
-    args = (event_id, uid)
-    # A tag-only reply from home leaves any existing private note in place.
-    active = c.execute(f'''UPDATE {table} SET reason=COALESCE(?, reason), public_tag=COALESCE(?, public_tag)
-                           WHERE {key}=? AND user_id=? AND status='active' ''', (reason, tag, *args))
-    if not active.rowcount:
-        c.execute(f'''INSERT INTO {table}
-            ({key}, user_id, reason, public_tag, submitted_at, deadline_at_submission, timely, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'active')
-            ON CONFLICT ({key}, user_id) DO UPDATE SET reason=excluded.reason, public_tag=excluded.public_tag,
-            submitted_at=excluded.submitted_at, deadline_at_submission=excluded.deadline_at_submission,
-            timely=excluded.timely, status='active' ''',
-            (*args, reason or '', tag, stamp.isoformat(timespec='seconds'),
-             leave_deadline(start).isoformat(timespec='seconds'), int(submitted_on_time(start, stamp))))
-    c.execute(f'DELETE FROM {kind}_confirmations WHERE {key}=? AND user_id=?', args)
-
-
 def upcoming_events(c, stamp):
     training = c.execute('''SELECT id, title, starts_at, location FROM training_sessions
         WHERE status='open' AND julianday(starts_at)>julianday(?) ORDER BY julianday(starts_at), id LIMIT 1''',
@@ -87,7 +40,7 @@ def upcoming_events(c, stamp):
     if training:
         events['training'] = Event('training', training['id'], training['title'],
                                    datetime.datetime.fromisoformat(training['starts_at']), training['location'])
-    enabled = match_leave_enabled_at(c)
+    enabled = enabled_at(c)
     games = c.execute('''SELECT id, date, time, home, away, venue FROM matches
         WHERE status='scheduled' AND date>=? ORDER BY date, time, id''',
         (max(stamp, enabled).astimezone(TZ).date().isoformat(),))
@@ -153,12 +106,12 @@ def register(app, *, db, current, login_required, now):
             if stale:
                 message = '场次已更新，请重新确认。'
             elif reply == 'leave':
-                save_leave(c, kind, event_id, uid, event.start, stamp, reason=None, tag=request.form.get('tag'))
+                change_leave(c, event_for(c, kind, event_id), uid, 'save', None, stamp, tag=request.form.get('tag'))
                 message = '已保存请假。'
             else:
                 _, key = SOURCES[kind]
                 args = (event_id, uid)
-                c.execute(f"UPDATE {kind}_leave_requests SET status='cancelled' WHERE {key}=? AND user_id=? AND status='active'", args)
+                change_leave(c, event_for(c, kind, event_id), uid, 'cancel', '', stamp)
                 if reply == 'going':
                     c.execute(f'INSERT OR IGNORE INTO {kind}_confirmations ({key}, user_id) VALUES (?, ?)', args)
                     message = '已确认到场。'

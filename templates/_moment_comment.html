@@ -1,5 +1,8 @@
-<div class="moment-comment"{% if comment.companion %} data-companion-comment{% endif %}>
-  <p><strong>{{ comment.author }}：</strong>{{ comment.content }}</p>
+{% set ref = 'actor' if comment.companion else comment.id %}
+<div class="moment-comment" data-comment-id="{{ ref }}"{% if comment.companion %} data-companion-comment{% endif %}>
+  <a class="moment-comment-line" href="{{ url_for('moments_feed',rid=post.id,reply_to=ref,_anchor='comment-' ~ post.id) }}"
+     data-comment-open="comment-{{ post.id }}" data-reply-to="{{ ref }}" data-reply-name="{{ comment.author }}"
+     title="回复{{ comment.author }}"><strong>{{ comment.author }}</strong>{% if comment.reply_name %} 回复 <strong>{{ comment.reply_name }}</strong>{% endif %}：{{ comment.content }}</a>
   {% if comment.companion and (post.user_id == me.id or me.role == 'admin') %}
     <form method="post" action="{{ url_for('remove_companion_comment',rid=post.id) }}" data-confirm="移除影帝的这条评论？" data-confirm-action="移除">
       {{ csrf_field() }}<input type="hidden" name="before" value="{{ before }}">{% if feed_week %}<input type="hidden" name="week" value="{{ feed_week }}">{% endif %}<button type="submit" aria-label="移除影帝的评论">移除</button>

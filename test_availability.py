@@ -7,6 +7,7 @@ from pathlib import Path
 os.environ['TEAM_DATA_DIR'] = tempfile.mkdtemp(prefix='availability-initial-')
 os.environ['TEAM_SECRET'] = 'test-only'
 import app as club
+from team_events import change_leave, event_for
 
 
 class AvailabilityTests(unittest.TestCase):
@@ -100,6 +101,21 @@ class AvailabilityTests(unittest.TestCase):
                     self.assertEqual(tuple(row), (note, 'original', 0))
                 self.me.post(path + '/cancel', data={'csrf': 'test'})
                 self.assertIn('球员甲', self.group(kind, 'pending'))
+
+    def test_chat_leave_clears_home_confirmation_even_after_cancellation(self):
+        for kind, event_id in [('training', self.training), ('match', self.match)]:
+            with self.subTest(kind=kind):
+                self.assertEqual(self.reply(kind, 'going').status_code, 200)
+                instant = datetime.datetime.fromisoformat(club.now())
+                with club.db() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    change_leave(c, event_for(c, kind, event_id), self.player, 'save', '私下请假说明', instant)
+                self.assertIn('球员甲', self.group(kind, 'leave'))
+                with club.db() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    change_leave(c, event_for(c, kind, event_id), self.player, 'cancel', '', instant)
+                self.assertIn('球员甲', self.group(kind, 'pending'))
+                self.assertNotIn('球员甲', self.group(kind, 'going'))
 
     def test_avatar_stack_is_bounded_and_the_full_squad_is_available(self):
         with club.db() as c:

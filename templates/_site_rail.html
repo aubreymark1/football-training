@@ -6,7 +6,7 @@
 {%- endmacro %}
 {% set training_tasks=here in ('home','submit','history','free_training') %}
 {% set training_studio=here=='workout_studio' %}
-{% set training_notes=here in ('workout_log','workout_history') %}
+{% set training_notes=here in ('workout_log','workout_history','workout_exercise_history') %}
 {% set training_group=here.startswith(('training_session','team_plan')) %}
 {% set training_here=training_tasks or training_studio or training_notes or training_group %}
 {% set rewards_here=here in ('rewards','reward_orders','lottery_page') %}

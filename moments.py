@@ -26,6 +26,12 @@ def init_schema(connection):
     companion_comments.init_schema(connection)
 
     companion_art.init_schema(connection)
+    for table in ('moment_comments','companion_moment_replies'):
+        columns = {row[1] for row in connection.execute(f'PRAGMA table_info({table})')}
+        if 'reply_to' not in columns:
+            connection.execute(f'ALTER TABLE {table} ADD COLUMN reply_to INTEGER REFERENCES {table}(id) ON DELETE SET NULL')
+        if table == 'moment_comments' and 'reply_to_actor' not in columns:
+            connection.execute('ALTER TABLE moment_comments ADD COLUMN reply_to_actor INTEGER REFERENCES moment_companion(record_id) ON DELETE SET NULL')
     connection.execute('''CREATE VIEW IF NOT EXISTS moment_feed AS
         SELECT CAST(r.id AS TEXT) AS id,r.id AS sequence,0 AS is_art,r.user_id,r.sport,r.minutes,r.note,r.created,
             COALESCE(t.title,'自主训练') AS title,u.name AS author,NULL AS artwork,NULL AS origin,
@@ -36,10 +42,17 @@ def init_schema(connection):
     connection.execute('''CREATE VIEW IF NOT EXISTS feed_likes AS
         SELECT CAST(record_id AS TEXT) AS post,user_id,created FROM moment_likes
         UNION ALL SELECT 'art-'||post_id,user_id,created FROM companion_moment_likes''')
-    connection.execute('''CREATE VIEW IF NOT EXISTS feed_comments AS
-        SELECT CAST(record_id AS TEXT) AS post,id,user_id,content,created,0 AS companion FROM moment_comments
-        UNION ALL SELECT 'art-'||post_id,id,user_id,content,created,0 FROM companion_moment_replies
-        UNION ALL SELECT CAST(record_id AS TEXT),record_id,NULL,content,created,1 FROM moment_companion WHERE state='published' ''')
+    if 'reply_member' not in {row[1] for row in connection.execute('PRAGMA table_info(feed_comments)')}:
+        connection.execute('DROP VIEW IF EXISTS feed_comments')
+        connection.execute('''CREATE VIEW feed_comments AS
+            SELECT CAST(m.record_id AS TEXT) AS post,m.id,m.user_id,m.content,m.created,0 AS companion,
+                   parent.user_id AS reply_member,actor.state='published' AS reply_actor
+              FROM moment_comments m LEFT JOIN moment_comments parent ON parent.id=m.reply_to
+              LEFT JOIN moment_companion actor ON actor.record_id=m.reply_to_actor
+            UNION ALL SELECT 'art-'||m.post_id,m.id,m.user_id,m.content,m.created,0,parent.user_id,0
+              FROM companion_moment_replies m LEFT JOIN companion_moment_replies parent ON parent.id=m.reply_to
+            UNION ALL SELECT CAST(record_id AS TEXT),record_id,NULL,content,created,1,NULL,0
+              FROM moment_companion WHERE state='published' ''')
 
 
 def record_post(connection, record_id):
@@ -76,24 +89,39 @@ def set_like(c, post, uid, desired, timestamp):
     return desired
 
 
-def add_comment(c, post, uid, content, timestamp):
+def add_comment(c, post, uid, content, timestamp, reply_to=''):
     if not isinstance(content, str) or not 1 <= len(content.strip()) <= 300:
         raise ValueError('评论请填写 1–300 字。')
     _, replies, key = stores(post)
-    c.execute(f'INSERT INTO {replies}({key},user_id,content,created) VALUES(?,?,?,?)',
-              (post['sequence'], uid, content.strip(), timestamp))
+    column, parent = 'reply_to', None
+    if reply_to:
+        if reply_to == 'actor' and not post['is_art']:
+            column = 'reply_to_actor'
+            parent = c.execute("SELECT record_id FROM moment_companion WHERE record_id=? AND state='published'",
+                               (post['sequence'],)).fetchone()
+        elif re.fullmatch(r'[1-9][0-9]{0,18}',reply_to) and int(reply_to) < 2**63:
+            parent = c.execute(f'''SELECT m.id FROM {replies} m JOIN users u ON u.id=m.user_id
+                WHERE m.id=? AND m.{key}=? AND u.active=1 AND u.deleted=0''',(reply_to,post['sequence'])).fetchone()
+        if parent is None:
+            raise ValueError('这条评论已不可回复。可以取消回复，继续评论这条动态。')
+        parent = parent[0]
+    return c.execute(f'INSERT INTO {replies}({key},user_id,content,created,{column}) VALUES(?,?,?,?,?)',
+                     (post['sequence'], uid, content.strip(), timestamp, parent)).lastrowid
 
 
 def register(app, *, db, current, login_required, now, data):
     def wants_json():
-        # 页面里的点赞、评论先用 fetch 局部更新；失败时前端会退回整页提交。
+        # 页面用 fetch 局部更新，普通表单提交继续跳回动态。
         return request.headers.get('X-Requested-With', '').lower() == 'fetch'
 
     def comment_rows(c, ids):
         marks=','.join('?' for _ in ids)
-        return c.execute(f'''SELECT mc.*,COALESCE(u.name,?) AS author FROM feed_comments mc
-            LEFT JOIN users u ON u.id=mc.user_id WHERE (mc.companion OR (u.deleted=0 AND u.active=1))
-            AND mc.post IN ({marks}) ORDER BY mc.created,mc.id,mc.companion DESC''',(companion_comments.AGENT,*ids)).fetchall()
+        return c.execute(f'''SELECT mc.*,COALESCE(u.name,?) AS author,
+            CASE WHEN mc.reply_actor THEN ? ELSE recipient.name END AS reply_name FROM feed_comments mc
+            LEFT JOIN users u ON u.id=mc.user_id
+            LEFT JOIN users recipient ON recipient.id=mc.reply_member AND recipient.deleted=0 AND recipient.active=1
+            WHERE (mc.companion OR (u.deleted=0 AND u.active=1)) AND mc.post IN ({marks})
+            ORDER BY mc.created,mc.id,mc.companion DESC''',(companion_comments.AGENT,companion_comments.AGENT,*ids)).fetchall()
 
     def interactions(c, rid):
         like_names=[row['author'] for row in c.execute('''SELECT u.name AS author FROM feed_likes l
@@ -146,12 +174,12 @@ def register(app, *, db, current, login_required, now, data):
                 conditions.append('(f.created,f.is_art,f.sequence)<(?,?,?)')
                 params.extend(pivot)
             if feed_week:
-                conditions.append('NOT f.is_art AND f.created>=? AND f.created<?')
+                conditions.append('NOT f.is_art AND coalesce(training.trained_on,substr(f.created,1,10))>=? AND coalesce(training.trained_on,substr(f.created,1,10))<?')
                 params.extend([start,end])
-            posts=c.execute('''SELECT f.*,
+            posts=c.execute('''SELECT f.*,training.trained_on,
                 EXISTS(SELECT 1 FROM moment_companion q WHERE NOT f.is_art AND q.record_id=f.sequence AND q.state IN ('queued','working')) AS companion_pending,
                 EXISTS(SELECT 1 FROM feed_likes l WHERE l.post=f.id AND l.user_id=?) AS liked
-                FROM moment_feed f WHERE '''+' AND '.join(conditions)+' ORDER BY f.created DESC,f.is_art DESC,f.sequence DESC LIMIT 21',params).fetchall()
+                FROM moment_feed f LEFT JOIN records training ON NOT f.is_art AND training.id=f.sequence WHERE '''+' AND '.join(conditions)+' ORDER BY f.created DESC,f.is_art DESC,f.sequence DESC LIMIT 21',params).fetchall()
             more=len(posts)>20; posts=posts[:20]
             comments={row['id']:[] for row in posts}
             like_names={row['id']:[] for row in posts}
@@ -163,7 +191,10 @@ def register(app, *, db, current, login_required, now, data):
                     like_names[row['post']].append(row['author'])
                 for row in comment_rows(c,tuple(comments)):
                     comments[row['post']].append(row)
+        target = request.args.get('reply_to','')
+        reply = next((row for row in comments.get(rid,[]) if ('actor' if row['companion'] else str(row['id']))==target),None)
         return render_template('moments.html', posts=posts, comments=comments, like_names=like_names, before=before,
+                               reply_name=reply['author'] if reply else '',reply_to=target if reply else '',
                                next_before=posts[-1]['id'] if more else None, feed_week=feed_week,
                                single=rid is not None, art=companion_art.ART, mascot=companion_comments.AGENT)
 
@@ -231,13 +262,19 @@ def register(app, *, db, current, login_required, now, data):
     def moments_comment(rid):
         content=request.form.get('content','').strip()
         if not content or len(content)>300:
+            if wants_json(): return jsonify(ok=False,error='评论请填写 1–300 字。'),400
             flash('评论请填写 1–300 字。','error')
             return return_to(rid)
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
             post=visible_post(c,rid)
-            add_comment(c,post,current()['id'],content,now())
-            if wants_json(): return jsonify(ok=True,html=interactions(c,str(rid)))
+            try:
+                ident=add_comment(c,post,current()['id'],content,now(),request.form.get('reply_to',''))
+            except ValueError as error:
+                if wants_json(): return jsonify(ok=False,error=str(error)),409
+                flash(str(error),'error')
+                return return_to(rid)
+            if wants_json(): return jsonify(ok=True,comment_id=ident,html=interactions(c,str(rid)))
         return return_to(rid)
 
     @app.post('/moments/<rid>/comment/<int:comment_id>/delete')

@@ -1,0 +1,129 @@
+<dialog id="birthday-stage" class="birthday-stage" aria-labelledby="bday-title" data-birthday-key="{{ birthday.key }}" data-auto-open="{{ '1' if birthday_auto_open else '0' }}">
+  <div class="bday-backdrop" aria-hidden="true">
+    <div class="bday-vignette"></div>
+    <div class="bday-beam bday-beam-left"></div>
+    <div class="bday-beam bday-beam-right"></div>
+    <div class="bday-shockwave" id="bday-shockwave"></div>
+  </div>
+  <canvas class="bday-canvas" id="bday-canvas" aria-hidden="true"></canvas>
+
+  <div class="bday-shell">
+    <header class="bday-topbar">
+      <span class="bday-kicker">LINGNAN UNITED · <span data-bday-date>{{ birthday.date_label }}</span> TRIBUTE</span>
+      <button type="button" class="bday-close" data-birthday-close aria-label="关闭庆祝动画">×</button>
+    </header>
+
+    <div class="bday-center" id="bday-center">
+      <div class="bday-hero-copy">
+        <p class="bday-eyebrow">HAPPY BIRTHDAY</p>
+        <h2 class="bday-title" id="bday-title" data-bday-headline>{% if birthday.is_self %}生日快乐，{{ birthday.primary.name }}{% else %}{{ birthday.primary.name }} · 生日快乐{% endif %}</h2>
+      </div>
+
+      <div class="bday-card-wrap">
+        <div class="bday-scale">
+          <div class="bday-scene" id="bday-scene" aria-label="可拖动旋转的 3D 生日纪念牌">
+            <div class="bday-shadow" id="bday-shadow" aria-hidden="true"></div>
+            <div class="bday-slab" id="bday-slab">
+              <div class="bday-core-plate bday-core-back" aria-hidden="true"></div>
+              <div class="bday-core-plate bday-core-mid" aria-hidden="true"></div>
+              <div class="bday-core-plate bday-core-front" aria-hidden="true"></div>
+              <div class="bday-edge bday-edge-top" aria-hidden="true"></div>
+              <div class="bday-edge bday-edge-bottom" aria-hidden="true"></div>
+              <div class="bday-edge bday-edge-left" aria-hidden="true"></div>
+              <div class="bday-edge bday-edge-right" aria-hidden="true"></div>
+
+              <div class="bday-face bday-front">
+                <svg class="bday-plate-svg" viewBox="0 0 300 400" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="bday-crimson-sash" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stop-color="#e53958" stop-opacity="0.34"/>
+                      <stop offset="50%" stop-color="#c81e42" stop-opacity="0.14"/>
+                      <stop offset="100%" stop-color="#f5c85c" stop-opacity="0.22"/>
+                    </linearGradient>
+                  </defs>
+                  <polygon points="-20,275 320,95 320,175 -20,355" fill="url(#bday-crimson-sash)"/>
+                  <circle cx="150" cy="196" r="108" fill="none" stroke="rgba(245,200,92,0.16)" stroke-width="1"/>
+                  <circle cx="150" cy="196" r="88" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1" stroke-dasharray="4 4"/>
+                  <path d="M 32,72 L 268,72 M 32,328 L 268,328" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+                </svg>
+
+                <div class="bday-front-head">
+                  <span class="bday-club">
+                    <img src="{{ url_for('static',filename='brand/logo-96.png') }}" alt="" width="24" height="24">
+                    <span>LINGNAN UNITED</span>
+                  </span>
+                  <span class="bday-edition" data-bday-date>{{ birthday.date_label }}</span>
+                </div>
+
+                <div class="bday-crest-core">
+                  <div class="bday-number-halo" aria-hidden="true"></div>
+                  <div class="bday-jersey-lockup">
+                    <span class="bday-jersey-num" data-bday-jersey-wrap{% if not birthday.primary.jersey %} hidden{% endif %}>
+                      <span class="bday-hash">#</span><span data-bday-jersey>{{ birthday.primary.jersey }}</span>
+                    </span>
+                    <span class="bday-jersey-star" data-bday-star-wrap{% if birthday.primary.jersey %} hidden{% endif %}>★</span>
+                    <span class="bday-jersey-ribbon" data-bday-jersey-name{% if not birthday.primary.jersey_name %} hidden{% endif %}>{{ birthday.primary.jersey_name }}</span>
+                  </div>
+                </div>
+
+                <div class="bday-front-foot">
+                  <strong class="bday-player-name" data-bday-name>{{ birthday.primary.name }}</strong>
+                  <span class="bday-tag">BIRTHDAY EDITION</span>
+                </div>
+
+                <div class="bday-sheen" id="bday-sheen" aria-hidden="true"></div>
+                <div class="bday-glint" aria-hidden="true"></div>
+              </div>
+
+              <div class="bday-face bday-back">
+                <svg class="bday-plate-svg" viewBox="0 0 300 400" aria-hidden="true">
+                  <circle cx="150" cy="200" r="118" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="1.2"/>
+                  <circle cx="150" cy="200" r="96" fill="none" stroke="rgba(245,200,92,0.16)" stroke-width="1" stroke-dasharray="6 4"/>
+                  <text x="150" y="362" text-anchor="middle" fill="rgba(255,255,255,0.14)" font-size="11" letter-spacing="4">CAMPEONES · EST. 1924</text>
+                </svg>
+
+                <div class="bday-back-head">
+                  <span>OFFICIAL CLUB TRIBUTE</span>
+                  <strong data-bday-back-meta>{% if birthday.primary.jersey %}#{{ birthday.primary.jersey }}{% endif %}{% if birthday.primary.jersey and birthday.primary.jersey_name %} · {% endif %}{{ birthday.primary.jersey_name or birthday.date_label }}</strong>
+                </div>
+
+                <div class="bday-back-body">
+                  <p class="bday-back-who" data-bday-back-name>{{ birthday.primary.name }}</p>
+                  <p class="bday-message" data-bday-message>{{ birthday.primary.message }}</p>
+                </div>
+
+                <div class="bday-back-foot">
+                  <span class="bday-signature" data-bday-signature>{{ birthday.primary.signature }}</span>
+                  <span class="bday-date-stamp">{{ birthday.iso_date }}</span>
+                </div>
+
+                <div class="bday-sheen" id="bday-sheen-back" aria-hidden="true"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {% if birthday.people|length > 1 %}
+          <div class="bday-switcher" role="group" aria-label="切换今日寿星">
+            {% for p in birthday.people %}
+              <button type="button" class="bday-switch-btn{% if p.name == birthday.primary.name %} is-active{% endif %}" data-birthday-person="{{ loop.index0 }}">
+                {% if p.jersey %}#{{ p.jersey }} {% endif %}{{ p.name }}
+              </button>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <footer class="bday-controls">
+      <p class="bday-hint">拖动旋转 3D 纪念牌 · 点击空白处放烟花</p>
+      <div class="bday-actions">
+        <button type="button" class="bday-btn bday-btn-ghost" data-birthday-flip>翻转背面</button>
+        <button type="button" class="bday-btn bday-btn-ghost" data-birthday-burst>再放烟花</button>
+        <button type="button" class="bday-btn bday-btn-primary" data-birthday-close>收下祝福</button>
+      </div>
+    </footer>
+  </div>
+
+  <script type="application/json" id="birthday-data">{{ birthday|tojson }}</script>
+</dialog>

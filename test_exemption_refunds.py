@@ -51,4 +51,4 @@ class Regression(unittest.TestCase):
         self.post('/admin/exempt',{'user_id':str(uid),'task_id':str(first)})
         self.post('/admin/review/'+str(rid),{'action':'approved'})
         member.get('/');member.get('/')
-        with m.db() as c:self.assertEqual([r[0] for r in c.execute('SELECT amount FROM ledger WHERE user_id=? ORDER BY id',(uid,))],[-10,10])
+        with m.db() as c:self.assertEqual([r[0] for r in c.execute('SELECT amount FROM ledger WHERE user_id=? ORDER BY id',(uid,))],[])

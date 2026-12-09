@@ -29,7 +29,7 @@ body.has-shell main#assistant-view{
 .agent-workspace{min-height:0;display:flex;flex-direction:column;align-items:center;overflow-y:auto;overscroll-behavior-y:contain;scrollbar-width:thin}
 .agent-heading{position:absolute;z-index:3;top:calc(6px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);padding:0;pointer-events:none}
 .agent-heading h1{margin:0;line-height:1;letter-spacing:0}
-.identity-button{position:relative;display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0;border:0;background:transparent;color:inherit;font:inherit;pointer-events:auto}
+.identity-button{position:relative;display:flex;align-items:center;gap:6px;min-height:44px;padding:0;border:0;background:transparent;color:inherit;font:inherit;pointer-events:auto}
 .identity-name{padding:4px 13px;border-radius:18px;font-size:16px;line-height:22px;font-weight:600;letter-spacing:0}
 .identity-name>span{position:relative;z-index:2}
 .identity-button:focus-visible{outline:none}
@@ -114,22 +114,39 @@ body.has-shell main#assistant-view{
 .practice-receipt{margin:7px 0;font-size:14px}
 .practice-receipt p{margin:0 0 4px}
 @media (max-width:959px){
-  body.agent-active{--room-avatar:clamp(60px,8.6dvh,76px);--room-heading-top:calc(env(safe-area-inset-top) + 6px);--room-heading:calc(var(--room-heading-top) + var(--room-avatar) + 34px);--room-nav:calc(var(--nav-h) + 1px + env(safe-area-inset-bottom));overflow:visible;min-height:var(--agent-viewport,100dvh)}
+  body.agent-active{
+    --room-safe-top:env(safe-area-inset-top,0px);
+    --room-heading-top:calc(var(--room-safe-top) + 4px);
+    --room-avatar:44px;
+    --room-name-height:28px;
+    --room-overlap:2px;
+    --room-heading:calc(var(--room-heading-top) + var(--room-avatar) + var(--room-name-height) - var(--room-overlap));
+    --room-nav:calc(var(--nav-h) + 1px + env(safe-area-inset-bottom));
+    overflow:visible;min-height:var(--agent-viewport,100dvh)
+  }
+  /* ClubActivity already pads the WebView below the status bar and cutout. */
+  body.agent-active[data-native-insets]{--room-safe-top:0px}
   body.agent-active .app-rail .top{display:none}
   body.has-shell main#assistant-view{--chat-gutter:max(12px,env(safe-area-inset-left),env(safe-area-inset-right));display:flex;flex-direction:column;height:auto;min-height:var(--agent-viewport,100dvh);padding-bottom:calc(var(--room-nav) + var(--chat-bottom-inset,56px) + var(--keyboard-inset,0px))}
-  body.agent-active #assistant-view::before{content:"";position:fixed;inset:0 0 auto;z-index:2;height:calc(var(--room-heading) + 24px);pointer-events:none;background:linear-gradient(to bottom,color-mix(in srgb,var(--bg-page) 75%,transparent),color-mix(in srgb,var(--bg-page) 48%,transparent) 44%,transparent)}
+  body.agent-active #assistant-view::before{
+    content:"";position:fixed;inset:0 0 auto;z-index:2;height:calc(var(--room-heading) + 8px);pointer-events:none;
+    background:color-mix(in srgb,var(--bg-page) 54%,transparent);
+    -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
+    -webkit-mask-image:linear-gradient(to bottom,#000 var(--room-safe-top),transparent);
+    mask-image:linear-gradient(to bottom,#000 var(--room-safe-top),transparent)
+  }
   .agent-heading{position:fixed;top:var(--room-heading-top)}
-  .agent-heading .identity-button{flex-direction:column;gap:1px;pointer-events:none}
-  .agent-heading :is(.aling-avatar,.identity-name){pointer-events:auto}
-  .agent-heading .aling-avatar{--avatar-size:var(--room-avatar)}
-  .agent-heading .identity-name{padding:4px 14px;border-radius:18px;font-size:17px;font-weight:600;line-height:24px}
-  .messages{padding-top:calc(var(--room-heading) + 3px)}
+  .agent-heading .identity-button{flex-direction:column;gap:0}
+  .agent-heading .aling-avatar{--avatar-size:var(--room-avatar);z-index:1;border-radius:50%;background-color:var(--bg-deep);box-shadow:inset 0 0 0 1px var(--line-strong)}
+  .agent-heading .aling-avatar .aling-sprite{--sprite-size:calc(var(--avatar-size) - 4px)}
+  .agent-heading .identity-name{display:grid;place-items:center;height:var(--room-name-height);margin-top:calc(0px - var(--room-overlap));padding:0 11px;border-radius:999px;font-size:14px;font-weight:500;line-height:20px;white-space:nowrap}
+  .messages{padding-top:calc(var(--room-heading) + 8px)}
   .agent-workspace{flex:1 0 auto;overflow:visible}
   .messages .message.bot,.messages .group-human{max-width:min(92%,36rem)}
   .messages .message.bot:has(>.card){max-width:100%}
   .composer-zone{position:fixed;inset:auto 0 calc(var(--room-nav) + var(--keyboard-inset,0px));width:100%;padding:4px var(--chat-gutter) 6px;background:transparent;pointer-events:none}
   .composer-zone .composer{max-width:720px;min-height:44px;margin:auto;padding-block:3px}
-  body.agent-active.chat-keyboard{--room-nav:0px;--room-avatar:44px}
+  body.agent-active.chat-keyboard{--room-nav:0px}
   body.agent-active.chat-keyboard .app-rail .bottom{display:none}
 }
 @media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
@@ -213,7 +230,7 @@ __INTERACTION_STYLES__
       __ROOM_LOG__
     </div>
     <div class="composer-zone">
-        <button type="button" id="mention-pick" class="mention-pick" hidden>@__MASCOT_NAME__</button>
+        <div id="mention-pick" class="mention-pick" role="listbox" aria-label="选择要提及的群成员" hidden></div>
         <form class="composer liquid-glass" id="composer">
           <div class="reply-draft" id="reply-draft" hidden>
             <div><strong id="quote-author"></strong><span id="quote-excerpt"></span></div>
@@ -223,7 +240,7 @@ __INTERACTION_STYLES__
           <input type="file" id="chat-photo" accept="image/*" hidden>
           <button type="button" class="composer-tool bare-icon" id="add-photo" aria-label="添加图片" title="添加图片"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></button>
           <label for="chat" class="sr-only">发到岭足车友会</label>
-          <textarea id="chat" name="message" rows="1" enterkeyhint="enter" placeholder="发群消息，@影帝 提问…"></textarea>
+          <textarea id="chat" name="message" rows="1" enterkeyhint="enter" aria-autocomplete="list" aria-controls="mention-pick" placeholder="发群消息，@ 提及队友…"></textarea>
           <button type="button" class="composer-tool bare-icon" id="dictate" aria-label="语音输入" title="语音输入" hidden><svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8.4" y="2.3" width="7.2" height="12.2" rx="3.6"/><path d="M5.4 10.8a6.6 6.6 0 0 0 13.2 0M12 17.4V21m-3 0h6"/></svg><svg class="stop-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor" stroke="none"/></svg></button>
           <button type="submit" class="iconbtn send-message" aria-label="发送" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button>
         </form>

@@ -1,0 +1,144 @@
+/* 首页生日重播横幅 */
+.birthday-banner{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:20px 0 0;padding:12px 16px;border:1px solid rgba(245,200,92,.36);border-radius:var(--r-md);background:linear-gradient(115deg,rgba(229,57,88,.12),rgba(245,200,92,.09) 52%,var(--bg-card));box-shadow:inset 0 1px 0 rgba(255,255,255,.07)}
+:root[data-theme="light"] .birthday-banner{border-color:rgba(200,30,66,.26);background:linear-gradient(115deg,rgba(200,30,66,.08),rgba(217,119,6,.08) 54%,var(--bg-card))}
+.birthday-banner-main{display:flex;align-items:center;gap:12px;min-width:0}
+.birthday-pill{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:44px;height:30px;padding:0 10px;border-radius:var(--r-sm);background:linear-gradient(135deg,#e53958,#c81e42);color:#fff;font:600 13px/1 var(--mono);letter-spacing:.03em;box-shadow:0 4px 14px rgba(229,57,88,.32)}
+.birthday-banner-copy{min-width:0;display:grid;gap:2px}
+.birthday-banner-copy strong{font-size:14.5px;font-weight:600;color:var(--text-1);overflow-wrap:anywhere}
+.birthday-banner-copy span{font:400 12px/1.3 var(--mono);color:var(--text-2)}
+.birthday-replay-btn{flex:none;display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:0 14px;border:1px solid rgba(245,200,92,.45);border-radius:var(--r-sm);background:rgba(245,200,92,.14);color:var(--text-1);font-size:13px;font-weight:500;transition:transform .16s var(--ease),background-color .16s var(--ease),border-color .16s var(--ease)}
+:root[data-theme="light"] .birthday-replay-btn{border-color:rgba(180,83,9,.35);background:rgba(245,158,11,.14);color:#78350f}
+.birthday-replay-btn svg{width:13px;height:13px;fill:currentColor;flex:none}
+.birthday-replay-btn:hover{border-color:#f5c85c;background:rgba(245,200,92,.24)}
+.birthday-replay-btn:active{transform:scale(.97)}
+
+/* 全屏庆典舞台 */
+body.bday-open{overflow:hidden}
+dialog.birthday-stage{position:fixed;inset:0;max-width:none;max-height:none;width:100%;height:100dvh;margin:0;padding:0;border:0;background:#08080b;color:#f5f5f7;overflow:hidden;opacity:0;transition:opacity .28s var(--ease)}
+dialog.birthday-stage[open]{display:block;opacity:1}
+@starting-style{dialog.birthday-stage[open]{opacity:0}}
+dialog.birthday-stage.is-closing{opacity:0}
+dialog.birthday-stage::backdrop{background:rgba(6,6,9,.92);backdrop-filter:blur(8px)}
+
+.bday-backdrop{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.bday-vignette{position:absolute;inset:0;background:radial-gradient(circle at 50% 44%,rgba(229,57,88,.18) 0%,rgba(245,200,92,.07) 26%,rgba(8,8,11,.9) 70%)}
+.bday-beam{position:absolute;top:-22%;width:44vw;min-width:240px;height:140vh;filter:blur(26px);transform-origin:50% 0%;opacity:.55}
+.bday-beam-left{left:8%;background:conic-gradient(from 168deg at 50% 0%,transparent 0deg,rgba(229,57,88,.24) 16deg,rgba(255,190,140,.12) 26deg,transparent 42deg);transform:rotate(-18deg)}
+.bday-beam-right{right:8%;background:conic-gradient(from 172deg at 50% 0%,transparent 0deg,rgba(245,200,92,.18) 14deg,rgba(220,235,255,.14) 24deg,transparent 40deg);transform:rotate(18deg)}
+.bday-shockwave{position:absolute;left:50%;top:48%;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:50%;border:2px solid rgba(245,200,92,.55);box-shadow:0 0 40px rgba(229,57,88,.55);opacity:0}
+
+.bday-canvas{position:absolute;inset:0;z-index:1;width:100%;height:100%;display:block;pointer-events:none}
+
+.bday-shell{position:relative;z-index:2;height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;padding:max(14px,env(safe-area-inset-top)) 20px max(18px,env(safe-area-inset-bottom));pointer-events:none}
+.bday-topbar{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.bday-kicker{font:500 11.5px/1 var(--mono);letter-spacing:.14em;color:rgba(237,237,237,.72);text-transform:uppercase}
+.bday-close{pointer-events:auto;width:40px;height:40px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.18);border-radius:var(--r-sm);background:rgba(20,20,24,.72);color:#fff;font-size:22px;line-height:1;transition:background-color .16s var(--ease),border-color .16s var(--ease)}
+.bday-close:hover{background:rgba(229,57,88,.25);border-color:rgba(229,57,88,.6)}
+
+.bday-center{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;min-height:0}
+.bday-hero-copy{text-align:center;pointer-events:none}
+.bday-eyebrow{margin:0;font:600 11px/1.2 var(--mono);letter-spacing:.28em;color:#f5c85c}
+.bday-title{margin:6px 0 0;font-size:clamp(22px,4.2vw,34px);font-weight:600;letter-spacing:-.02em;color:#ffffff;text-shadow:0 6px 28px rgba(0,0,0,.65)}
+
+/* 3D 纪念牌舞台 */
+.bday-card-wrap{--bday-scale:1;display:flex;flex-direction:column;align-items:center;gap:10px}
+.bday-scale{position:relative;width:calc(300px * var(--bday-scale));height:calc(400px * var(--bday-scale));display:flex;align-items:center;justify-content:center}
+.bday-scene{position:relative;flex:none;width:300px;height:400px;transform:scale(var(--bday-scale));transform-origin:center;perspective:1200px;cursor:grab;touch-action:none;user-select:none;pointer-events:auto}
+.bday-scene:active{cursor:grabbing}
+.bday-shadow{position:absolute;left:24px;right:24px;bottom:-22px;height:44px;border-radius:50%;background:radial-gradient(ellipse,rgba(0,0,0,.85) 0%,rgba(229,57,88,.24) 48%,transparent 75%);filter:blur(16px);pointer-events:none;will-change:transform,opacity}
+
+.bday-slab{position:relative;width:300px;height:400px;transform-style:preserve-3d;will-change:transform}
+.bday-core-plate{position:absolute;inset:1px;border-radius:18px;background:linear-gradient(145deg,#353844,#1b1d24);border:1px solid rgba(255,255,255,.16);pointer-events:none}
+.bday-core-back{transform:translateZ(-3px)}
+.bday-core-mid{transform:translateZ(0)}
+.bday-core-front{transform:translateZ(3px)}
+.bday-edge{position:absolute;pointer-events:none;background:linear-gradient(90deg,#3e4350,#9aa4b4 30%,#f5c85c 50%,#7f8796 74%,#2d313b)}
+.bday-edge-top{top:0;left:18px;right:18px;height:12px;transform:translateY(-6px) rotateX(90deg)}
+.bday-edge-bottom{bottom:0;left:18px;right:18px;height:12px;transform:translateY(6px) rotateX(-90deg)}
+.bday-edge-left{left:0;top:18px;bottom:18px;width:12px;transform:translateX(-6px) rotateY(-90deg);background:linear-gradient(180deg,#3e4350,#9aa4b4 30%,#e53958 50%,#7f8796 74%,#2d313b)}
+.bday-edge-right{right:0;top:18px;bottom:18px;width:12px;transform:translateX(6px) rotateY(90deg);background:linear-gradient(180deg,#3e4350,#9aa4b4 30%,#f5c85c 50%,#7f8796 74%,#2d313b)}
+
+.bday-face{position:absolute;inset:0;border-radius:18px;overflow:hidden;backface-visibility:hidden;-webkit-backface-visibility:hidden;display:flex;flex-direction:column;justify-content:space-between;padding:22px 22px 20px;border:1px solid rgba(245,200,92,.42);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 0 32px rgba(0,0,0,.62),0 24px 60px rgba(0,0,0,.62)}
+.bday-front{transform:translateZ(6px);background:radial-gradient(circle at 22% 16%,rgba(255,255,255,.12),transparent 42%),radial-gradient(circle at 82% 84%,rgba(229,57,88,.22),transparent 48%),linear-gradient(148deg,#22242c 0%,#14151a 52%,#1c1820 100%)}
+.bday-back{transform:translateZ(-6px) rotateY(180deg);background:radial-gradient(circle at 75% 20%,rgba(245,200,92,.14),transparent 45%),linear-gradient(155deg,#1d1f26 0%,#121318 65%,#19171d 100%)}
+
+.bday-plate-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.bday-front-head,.bday-back-head{position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:8px;font:600 10.5px/1 var(--mono);letter-spacing:.1em;color:rgba(245,245,247,.78)}
+.bday-club{display:inline-flex;align-items:center;gap:8px}
+.bday-club img{width:22px;height:22px;border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,.25)}
+.bday-edition{padding:4px 8px;border-radius:4px;background:rgba(245,200,92,.14);border:1px solid rgba(245,200,92,.36);color:#f5c85c}
+
+.bday-crest-core{position:relative;z-index:1;display:grid;place-items:center;margin:auto 0;padding:12px 0}
+.bday-number-halo{position:absolute;width:168px;height:168px;border-radius:50%;background:radial-gradient(circle,rgba(229,57,88,.34) 0%,rgba(245,200,92,.16) 44%,transparent 72%);filter:blur(4px)}
+.bday-jersey-lockup{position:relative;display:flex;flex-direction:column;align-items:center;gap:10px}
+.bday-jersey-num{display:inline-flex;align-items:baseline;font:700 84px/.9 var(--mono);letter-spacing:-.04em;color:#f5d78c;filter:drop-shadow(0 6px 18px rgba(229,57,88,.45))}
+.bday-hash{display:inline-block;font-size:40px;margin-right:3px;color:#f5c85c}
+[data-bday-jersey]{display:inline-block;color:#f5d78c}
+@supports (-webkit-background-clip:text) or (background-clip:text){
+  [data-bday-jersey]{background:linear-gradient(180deg,#ffffff 0%,#f5d78c 54%,#e53958 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent}
+}
+.bday-jersey-star{font-size:74px;line-height:1;color:#f5c85c;text-shadow:0 6px 22px rgba(229,57,88,.55)}
+.bday-jersey-ribbon{padding:5px 16px;border-radius:4px;background:linear-gradient(90deg,#c81e42,#e53958 52%,#c81e42);border:1px solid rgba(255,215,140,.55);color:#fff;font:700 14px/1.1 var(--mono);letter-spacing:.26em;text-indent:.26em;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+
+.bday-front-foot{position:relative;z-index:1;display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding-top:12px;border-top:1px solid rgba(255,255,255,.14)}
+.bday-player-name{font-size:24px;font-weight:600;letter-spacing:.04em;color:#ffffff}
+.bday-tag{font:500 10px/1 var(--mono);letter-spacing:.12em;color:rgba(245,200,92,.85)}
+
+.bday-back-head strong{color:#f5c85c;letter-spacing:.08em}
+.bday-back-body{position:relative;z-index:1;margin:auto 0;padding:18px 16px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:rgba(12,12,16,.58)}
+.bday-back-who{margin:0 0 10px;font-size:18px;font-weight:600;color:#f5c85c}
+.bday-message{margin:0;font-size:14px;line-height:1.75;color:rgba(245,245,247,.9)}
+.bday-back-foot{position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:12px;border-top:1px solid rgba(255,255,255,.12);font:500 11px/1.2 var(--mono);color:rgba(237,237,237,.66)}
+
+.bday-sheen{position:absolute;inset:-45%;pointer-events:none;mix-blend-mode:screen;background:radial-gradient(circle at 50% 50%,rgba(255,255,255,.36) 0%,rgba(245,200,92,.14) 24%,transparent 62%);opacity:.72;will-change:transform}
+.bday-glint{position:absolute;top:-20%;left:-130%;width:48%;height:140%;pointer-events:none;background:linear-gradient(106deg,transparent 0%,rgba(255,255,255,.04) 32%,rgba(255,255,255,.3) 50%,rgba(255,255,255,.04) 68%,transparent 100%);transform:skewX(-22deg);animation:bdayGlint 6s ease-in-out infinite}
+@keyframes bdayGlint{0%,62%{left:-130%;opacity:0}70%{opacity:1}92%{left:165%;opacity:.8}100%{left:165%;opacity:0}}
+
+.bday-switcher{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;pointer-events:auto}
+.bday-switch-btn{min-height:30px;padding:0 12px;border:1px solid rgba(255,255,255,.22);border-radius:999px;background:rgba(20,20,24,.7);color:rgba(255,255,255,.78);font-size:12px}
+.bday-switch-btn.is-active{border-color:#f5c85c;background:rgba(245,200,92,.2);color:#fff}
+
+.bday-controls{display:flex;flex-direction:column;align-items:center;gap:10px}
+.bday-hint{margin:0;font-size:12px;color:rgba(237,237,237,.62);text-align:center}
+.bday-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;pointer-events:auto}
+.bday-btn{min-height:42px;padding:0 18px;border-radius:var(--r-sm);font-size:13.5px;font-weight:500;transition:transform .15s var(--ease),background-color .15s var(--ease),border-color .15s var(--ease),opacity .15s var(--ease)}
+.bday-btn:active{transform:scale(.97)}
+.bday-btn-ghost{border:1px solid rgba(255,255,255,.24);background:rgba(24,24,30,.72);color:#f5f5f7}
+.bday-btn-ghost:hover{border-color:rgba(245,200,92,.7);background:rgba(245,200,92,.16)}
+.bday-btn-primary{border:1px solid rgba(255,215,140,.45);background:linear-gradient(135deg,#e53958,#c81e42);color:#fff;box-shadow:0 8px 24px rgba(229,57,88,.36)}
+.bday-btn-primary:hover{opacity:.92}
+
+/* 开场入场编排动画 */
+dialog.birthday-stage.is-entering .bday-hero-copy{animation:bdayTitleIn .68s var(--ease) both}
+dialog.birthday-stage.is-entering .bday-card-wrap{animation:bdayCardIn .75s var(--ease) both}
+dialog.birthday-stage.is-entering .bday-controls{animation:bdayFadeUp .6s var(--ease) .25s both}
+dialog.birthday-stage.is-entering .bday-beam-left{animation:bdayBeamLeft 3.4s var(--ease) both}
+dialog.birthday-stage.is-entering .bday-beam-right{animation:bdayBeamRight 3.4s var(--ease) both}
+dialog.birthday-stage.is-entering .bday-shockwave{animation:bdayShockwave 1.15s var(--ease) .1s both}
+
+@keyframes bdayTitleIn{from{opacity:0;transform:translateY(-16px) scale(.96)}to{opacity:1;transform:none}}
+@keyframes bdayCardIn{from{opacity:0;transform:translateY(28px) scale(.76)}to{opacity:1;transform:none}}
+@keyframes bdayFadeUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes bdayBeamLeft{0%{opacity:0;transform:rotate(-34deg)}35%{opacity:.78}100%{opacity:.5;transform:rotate(-16deg)}}
+@keyframes bdayBeamRight{0%{opacity:0;transform:rotate(34deg)}35%{opacity:.78}100%{opacity:.5;transform:rotate(16deg)}}
+@keyframes bdayShockwave{0%{opacity:.9;transform:scale(.4)}100%{opacity:0;transform:scale(7.5)}}
+
+@media (max-width:560px){
+  .birthday-banner{padding:10px 12px}
+  .birthday-banner-copy span{font-size:11px}
+  .birthday-replay-btn{padding:0 11px;font-size:12.5px}
+  .bday-shell{padding:max(10px,env(safe-area-inset-top)) 14px max(14px,env(safe-area-inset-bottom))}
+  .bday-actions{width:100%;display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:8px}
+  .bday-btn{padding:0 10px;font-size:13px}
+}
+
+@media (prefers-reduced-motion:reduce){
+  .bday-glint,
+  dialog.birthday-stage.is-entering .bday-hero-copy,
+  dialog.birthday-stage.is-entering .bday-card-wrap,
+  dialog.birthday-stage.is-entering .bday-controls,
+  dialog.birthday-stage.is-entering .bday-beam-left,
+  dialog.birthday-stage.is-entering .bday-beam-right,
+  dialog.birthday-stage.is-entering .bday-shockwave{animation:none}
+  dialog.birthday-stage{transition:none}
+}

@@ -50,7 +50,9 @@
     const button=form.querySelector('[type="submit"]');
     button.disabled=true;
     try {
-      const [{tasks,csrf},draft]=await Promise.all([sessionInfo(),api('group/messages/'+id+'/training')]);
+      const slot=form.dataset.slot;
+      const draftPath='group/messages/'+id+'/training'+(slot===undefined?'':'?slot='+encodeURIComponent(slot));
+      const [{tasks,csrf},draft]=await Promise.all([sessionInfo(),api(draftPath)]);
       if(draft.record) {showGroupReceipt(form,draft.record);return;}
       form.dataset.source=id;
       const select=form.elements.task;
@@ -96,11 +98,11 @@
     return new File([blob],'训练截图.'+type,{type:blob.type});
   }
   const actionPath=id=>'group/messages/'+id+'/actions';
-  async function applyAction(id,slot,file) {
+  async function applyAction(id,slot,file,fields) {
     const {csrf}=await sessionInfo();
-    const data=new FormData();
-    data.append('csrf',csrf);
-    data.append('confirm','1');
+    const data=fields || new FormData();
+    data.set('csrf',csrf);
+    data.set('confirm','1');
     if(file)data.append('avatar',file);
     return api(actionPath(id)+'/'+slot,{method:'POST',body:data});
   }
@@ -111,6 +113,7 @@
     return {plan,moves};
   }
   window.clubChat={openRoom,sessionInfo,post,react,receipts:id=>api(actionPath(id)),applyAction,
+    replyThread:id=>api('group/messages/'+id+'/thread'),
     historyBefore:id=>historyPage('before',id),feed:(after,changes)=>api('group/messages?after='+after+'&reactions_after='+changes),imageUrl,evidence,prepareTraining,submitTraining,
     workoutPlan,workoutLogs:(thisWeek=false)=>api('../workouts/logs'+(thisWeek?'?period=this-week':''))};
 })();

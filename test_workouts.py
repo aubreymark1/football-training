@@ -255,6 +255,243 @@ class Workouts(unittest.TestCase):
         self.assertEqual(response.status_code,200)
         page = self.member.get(response.json['url']).get_data(as_text=True)
         rows = json.loads(re.search(r'<script type="application/json" data-log-body>(.*?)</script>',page).group(1))
-        self.assertEqual(rows,[{'sets':2,'focus':['speed'],'parts':{'feet':2}}])
+        self.assertEqual(rows,[{'name':'球门前步法','sets':2,'focus':['speed'],'parts':{'feet':2},'muscles':{'feet':2}}])
         row['part']='unknown'
         self.assertEqual(self.post(self.member,'/workouts/plan',revision=0,payload=json.dumps(payload)).status_code,400)
+
+    def test_families_and_static_guides_cover_each_move_once(self):
+        catalog = self.member.get('/workouts/catalog').json
+        moves = {move['id']:move for move in catalog['exercises']}
+        seen = []
+        for group, families in catalog['families'].items():
+            for ids in families.values():
+                self.assertTrue(ids)
+                self.assertTrue(all(moves[key]['group']==group for key in ids))
+                seen.extend(ids)
+        self.assertCountEqual(seen, moves.keys())
+        self.assertIn('band-assisted-pull-up', catalog['families']['strength']['引体与悬垂'])
+        paths = [move['art']['image'] for move in moves.values()]
+        self.assertEqual(len(paths), len(set(paths)))
+        for rel in paths:
+            path = Path(__file__).parent / 'static/workout' / rel
+            if path.suffix == '.webp':
+                with Image.open(path) as img:
+                    img.load()
+                    self.assertGreaterEqual(min(img.size), 150, rel)
+
+    def test_assistance_and_drop_sets_keep_each_actual_load(self):
+        aid = dict(id='machine-assisted-pull-up',sets=2,target=6,kg=0,assist_kg=30,rest=60,
+                   per_set={'2':{'assist_kg':25}},
+                   done=[dict(set=2,target=6,kg=0,assist_kg=20,
+                              segments=[dict(target=4,assist_kg=25),dict(target=2,assist_kg=20)])])
+        bench = dict(id='barbell-bench-press',sets=1,target=10,kg=40,rest=90,
+                     done=[dict(set=1,target=10,kg=30,segments=[dict(target=6,kg=40),dict(target=4,kg=30)])])
+        legacy = dict(id='assisted-dip',sets=1,target=2,kg=5,rest=60,done=[dict(target=2,kg=5)])
+        payload = dict(title='逐段重量',items=[aid,bench,legacy],seconds=80,token=str(uuid.uuid4()))
+        def post():
+            return self.post(self.member,'/workouts/logs',payload=json.dumps(payload))
+        response = post()
+        self.assertEqual(response.status_code,200,response.data)
+        self.assertEqual(post().json['url'],response.json['url'])
+        log = self.member.get('/workouts/logs').json['logs'][0]
+        self.assertEqual(log['items'][0]['per_set'],aid['per_set'])
+        self.assertEqual(log['items'][0]['done'][0]['assist_kg'],20)
+        self.assertEqual((log['totals']['sets'],log['totals']['reps'],log['totals']['kg']), (3,18,370))
+        html = self.member.get(response.json['url']).get_data(as_text=True)
+        for text in ('6 次 · 助力 25 kg','2 次 · 助力 20 kg','6 次 · 40 kg','4 次 · 30 kg','2 次 · 5 kg'):
+            self.assertIn(text,html)
+        for changes in ({'target':11},{'kg':29},{'segments':[]},{'segments':[dict(target=10,kg=-1)]}):
+            original=bench['done'][0]
+            bench['done'][0]=original | changes
+            self.assertEqual(post().status_code,400)
+            bench['done'][0]=original
+        bench['assist_kg']=12
+        self.assertEqual(post().status_code,400)
+
+    def test_booking_calendar_completion_retry_and_cross_midnight_dates(self):
+        from datetime import datetime
+        day=club.now()[:10]
+        token=str(uuid.uuid4())
+        fields=dict(day=day,token=token,payload=json.dumps(self.plan))
+        booked=self.post(self.member,'/workouts/schedule',**fields)
+        self.assertEqual(booked.status_code,303)
+        self.assertEqual(self.post(self.member,'/workouts/schedule',**fields).location,booked.location)
+        self.assertEqual(self.post(self.member,'/workouts/schedule',**dict(fields,payload=json.dumps(dict(self.plan,title='其他')))).status_code,409)
+        self.assertEqual(self.member.get(booked.location).get_data(as_text=True).count('booking='+token),1)
+        self.assertIn('按日程开练',self.member.get('/workouts').get_data(as_text=True))
+        self.assertIn('booking-data',self.member.get('/workouts?booking='+token).get_data(as_text=True))
+        self.assertEqual(self.other.get('/workouts?booking='+token).status_code,404)
+        self.assertEqual(self.post(self.other,'/workouts/schedule/'+token+'/cancel').status_code,404)
+        row=dict(self.plan['items'][0],done=[dict(target=9,kg=5)])
+        start=int(datetime.fromisoformat('2024-02-29T23:58:00+08:00').timestamp()*1000)
+        payload=dict(title=self.plan['title'],items=[row],seconds=300,token=str(uuid.uuid4()),booking=token,started_at=start,ended_at=start+300000)
+        path=self.post(self.member,'/workouts/logs',payload=json.dumps(payload)).json['url']
+        self.assertEqual(self.post(self.member,'/workouts/logs',payload=json.dumps(payload)).json['url'],path)
+        calendar=self.member.get('/workouts/history?day=2024-02-29').get_data(as_text=True)
+        self.assertIn('2024-02-29，已练 1 次，待练 0 次',calendar)
+        self.assertIn(path,calendar)
+        self.assertIn('23:58–03-01 00:03',self.member.get(path).get_data(as_text=True))
+        self.assertNotIn('booking='+token,self.member.get(booked.location).get_data(as_text=True))
+        self.assertEqual(self.member.get('/workouts?booking='+token).location,path)
+        self.assertEqual(self.member.get('/workouts/plan').json['items'],[])
+        self.assertNotIn(path,self.other.get('/workouts/history?day=2024-02-29').get_data(as_text=True))
+        self.assertEqual(self.member.get('/workouts/history?day=2023-02-29').status_code,400)
+        again=self.post(self.member,'/workouts/schedule',token=str(uuid.uuid4()),log_id=path.split('/')[-1],day=day)
+        self.assertEqual(again.status_code,303)
+        with club.db() as c:
+            later=c.execute('SELECT id FROM workout_schedule WHERE title=? AND log_id IS NULL AND user_id=(SELECT user_id FROM workout_logs WHERE id=?)',(self.plan['title'],payload['token'])).fetchone()[0]
+        self.assertEqual(self.post(self.member,'/workouts/schedule/'+later+'/cancel').status_code,303)
+        self.assertEqual(self.member.get('/workouts?booking='+later).status_code,404)
+
+    def test_previous_and_changes_separate_sides_units_occurrences_and_legacy_totals(self):
+        url='/workouts/exercise-history'
+        def log(items):
+            saved=self.post(self.member,'/workouts/logs',payload=json.dumps(dict(
+                title='单侧练习',token=str(uuid.uuid4()),items=items,seconds=90)))
+            self.assertEqual(saved.status_code,200,saved.data)
+            return saved.json['url']
+        row=dict(id='dumbbell-row',target=8,sets=4,kg=10,rest=30,sides=['left','right','left','right'])
+        log([dict(row,done=[dict(set=1,target=8,kg=11),dict(set=2,target=9,kg=15)])])
+        current=log([dict(row,done=[dict(set=3,target=6,kg=12),dict(set=1,target=7,kg=16)]),
+                     dict(row,done=[dict(set=2,target=5,kg=10)])])
+        # Older logging clients assigned no side. This newer entry must not be called 'left' or 'right'.
+        legacy={k:v for k,v in row.items() if k!='sides'}
+        log([dict(legacy,done=[dict(target=17,kg=22)])])
+        def previous(client,side=None,**query):
+            params={'exercise':'dumbbell-row','view':'previous',**query}
+            if side:params['side']=side
+            return client.get(url,query_string=params).json['previous']
+        self.assertEqual(previous(self.member,'left')['url'],current)
+        self.assertEqual(set(previous(self.member,'left')['sets'][0]),{'1','2'})
+        self.assertEqual(previous(self.member,'left')['sets'][0]['2']['kg'],12)
+        self.assertEqual(previous(self.member,'right')['sets'],[{}, {'1':{'set':2,'target':5,'kg':10}}])
+        self.assertEqual(previous(self.member)['sets'][0]['1']['target'],17)
+        self.assertIsNone(previous(self.other,'left'))
+        changes=self.member.get(url,query_string={'exercise':'dumbbell-row','side':'left'}).get_data(as_text=True)
+        self.assertIn('最高负重 +5 kg',changes)
+        self.assertIn('+5 次',changes)
+        self.assertIn('左侧历史',self.member.get(current).get_data(as_text=True))
+        custom=dict(id='custom',name='传墙',unit='min',focus='skill',sets=1,rest=0,target=5,done=[dict(target=2.5)])
+        log([custom,dict(custom,unit='reps',done=[dict(target=7)])])
+        self.assertEqual(previous(self.member,exercise='custom',name='传墙',unit='min')['sets'][0]['1']['target'],2.5)
+        self.assertIsNone(previous(self.member,exercise='custom',name='传门',unit='min'))
+
+    def test_input_bounds_assisted_performance_and_exact_card_data(self):
+        from workouts import EXERCISES,FAMILY_FOR,normalize,summarize
+        from workout_report import facts
+        pass_row=dict(id='wall-pass',unit='min',sets=1,target=15,rest=0,done=[dict(target=15)])
+        press=dict(id='barbell-bench-press',sets=1,target=10,kg=40,rest=60,done=[dict(
+            set=1,target=10,kg=30,segments=[dict(target=6,kg=40),dict(target=4,kg=30)])])
+        pull=dict(id='machine-assisted-pull-up',sets=1,target=8,kg=0,assist_kg=30,rest=0,done=[dict(target=8,assist_kg=20)])
+        data=dict(title='力量与传球',items=[press,pull,pass_row],token=str(uuid.uuid4()),seconds=1200)
+        path=self.post(self.member,'/workouts/logs',payload=json.dumps(data)).json['url']
+        items=normalize(data,completed=True)['items']
+        log=dict(title=data['title'],player='队员',seconds=1200,started_at=None,created=club.now(),device_kcal=None,rpe=None,effort=None)
+        report=facts(log,items,EXERCISES,FAMILY_FOR,summarize(items))
+        self.assertEqual((report['sets'],report['moves'],report['kg'],report['kcal']),(3,3,360,None))
+        self.assertEqual([g['dose'] for g in report['groups']],['1 组 · 10 次','1 组 · 8 次','1 组 · 15 分钟'])
+        self.assertEqual(report['groups'][0]['loads'],'最高负重 40 kg')
+        self.assertEqual(report['groups'][1]['loads'],'最低助力 20 kg')
+        self.assertEqual(report['primary']['chest'],1)
+        self.assertEqual(report['support']['triceps'],1)
+        self.assertEqual(self.member.get(path+'/card.png').mimetype,'image/png')
+        for bad in (['left','right'],['centre'],None,'left'):
+            with self.assertRaises(ValueError):
+                normalize(dict(title='侧别',items=[dict(press,sides=bad)]))
+        maximum=dict(id='dumbbell-row',sets=100,target=6,kg=10,rest=30,sides=['left','right']*50,per_set={'100':{'kg':12}})
+        self.assertEqual(normalize(dict(items=[maximum]))['items'][0]['per_set']['100'],{'kg':12})
+        with self.assertRaises(ValueError):
+            normalize(dict(items=[dict(maximum,sides=['left']*51+['right']*49)]))
+
+    def test_card_feedback_private_public_and_revocation(self):
+        _,path=self.finish()
+        private=self.member.get(path+'/card.png')
+        self.assertEqual(private.mimetype,'image/png')
+        with Image.open(io.BytesIO(private.data)) as png:
+            self.assertEqual(png.width,960)
+            self.assertGreater(png.height,800)
+        self.assertEqual(self.other.get(path+'/card.png').status_code,404)
+        self.assertEqual(self.admin.get(path+'/card.png').status_code,404)
+        self.assertEqual(self.post(self.other,path+'/feedback',rpe='7',kcal='220').status_code,404)
+        self.assertEqual(self.post(self.member,path+'/feedback',rpe='12').status_code,400)
+        self.assertEqual(self.post(self.member,path+'/feedback',rpe='7',kcal='220').status_code,303)
+        updated=self.member.get(path+'/card.png')
+        self.assertNotEqual(private.data,updated.data)
+        log=self.member.get('/workouts/logs').json['logs'][0]
+        self.assertEqual((log['effort'],log['device_kcal'],log['session_load']),(7,220,70))
+        self.assertEqual(self.post(self.other,path+'/share',action='create').status_code,404)
+        share=self.post(self.member,path+'/share',action='create').json['url']
+        self.assertEqual(self.post(self.member,path+'/share',action='create').json['url'],share)
+        public=club.app.test_client()
+        self.assertEqual(public.get(share).data,updated.data)
+        self.assertEqual(public.get(path).status_code,302)
+        self.assertNotIn(share,self.other.get('/workouts/history').get_data(as_text=True))
+        self.assertEqual(self.post(self.member,path+'/share',action='revoke').json['url'],None)
+        self.assertEqual(public.get(share).status_code,404)
+        self.assertNotEqual(self.post(self.member,path+'/share',action='create').json['url'],share)
+
+    def test_diary_schema_upgrades_an_existing_log_without_assigning_time_or_sides(self):
+        import sqlite3
+        from workouts import init_schema
+        with sqlite3.connect(':memory:') as c:
+            c.executescript('''CREATE TABLE users(id INTEGER PRIMARY KEY);
+                CREATE TABLE records(id INTEGER PRIMARY KEY);
+                CREATE TABLE workout_logs(id TEXT PRIMARY KEY,user_id INTEGER,title TEXT,items TEXT,
+                    seconds INTEGER,created TEXT,record_id INTEGER);
+                INSERT INTO workout_logs VALUES('old',1,'旧记录','[]',60,'2025-01-01T10:00:00+08:00',NULL);''')
+            init_schema(c);init_schema(c)
+            self.assertEqual(c.execute('SELECT title,started_at,ended_at,rpe,device_kcal,share_token FROM workout_logs').fetchone(),
+                             ('旧记录',None,None,None,None,None))
+            self.assertEqual(c.execute('SELECT count(*) FROM workout_schedule').fetchone()[0],0)
+
+    def test_multiline_labels_bounded_timestamps_weighted_holds_and_generic_muscles(self):
+        from datetime import datetime
+        from workouts import EXERCISES, FAMILY_FOR, normalize, summarize
+        from workout_report import facts, render
+        # Multiline title and custom name normalize whitespace and render PNG safely.
+        custom = dict(id='custom', name='农夫\n行走', unit='m', focus='strength', part='core',
+                      sets=1, target=40, kg=24, rest=60, done=[dict(target=40, kg=24)])
+        hold = dict(id='plank', sets=1, target=60, kg=10, rest=30, done=[dict(target=60, kg=10)])
+        run_move = dict(id='easy-run', sets=1, target=5, rest=0, done=[dict(target=5)])
+        payload = dict(title='周末\n体能\t加练', items=[custom, hold, run_move], seconds=900, token=str(uuid.uuid4()))
+        saved = self.post(self.member, '/workouts/logs', payload=json.dumps(payload))
+        self.assertEqual(saved.status_code, 200, saved.data)
+        log_url = saved.json['url']
+        log_data = self.member.get('/workouts/logs').json['logs'][0]
+        self.assertEqual(log_data['title'], '周末 体能 加练')
+        self.assertEqual(log_data['items'][0]['name'], '农夫 行走')
+        self.assertEqual(self.member.get(log_url + '/card.png').mimetype, 'image/png')
+        # Defensively render PNG even if raw multiline text reaches workout_report.render.
+        items = normalize(payload, completed=True)['items']
+        report_facts = facts(dict(title='原始\n标题', player='队员\r\n一号', seconds=900, started_at=None,
+                                  created=club.now(), device_kcal=None, rpe=None, effort=None),
+                             items, EXERCISES, FAMILY_FOR, summarize(items))
+        self.assertIn('最高负重 24 kg', [g['loads'] for g in report_facts['groups']])
+        self.assertIn('最高负重 10 kg', [g['loads'] for g in report_facts['groups']])
+        self.assertEqual(report_facts['primary']['abs'], 1)
+        self.assertEqual(report_facts['primary']['calves'], 1)
+        png_bytes = render(json.dumps(report_facts, ensure_ascii=False, separators=(',', ':')))
+        with Image.open(io.BytesIO(png_bytes)) as png:
+            self.assertEqual(png.width, 960)
+        # Bounded started_at/ended_at rejects pre-2020, far-future, and reversed timestamps without crashing.
+        now_ms = int(datetime.fromisoformat(club.now()).timestamp() * 1000)
+        for start_ms, end_ms in [(0, 1000), (1577836799000, 1577836800000),
+                                 (now_ms + 600_000, now_ms + 660_000), (253402214399000, 253402214399000),
+                                 (now_ms, now_ms - 1000)]:
+            bad = dict(payload, token=str(uuid.uuid4()), started_at=start_ms, ended_at=end_ms)
+            self.assertEqual(self.post(self.member, '/workouts/logs', payload=json.dumps(bad)).status_code, 400)
+        boundary = dict(payload, token=str(uuid.uuid4()), started_at=1577836800000, ended_at=1577836860000)
+        self.assertEqual(self.post(self.member, '/workouts/logs', payload=json.dumps(boundary)).status_code, 200)
+        # companion_members personal_data('logs'/'week_logs') respects started_at, rpe, device_kcal, and safe load.
+        import companion_members
+        log_id = boundary['token']
+        self.assertEqual(self.post(self.member, f'/workouts/logs/{log_id}/feedback', rpe='7', kcal='240').status_code, 303)
+        with self.member.session_transaction() as sess:
+            uid = sess['uid']
+        turn = companion_members.MemberTurn(club, None, {'member': uid}, 0, {'id': uid, 'name': 'm', 'role': 'member', 'is_captain': 0, 'match_manager': 0})
+        all_logs = turn.personal_data('logs')
+        week_logs = turn.personal_data('week_logs')
+        old_row = next(r for r in all_logs if r['id'] == log_id)
+        self.assertEqual((old_row['effort'], old_row['device_kcal'], old_row['load']), (7, 240, 105.0))
+        self.assertTrue(old_row['created'].startswith('2020-01-01'))
+        self.assertNotIn(log_id, [r['id'] for r in week_logs])

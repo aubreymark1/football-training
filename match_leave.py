@@ -1,7 +1,8 @@
 """Match leave and attendance, separate from team training leave."""
 import datetime
 from flask import abort, flash, redirect, render_template, request, url_for
-from availability import PUBLIC_TAGS, match_leave_enabled_at as enabled_at, match_start, save_leave
+from team_events import PUBLIC_TAGS
+from team_events import attendance_roster, change_leave, enabled_at, event_for, match_start, record_attendance
 from team_access import leads_team
 
 
@@ -44,11 +45,11 @@ def account_data(c, uid, stamp):
     upcoming=sorted((g for g in games if g['status']=='scheduled' and match_start(g)>=instant),key=match_start)
     past=sorted((g for g in games if not (g['status']=='scheduled' and match_start(g)>=instant)),key=match_start,reverse=True)
     games=upcoming+past
-    training_history=c.execute('''SELECT s.title,s.starts_at,l.status,l.reason,l.timely,l.submitted_at,s.status event_status,a.attendance
+    training_history=c.execute('''SELECT s.id,s.title,s.starts_at,l.status,l.reason,l.timely,l.submitted_at,s.status event_status,a.attendance
         FROM training_leave_requests l JOIN training_sessions s ON s.id=l.session_id
         LEFT JOIN training_attendance a ON a.session_id=l.session_id AND a.user_id=l.user_id
         WHERE l.user_id=? ORDER BY s.starts_at DESC,l.session_id DESC LIMIT 50''',(uid,)).fetchall()
-    match_history=c.execute('''SELECT m.home,m.away,m.date,m.time,l.status,l.reason,l.timely,l.submitted_at,m.status event_status,a.attendance
+    match_history=c.execute('''SELECT m.id,m.home,m.away,m.date,m.time,l.status,l.reason,l.timely,l.submitted_at,m.status event_status,a.attendance
         FROM match_leave_requests l JOIN matches m ON m.id=l.match_id
         LEFT JOIN match_attendance a ON a.match_id=l.match_id AND a.user_id=l.user_id
         WHERE l.user_id=? ORDER BY m.date DESC,m.time DESC,m.id DESC LIMIT 50''',(uid,)).fetchall()
@@ -77,20 +78,19 @@ def register(app, *, db, current, login_required, now):
     @app.post('/account/match-leave/<int:match_id>')
     @login_required
     def account_match_leave(match_id):
-        uid=current()['id'];reason=request.form.get('reason','').strip();stamp=datetime.datetime.fromisoformat(now())
         with db() as c:
-            c.execute('BEGIN IMMEDIATE');game=get_game(c,match_id);start=match_start(game)
-            if game['status']=='cancelled' or start<enabled_at(c):abort(400)
-            save_leave(c, 'match', match_id, uid, start, stamp, reason=reason, tag=request.form.get('tag'))
+            c.execute('BEGIN IMMEDIATE')
+            change_leave(c, event_for(c,'match',match_id), current()['id'], 'save',
+                         request.form.get('reason',''), datetime.datetime.fromisoformat(now()), tag=request.form.get('tag'))
         flash('比赛请假已保存。');return back_to(match_id)
 
     @app.post('/account/match-leave/<int:match_id>/cancel')
     @login_required
     def account_match_leave_cancel(match_id):
         with db() as c:
-            c.execute('BEGIN IMMEDIATE');game=get_game(c,match_id)
-            if game['status']!='scheduled' or datetime.datetime.fromisoformat(now())>=match_start(game):abort(400)
-            c.execute("UPDATE match_leave_requests SET status='cancelled' WHERE match_id=? AND user_id=? AND status='active'",(match_id,current()['id']))
+            c.execute('BEGIN IMMEDIATE')
+            change_leave(c, event_for(c,'match',match_id), current()['id'], 'cancel', '',
+                         datetime.datetime.fromisoformat(now()))
         flash('已取消比赛请假。');return back_to(match_id)
 
     @app.get('/matches/<int:match_id>/attendance')
@@ -99,26 +99,18 @@ def register(app, *, db, current, login_required, now):
         if not manager():abort(403)
         with db() as c:
             game=get_game(c,match_id)
-            roster=c.execute('''SELECT u.id,u.name,u.real_name,l.reason,l.public_tag,l.timely,l.status leave_status,a.attendance
-                FROM users u LEFT JOIN match_leave_requests l ON l.user_id=u.id AND l.match_id=?
-                LEFT JOIN match_attendance a ON a.user_id=u.id AND a.match_id=?
-                WHERE u.active=1 AND u.deleted=0 ORDER BY u.name''',(match_id,match_id)).fetchall()
-            eligible=match_start(game)>=enabled_at(c)
-            can_record=eligible and game['status']=='finished' and datetime.datetime.fromisoformat(now())>=match_start(game)
+            event = event_for(c,'match',match_id)
+            roster = attendance_roster(c,event,current())
+            eligible = event.eligible
+            can_record = event.can_record(datetime.datetime.fromisoformat(now()))
         return render_template('match_attendance.html',game=game,roster=roster,eligible=eligible,can_record=can_record)
 
     @app.post('/matches/<int:match_id>/attendance/<int:user_id>')
     @login_required
     def match_attendance_record(match_id,user_id):
         if not manager():abort(403)
-        value=request.form.get('attendance','')
-        if value not in ('attended','absent','clear'):abort(400)
         with db() as c:
-            c.execute('BEGIN IMMEDIATE');game=get_game(c,match_id)
-            if game['status']!='finished' or match_start(game)<enabled_at(c) or datetime.datetime.fromisoformat(now())<match_start(game):abort(400)
-            if not c.execute('SELECT 1 FROM users WHERE id=? AND active=1 AND deleted=0',(user_id,)).fetchone():abort(404)
-            if value=='clear':c.execute('DELETE FROM match_attendance WHERE match_id=? AND user_id=?',(match_id,user_id))
-            else:c.execute('''INSERT INTO match_attendance(match_id,user_id,attendance,recorded_by,recorded_at) VALUES(?,?,?,?,?)
-                ON CONFLICT(match_id,user_id) DO UPDATE SET attendance=excluded.attendance,recorded_by=excluded.recorded_by,recorded_at=excluded.recorded_at''',
-                (match_id,user_id,value,current()['id'],now()))
+            c.execute('BEGIN IMMEDIATE')
+            record_attendance(c, event_for(c,'match',match_id), current(), user_id,
+                              request.form.get('attendance'), datetime.datetime.fromisoformat(now()))
         return redirect(url_for('match_attendance_view',match_id=match_id))

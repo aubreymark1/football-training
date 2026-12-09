@@ -454,6 +454,7 @@ function handle(text,photo=null) {
   bot('你想练哪项？');
 }
 const composer=document.getElementById('composer');
+const defaultChatPlaceholder=chat.placeholder;
 const sendButton=composer.querySelector('.send-message');
 const agentNav=document.getElementById('agent-nav');
 const trainingNav=document.getElementById('guide-nav-home');
@@ -462,6 +463,7 @@ const agentTitle=document.getElementById('agent-title');
 const touchInput=matchMedia('(pointer:coarse)');
 const mobileRoom=matchMedia('(max-width:959px)');
 const keyboardViewport=window.visualViewport;
+let restingViewportHeight=0,restingViewportWidth=0;
 let composing=false;
 let trainingScroll=0;
 let conversationScroll=0;
@@ -496,7 +498,14 @@ function syncViewport(){
   document.body.style.setProperty('--agent-viewport',Math.floor(height)+'px');
   const inset=Math.max(0,innerHeight-height-(keyboardViewport?.offsetTop || 0));
   document.body.style.setProperty('--keyboard-inset',Math.round(inset)+'px');
-  document.body.classList.toggle('chat-keyboard',touchInput.matches && document.activeElement===chat);
+  const typing=touchInput.matches && document.activeElement===chat;
+  if(!typing || restingViewportWidth!==innerWidth || !restingViewportHeight){
+    restingViewportWidth=innerWidth;restingViewportHeight=height;
+  }
+  // Native WebView resizes its layout for the IME. Safari can resize just the visual viewport.
+  const obscured=Math.max(inset,restingViewportHeight-height);
+  const keyboardOpen=typing && obscured>Math.max(90,restingViewportHeight*.15);
+  document.body.classList.toggle('chat-keyboard',keyboardOpen);
   if(nearEnd && !atEndOfChat()) chatScroller().scrollTop=chatScroller().scrollHeight;
 }
 new ResizeObserver(()=>{
@@ -615,6 +624,7 @@ const retire=form=>{
   form.querySelectorAll('input,select,textarea,button').forEach(element=>element.disabled=true);
 };
 chat.addEventListener('keydown',event=>{
+  if(handleMentionKey(event)) return;
   if(event.key==='Enter'&&!touchInput.matches&&!event.shiftKey&&!event.isComposing&&!composing&&event.keyCode!==229){
     event.preventDefault();
     if(!sendButton.disabled) composer.requestSubmit();
@@ -691,6 +701,6 @@ function activateGroupCard(button) {
     case 'review-to-plan': beginPlan('排一周计划');break;
   }
 }
-document.getElementById('mention-pick').onclick=mentionActor;
+bindRoomMentions();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden && group.started) void syncGroup(true);});
 window.addEventListener('online',()=>{if(group.started) void syncGroup(true);});

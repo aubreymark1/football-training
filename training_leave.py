@@ -1,15 +1,12 @@
 """Rules for leave from an in-person team training session."""
 import datetime
-from zoneinfo import ZoneInfo
+from team_events import (TZ, attendance_roster, change_leave, event_for, leave_deadline,
+                         record_attendance, submitted_on_time)
 
 from flask import abort, flash, redirect, render_template, request, url_for
 
-from availability import leave_deadline, save_leave, submitted_on_time
 from team_plans import list_plans
 from team_access import leads_team
-
-TZ = ZoneInfo('Asia/Shanghai')
-
 
 def init_schema(c):
     c.execute('''CREATE TABLE IF NOT EXISTS training_sessions (
@@ -107,10 +104,7 @@ def register(app, *, db, current, login_required, now, week, plans_enabled):
             leave_count=c.execute('''SELECT count(*) FROM training_leave_requests l JOIN users u ON u.id=l.user_id
                 WHERE l.session_id=? AND l.status='active' AND u.active=1 AND u.deleted=0''',(session_id,)).fetchone()[0]
             my_attendance=c.execute('SELECT attendance FROM training_attendance WHERE session_id=? AND user_id=?',(session_id,uid)).fetchone()
-            roster=c.execute('''SELECT u.id,u.name,u.real_name,l.reason,l.public_tag,l.timely,l.status leave_status,l.submitted_at,
-                a.attendance FROM users u LEFT JOIN training_leave_requests l ON l.user_id=u.id AND l.session_id=?
-                LEFT JOIN training_attendance a ON a.user_id=u.id AND a.session_id=?
-                WHERE u.active=1 AND u.deleted=0 ORDER BY u.name''',(session_id,session_id)).fetchall() if can_manage else []
+            roster = attendance_roster(c, event_for(c,'training',session_id), current()) if can_manage else []
         start=datetime.datetime.fromisoformat(session['starts_at'])
         return render_template('training_session_detail.html',training=session,own=own,can_manage=can_manage,
             roster=roster,deadline=leave_deadline(start),started=stamp>=start,ended=stamp>=datetime.datetime.fromisoformat(session['ends_at']),expected=count-leave_count,leave_count=leave_count,
@@ -130,13 +124,10 @@ def register(app, *, db, current, login_required, now, week, plans_enabled):
     @app.post('/training-sessions/<int:session_id>/leave')
     @login_required
     def training_leave_submit(session_id):
-        uid=current()['id'];reason=request.form.get('reason','').strip()
-        stamp=datetime.datetime.fromisoformat(now())
         with db() as c:
-            c.execute('BEGIN IMMEDIATE'); session=get_session(c,session_id)
-            if session['status']!='open': abort(400)
-            save_leave(c, 'training', session_id, uid, datetime.datetime.fromisoformat(session['starts_at']),
-                       stamp, reason=reason, tag=request.form.get('tag'))
+            c.execute('BEGIN IMMEDIATE')
+            change_leave(c, event_for(c,'training',session_id), current()['id'], 'save',
+                         request.form.get('reason',''), datetime.datetime.fromisoformat(now()), tag=request.form.get('tag'))
         flash('训练请假已保存。');return redirect(url_for('leave',_anchor='training-%d'%session_id))
 
     @app.post('/training-sessions/<int:session_id>/leave/cancel')
@@ -144,23 +135,16 @@ def register(app, *, db, current, login_required, now, week, plans_enabled):
     def training_leave_cancel(session_id):
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
-            session=get_session(c,session_id)
-            if session['status']!='open' or datetime.datetime.fromisoformat(now())>=datetime.datetime.fromisoformat(session['starts_at']): abort(400)
-            c.execute("UPDATE training_leave_requests SET status='cancelled' WHERE session_id=? AND user_id=? AND status='active'",(session_id,current()['id']))
+            change_leave(c, event_for(c,'training',session_id), current()['id'], 'cancel', '',
+                         datetime.datetime.fromisoformat(now()))
         flash('已取消训练请假。');return redirect(url_for('leave',_anchor='training-%d'%session_id))
 
     @app.post('/training-sessions/<int:session_id>/attendance/<int:user_id>')
     @login_required
     def training_attendance_record(session_id,user_id):
-        require_manager();value=request.form.get('attendance','')
-        if value not in ('attended','absent','clear'): abort(400)
+        require_manager()
         with db() as c:
             c.execute('BEGIN IMMEDIATE')
-            session=get_session(c,session_id)
-            if session['status']!='open' or datetime.datetime.fromisoformat(now())<datetime.datetime.fromisoformat(session['ends_at']): abort(400)
-            if not c.execute('SELECT 1 FROM users WHERE id=? AND active=1 AND deleted=0',(user_id,)).fetchone(): abort(404)
-            if value=='clear':c.execute('DELETE FROM training_attendance WHERE session_id=? AND user_id=?',(session_id,user_id))
-            else:c.execute('''INSERT INTO training_attendance(session_id,user_id,attendance,recorded_by,recorded_at) VALUES(?,?,?,?,?)
-                ON CONFLICT(session_id,user_id) DO UPDATE SET attendance=excluded.attendance,recorded_by=excluded.recorded_by,recorded_at=excluded.recorded_at''',
-                (session_id,user_id,value,current()['id'],now()))
+            record_attendance(c, event_for(c,'training',session_id), current(), user_id,
+                              request.form.get('attendance'), datetime.datetime.fromisoformat(now()))
         return back(session_id)

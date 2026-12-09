@@ -5,6 +5,10 @@
   <link rel="stylesheet" href="{{ url_for('static',filename='home.css') }}">
   <link rel="stylesheet" href="{{ url_for('static',filename='availability.css') }}">
   <script defer src="{{ url_for('static',filename='availability.js') }}"></script>
+  {% if birthday %}
+    <link rel="stylesheet" href="{{ url_for('static',filename='birthday.css') }}">
+    <script src="{{ url_for('static',filename='birthday.js') }}" defer></script>
+  {% endif %}
 {% endblock %}
 {% block content %}
   {% set todo=required|rejectattr('done')|rejectattr('exempt')|rejectattr('pending')|list|length %}{% set waiting=required|length - required_done - todo %}
@@ -20,12 +24,27 @@
     </div>
     <div class="home-actions">
       <a class="smallbtn" href="{{ url_for('workout_studio') }}">个人训练场</a>
-      <a class="section-link" href="{{ url_for('matches_video_review') }}">录像复盘 <span aria-hidden="true">→</span></a>
       <a class="section-link" href="{{ url_for('training_sessions') }}">集体训练 <span aria-hidden="true">→</span></a>
       <a class="section-link" href="{{ url_for('matches_index') }}">赛程表</a>
       <a class="smallbtn" href="{{ url_for('free_training') }}" data-open-submit data-task-title="自主训练" data-task-sub="单次上限 50 分，由管理员审核给分"><span aria-hidden="true">+</span> 自主训练</a>
     </div>
   </header>
+
+  {% if birthday %}
+    <section class="birthday-banner" aria-label="队内生日祝福">
+      <div class="birthday-banner-main">
+        <span class="birthday-pill">{% if birthday.primary.jersey %}#{{ birthday.primary.jersey }}{% else %}{{ birthday.date_label }}{% endif %}</span>
+        <div class="birthday-banner-copy">
+          <strong>{% if birthday.is_self %}{{ birthday.primary.name }}，生日快乐{% else %}今天是 {{ birthday.names_text }} 的生日{% endif %}</strong>
+          <span>{{ birthday.date_label }}{% if birthday.primary.jersey_name %} · {{ birthday.primary.jersey_name }}{% endif %} · LINGNAN UNITED</span>
+        </div>
+      </div>
+      <button type="button" class="birthday-replay-btn" data-birthday-replay>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="7 5 19 12 7 19 7 5"/></svg>
+        <span>重播开场</span>
+      </button>
+    </section>
+  {% endif %}
 
   <section class="week-progress" aria-labelledby="week-progress-title">
     <header>
@@ -48,8 +67,9 @@
     <div class="notice warn-notice mt-16"><span>还没填真实姓名，队友无法在榜单认出你</span><a href="{{ url_for('account') }}">去填写</a></div>
   {% endif %}
   {% if standing and standing.bottom %}
-    <div class="notice warn-notice mt-16"><span>当前处于积分后 20%，本周需加练 1 项附加训练（已过 {{ standing.bonus }} 项）</span></div>
+    <div class="notice warn-notice mt-16"><span>待跑 {{ standing.laps }} 圈{% if standing.lap_pending %} · {{ standing.lap_pending }} 项补做待审核{% endif %}</span></div>
   {% endif %}
+  <p><a class="section-link" href="{{ url_for('history',section='past') }}">补做训练 →</a></p>
 
   <div class="home-grid">
     <div class="home-main">
@@ -125,7 +145,7 @@
           <div class="listrow">
             <div>
               <strong>{{ r.title }}</strong>
-              <p class="mono">{{ r.sport }} · {{ r.minutes }} min · {{ r.created[5:10] }}</p>
+              <p class="mono">{{ r.sport }} · {{ r.minutes }} min · {{ (r.trained_on or r.created)[5:10] }}</p>
               {% if r.review_note %}
                 <p>备注：{{ r.review_note }}</p>
               {% endif %}{% include '_record_points.html' %}
@@ -154,4 +174,7 @@
       {% include '_record_form.html' %}
     </div>
   </dialog>
+  {% if birthday %}
+    {% include '_birthday_celebration.html' %}
+  {% endif %}
 {% endblock %}
